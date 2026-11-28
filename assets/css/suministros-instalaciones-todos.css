@@ -1,0 +1,200 @@
+/* ══════════════════════════════════════════════════════════════
+   SGM · TRANSPOWER — «Ver dónde se instaló cada accesorio (todos)» (tablero de Suministros, 99 §239)
+   Lo pinta assets/js/ui/suministros-instalaciones-todos.js. Solo variables de la página (AQUA).
+   Las piezas de cada accesorio (resumen, avisos, tabla por transformador) son las del detalle de
+   §238 (suministros-instalaciones.css); aquí va lo propio de la vista y la tabla por transformador
+   FUERA de la tabla de stock (allá hereda de .data-table). La vista vive fuera de la tabla que se
+   desliza de lado: mide lo que mide la página y, si su caja es angosta (celular, o el marco del
+   tablero en un portátil), cada transformador es una ficha (consulta de contenedor, no de pantalla).
+   ══════════════════════════════════════════════════════════════ */
+
+/* ── Botón sobre la tabla ── */
+.inst-todos-barra { margin: 0 0 10px; }
+body.aqua button.btn-secondary.inst-todos-boton,
+.inst-todos-boton {
+  display: inline-flex; align-items: center; gap: 8px;
+  max-width: 100%; height: auto; padding: 8px 16px;
+  font-size: 13.5px; line-height: 1.3; text-align: left; white-space: normal;
+}
+.inst-todos-boton:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.inst-todos-chev {
+  flex: none; width: 7px; height: 7px; margin-left: 2px;
+  border-right: 2px solid var(--brand-deep); border-bottom: 2px solid var(--brand-deep);
+  transform: rotate(-45deg); transition: transform var(--dur-fast) var(--ease-out);
+}
+.inst-todos-boton[aria-expanded="true"] .inst-todos-chev { transform: rotate(45deg); }
+
+/* ── La vista ── */
+.inst-todos {
+  container-type: inline-size; container-name: inst-todos;
+  box-sizing: border-box; max-width: 100%;
+  margin: 0 0 16px; padding: 14px clamp(12px, 2.4vw, 20px) 18px;
+  background: rgba(255,255,255,.86);
+  border: 1px solid var(--edge-muted); border-top: 2px solid var(--brand); border-radius: var(--r-md);
+  color: var(--ink-2); text-align: left;
+}
+.inst-todos-cabeza { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 12px; }
+.inst-todos-titulo { margin: 0; font-size: 17px; font-weight: 700; line-height: 1.3; color: var(--ink-1); }
+.inst-todos-acciones { display: flex; flex-wrap: wrap; gap: 8px; }
+body.aqua .inst-todos button.btn.inst-todos-accion,
+.inst-todos button.btn.inst-todos-accion { flex: none; height: auto; padding: 5px 14px; font-size: 12.5px; }
+.inst-todos-ayuda { margin: 6px 0 0; font-size: 12.5px; line-height: 1.45; color: var(--ink-3); }
+.inst-todos-contrato { margin: 4px 0 0; font-size: 12.5px; color: var(--ink-3); }
+.inst-todos-impreso { display: none; }
+.inst-todos [tabindex="-1"]:focus { outline: none; }
+.inst-todos [tabindex="-1"]:focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; border-radius: var(--r-xs); }
+.inst-todos code { font-family: var(--font-mono); color: var(--brand-deep); }   /* contraste AA */
+
+/* Resumen general */
+.inst-todos-resumen {
+  margin: 12px 0 4px; padding: 12px 14px;
+  background: var(--surface-sunken); border-radius: var(--r-sm);
+  font-size: 13.5px; line-height: 1.55; color: var(--ink-2);
+}
+.inst-todos-resumen b { color: var(--ink-1); }
+.inst-todos-resumen .inst-nota { margin: 0 0 6px; }
+.inst-todos-linea { margin: 0 0 6px; }
+.inst-todos-linea:last-child { margin-bottom: 0; }
+.inst-todos-filtro {
+  margin: 0 0 8px; padding: 6px 10px; border-left: 3px solid var(--warn); border-radius: var(--r-xs);
+  background: rgba(255,149,0,.10); color: #7c2d12;
+}
+.inst-todos-indice { margin: 0 0 8px; padding-left: 1.6em; }
+.inst-todos-indice li { margin: 2px 0; }
+/* Más específico que `body.aqua a` (azul claro, 4:1 sobre este fondo): contraste AA */
+.inst-todos .inst-todos-indice a,
+.inst-todos .inst-todos-saltos a { color: var(--brand-deep); text-decoration: underline; text-underline-offset: 2px; }
+.inst-todos .inst-todos-indice a:hover,
+.inst-todos .inst-todos-saltos a:hover { text-decoration-thickness: 2px; }
+.inst-todos-indice code { font-size: 12.5px; }
+
+/* Cada accesorio */
+.inst-todos-item, .inst-todos-grupo { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--edge-muted); }
+.inst-todos-h4 { margin: 0 0 6px; font-size: 15px; font-weight: 700; line-height: 1.35; color: var(--ink-1); scroll-margin-top: 12px; }
+.inst-todos-h4 code { font-size: 13.5px; }
+.inst-todos-h4 .inst-sub { font-size: 12.5px; }
+.inst-todos .inst-resumen { margin: 0 0 10px; font-size: 13.5px; line-height: 1.55; color: var(--ink-2); }
+.inst-todos .inst-resumen b { color: var(--ink-1); }
+.inst-todos .inst-nota { font-size: 12.5px; color: var(--ink-3); }
+.inst-todos-pie { margin-top: 16px; text-align: right; }
+
+/* Tabla por transformador (la misma del detalle de §238, aquí fuera de .data-table) */
+.inst-todos .inst-caja {
+  overflow-x: auto; -webkit-overflow-scrolling: touch;
+  background: #fff; border: 1px solid var(--edge-muted); border-radius: var(--r-sm);
+}
+.inst-todos .inst-tabla { width: 100%; border-collapse: collapse; font-size: 13px; }
+.inst-todos .inst-tabla th,
+.inst-todos .inst-tabla td {
+  padding: 8px; vertical-align: top; text-align: left; line-height: 1.4;
+  border-bottom: 1px solid var(--edge-subtle); color: var(--ink-1);
+}
+.inst-todos .inst-tabla thead th {
+  font-family: var(--font-mono); font-size: 10.5px; font-weight: 500; letter-spacing: .1em; text-transform: uppercase;
+  color: var(--ink-3); background: var(--surface-sunken); vertical-align: bottom;
+}
+.inst-todos .inst-th-sub { font-weight: 400; text-transform: none; letter-spacing: normal; }
+.inst-todos .inst-tabla tbody th { font-weight: 600; }
+.inst-todos .inst-tabla tfoot th,
+.inst-todos .inst-tabla tfoot td { border-top: 1px solid var(--edge-muted); border-bottom: 0; background: var(--surface-sunken); font-weight: 600; }
+.inst-todos .inst-tabla .inst-num { text-align: right; font-family: var(--font-mono); white-space: nowrap; }
+.inst-todos .inst-tabla code { font-size: 12px; white-space: nowrap; }
+.inst-todos .inst-tabla td.inst-col-entregas { min-width: 15em; }
+
+/* Tablas cortas: sin instalaciones (con su disponible) y sin cantidad en el contrato */
+.inst-todos-caja {
+  max-width: 720px; overflow-x: auto; -webkit-overflow-scrolling: touch;
+  background: #fff; border: 1px solid var(--edge-muted); border-radius: var(--r-sm);
+}
+.inst-todos-corta { width: 100%; border-collapse: collapse; font-size: 13px; }
+.inst-todos-corta th, .inst-todos-corta td {
+  padding: 6px 10px; text-align: left; vertical-align: top; line-height: 1.4;
+  border-bottom: 1px solid var(--edge-subtle); color: var(--ink-1);
+}
+.inst-todos-corta thead th {
+  font-family: var(--font-mono); font-size: 10.5px; font-weight: 500; letter-spacing: .1em; text-transform: uppercase;
+  color: var(--ink-3); background: var(--surface-sunken);
+}
+.inst-todos-corta tbody th { font-weight: 400; white-space: nowrap; }
+.inst-todos-corta tbody tr:last-child > * { border-bottom: 0; }
+.inst-todos-corta .inst-num { text-align: right; white-space: nowrap; font-family: var(--font-mono); }
+
+/* ── Caja angosta: cada transformador es una ficha (como en el detalle de §238). Las etiquetas salen de
+   data-etiqueta; los roles ARIA del HTML mantienen la tabla para los lectores. ── */
+@container inst-todos (max-width: 760px) {
+  .inst-todos .inst-caja { overflow: visible; background: transparent; border: 0; }
+  .inst-todos .inst-tabla,
+  .inst-todos .inst-tabla tbody,
+  .inst-todos .inst-tabla tfoot,
+  .inst-todos .inst-tabla tr { display: block; width: 100%; }
+  .inst-todos .inst-tabla thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); }
+  .inst-todos .inst-tabla tbody tr {
+    box-sizing: border-box; margin: 0 0 8px; padding: 8px 10px;
+    background: #fff; border: 1px solid var(--edge-muted); border-radius: var(--r-sm);
+  }
+  .inst-todos .inst-tabla tbody th,
+  .inst-todos .inst-tabla tbody td {
+    display: grid; grid-template-columns: 7.2em minmax(0, 1fr); gap: 8px;
+    padding: 3px 0; border: 0; text-align: left; white-space: normal; overflow-wrap: anywhere;
+  }
+  .inst-todos .inst-tabla tbody .inst-num { text-align: left; }
+  .inst-todos .inst-tabla td.inst-col-entregas { min-width: 0; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .inst-todos .inst-tabla tbody th::before,
+  .inst-todos .inst-tabla tbody td::before {
+    /* Texto alternativo vacío: el lector ya dice el encabezado de la columna (no se oye dos veces). */
+    content: attr(data-etiqueta);
+    content: attr(data-etiqueta) / "";
+    font-family: var(--font-sans); font-size: 11.5px; font-weight: 400; color: var(--ink-3);
+  }
+  .inst-todos .inst-tabla tfoot tr {
+    box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px;
+    padding: 8px 10px; background: var(--surface-sunken); border-radius: var(--r-sm);
+  }
+  .inst-todos .inst-tabla tfoot th,
+  .inst-todos .inst-tabla tfoot td { display: block; padding: 0; border: 0; background: transparent; }
+  .inst-todos .inst-tabla tfoot td:empty { display: none; }
+  .inst-todos-corta th, .inst-todos-corta td { padding: 6px 8px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .inst-todos-chev { transition: none; }
+}
+
+/* ── Papel: Ctrl/Cmd+P de la página, o «Imprimir esta vista» (solo la vista). Sin botones, tablas enteras
+   (nada recortado ni deslizable), filas que no se parten y chips con su color (`38 L-89`). ── */
+@media print {
+  .inst-todos-barra,
+  .inst-todos-acciones,
+  .inst-todos-ayuda,
+  .inst-todos-pie { display: none !important; }
+  .inst-todos {
+    container-type: normal;                      /* en papel, tabla de verdad: sin fichas */
+    margin: 0; padding: 0; border: 0; border-radius: 0; background: #fff; color: #000;
+  }
+  .inst-todos-impreso { display: inline; }
+  .inst-todos-titulo { font-size: 15pt; }
+  .inst-todos-resumen { background: #fff; border: 1px solid #999; }
+  .inst-todos .inst-caja,
+  .inst-todos .inst-todos-caja { overflow: visible !important; max-width: none; border-color: #999; }
+  .inst-todos .inst-tabla, .inst-todos-corta { font-size: 9.5pt; }
+  .inst-todos .inst-tabla thead { display: table-header-group; }   /* el encabezado se repite en cada hoja */
+  .inst-todos .inst-tabla tfoot { display: table-row-group; }      /* el total, UNA vez al final (no al pie de cada hoja) */
+  .inst-todos .inst-tabla td.inst-col-entregas { min-width: 0; }
+  .inst-todos .inst-tabla th, .inst-todos .inst-tabla td,
+  .inst-todos-corta th, .inst-todos-corta td { color: #000; border-color: #bbb; }
+  .inst-todos .inst-tabla thead th, .inst-todos-corta thead th,
+  .inst-todos .inst-tabla tfoot th, .inst-todos .inst-tabla tfoot td { background: #fff; color: #000; }
+  .inst-todos tr, .inst-todos li { break-inside: avoid; page-break-inside: avoid; }
+  .inst-todos-h4, .inst-todos .inst-resumen { break-after: avoid; page-break-after: avoid; }
+  /* El título y el resumen de un accesorio no se parten ni se quedan al pie de una hoja sin su tabla */
+  .inst-todos-h4, .inst-todos .inst-resumen { break-inside: avoid; page-break-inside: avoid; }
+  .inst-todos .inst-caja { break-before: avoid; page-break-before: avoid; }
+  .inst-todos .inst-todos-indice a,
+  .inst-todos .inst-todos-saltos a { color: #000; text-decoration: none; }
+  .inst-todos code { color: #000; }
+  .inst-todos .inst-estado { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  /* «Imprimir esta vista»: lo que no está en el camino de la vista hasta <body> no sale */
+  html.inst-todos-imprimiendo .inst-todos-fuera { display: none !important; }
+  html.inst-todos-imprimiendo .app-main,
+  html.inst-todos-imprimiendo .page-container { margin: 0 !important; padding: 0 !important; max-width: none !important; }
+}
