@@ -233,6 +233,8 @@ function renderTabla() {
     tbody.innerHTML = `<tr><td colspan="11" class="td-empty">${
       cacheStockGlobal.length === 0 ? 'Sin suministros sembrados.' : 'Sin coincidencias.'
     }</td></tr>`;
+    // 99 §239: también sin filas, para que la vista «todos» abierta diga que el filtro no deja ver ninguno.
+    if (instalaciones) try { instalaciones.alPintarTabla(); } catch (err) { console.warn('[instalaciones]', err); }
     return;
   }
   tbody.innerHTML = rows.map((r) => {

@@ -14,6 +14,9 @@
 //
 // El tablero carga este módulo perezoso (`30 L-102`): si falta o falla, la tabla
 // sigue como antes. La lógica vive en domain/suministros_instalaciones.js.
+//
+// 99 §239: este módulo carga a su vez la vista de TODOS los accesorios
+// (ui/suministros-instalaciones-todos.js), que reutiliza sus piezas exportadas.
 // ══════════════════════════════════════════════════════════════
 
 import { instalacionesDeItem } from '../domain/suministros_instalaciones.js';
@@ -157,49 +160,49 @@ function htmlFila(f, unidad) {
         </tr>`;
 }
 
+// ── Piezas del detalle (99 §239): la vista de TODOS los accesorios (ui/suministros-instalaciones-todos.js) las
+//    usa tal cual, para que cada accesorio se vea allí igual que aquí. `htmlDetalle` sale idéntico. ──
+
 /**
- * HTML del detalle de un accesorio (texto escapado; sin DOM).
- * @param {object} det     resultado de `instalacionesDeItem`
- * @param {string} estado  de `estadoOrdenes`
+ * Resumen de lo instalado: total con su reparto, registrado y por registrar (o la frase de «nada instalado»).
+ * @param {string} [extra]  HTML que se agrega al final del mismo párrafo (la vista de todos pone lo disponible)
  */
-export function htmlDetalle(det, estado) {
+export function htmlResumenInstalado(det, estado, extra = '') {
   const u = det.unidad;
-  const titulo = `Dónde se instaló · <code>${esc(det.codigo)}</code> ${esc(det.nombre)}`;
-  const partes = [];
-  partes.push(`
-    <div class="inst-cabeza">
-      <h3 class="inst-titulo" id="${ID_TITULO}">${titulo}</h3>
-      <button type="button" class="btn btn-secondary inst-cerrar" data-inst-cerrar>Cerrar</button>
-    </div>`);
-
-  if (det.total > 0) {
-    let r = `Total instalado: ${frasesTotal(det, { num: (s) => `<b>${s}</b>`, u: esc(u) })}`;
-    r += `.<br>Registrado en Movimientos: <b>${fmtCant(det.registrado)} ${esc(u)}</b>`;
-    if (estado === 'ok') {
-      r += det.porRegistrar > 0
-        ? ` · Por registrar (según las órdenes de entrada): <b>${fmtCant(det.porRegistrar)} ${esc(u)}</b>`
-        : ' · Nada por registrar';
-    }
-    partes.push(`<p class="inst-resumen">${r}.</p>`);
-  } else {
-    partes.push('<p class="inst-resumen inst-vacio">Todavía no se ha instalado ninguna unidad de este accesorio en este contrato.</p>');
+  if (!(det.total > 0)) {
+    return '<p class="inst-resumen inst-vacio">Todavía no se ha instalado ninguna unidad de este accesorio en este contrato.</p>';
   }
+  let r = `Total instalado: ${frasesTotal(det, { num: (s) => `<b>${s}</b>`, u: esc(u) })}`;
+  r += `.<br>Registrado en Movimientos: <b>${fmtCant(det.registrado)} ${esc(u)}</b>`;
+  if (estado === 'ok') {
+    r += det.porRegistrar > 0
+      ? ` · Por registrar (según las órdenes de entrada): <b>${fmtCant(det.porRegistrar)} ${esc(u)}</b>`
+      : ' · Nada por registrar';
+  }
+  return `<p class="inst-resumen">${r}.${extra}</p>`;
+}
 
-  if (estado === 'leyendo') partes.push('<p class="inst-nota">Leyendo las órdenes de entrada y salida: por ahora se cuentan solo los movimientos.</p>');
-  if (estado === 'error') partes.push('<p class="inst-nota">No se pudieron leer las órdenes de entrada y salida: se cuentan solo los movimientos, como en la tabla.</p>');
-  if (estado === 'sin_nexo' && det.total > 0) partes.push('<p class="inst-nota">Este contrato no se cruza con las órdenes de entrada y salida: todo sale de los movimientos registrados.</p>');
+/** Avisos propios del accesorio: lo por registrar que esta versión no ubica y el descuadre con −Egresos ('' si nada). */
+export function htmlAvisosItem(det) {
+  const u = det.unidad;
+  let h = '';
   if (det.sinDesglose > 0) {
-    partes.push(`<p class="inst-nota">${fmtCant(det.sinDesglose)} ${esc(u)} de las órdenes están por registrar y esta versión de la página no ` +
-      'sabe en qué transformador: recargue la página para verlo.</p>');
+    h += `<p class="inst-nota">${fmtCant(det.sinDesglose)} ${esc(u)} de las órdenes están por registrar y esta versión de la página no ` +
+      'sabe en qué transformador: recargue la página para verlo.</p>';
   }
   if (det.cuadre && !det.cuadre.cuadra) {
-    partes.push(`<p class="inst-alerta">⚠ La suma de este detalle (${fmtCant(det.cuadre.detalle)} ${esc(u)}) no coincide con la columna ` +
-      `−Egresos de la tabla (${fmtCant(det.cuadre.tabla)} ${esc(u)}). Recargue la página; si sigue igual, avise para revisarlo.</p>`);
+    h += `<p class="inst-alerta">⚠ La suma de este detalle (${fmtCant(det.cuadre.detalle)} ${esc(u)}) no coincide con la columna ` +
+      `−Egresos de la tabla (${fmtCant(det.cuadre.tabla)} ${esc(u)}). Recargue la página; si sigue igual, avise para revisarlo.</p>`;
   }
+  return h;
+}
 
-  if (det.filas.length) {
-    const igual = det.cuadre && det.cuadre.cuadra ? '<span class="inst-sub">igual a la columna −Egresos</span>' : '';
-    partes.push(`
+/** Tabla por transformador con su total «igual a la columna −Egresos» ('' si no hay filas). */
+export function htmlTablaTransformadores(det) {
+  if (!det.filas.length) return '';
+  const u = det.unidad;
+  const igual = det.cuadre && det.cuadre.cuadra ? '<span class="inst-sub">igual a la columna −Egresos</span>' : '';
+  return `
     <div class="inst-caja">
       <table class="inst-tabla" role="table">
         <caption class="inst-sr">Dónde se instaló ${esc(det.codigo)}, por transformador: primero el que más unidades recibió.</caption>
@@ -223,15 +226,36 @@ export function htmlDetalle(det, estado) {
           </tr>
         </tfoot>
       </table>
-    </div>`);
-  }
+    </div>`;
+}
 
-  if (det.ingresos && det.ingresos.movimientos > 0) {
-    const n = det.ingresos.movimientos;
-    partes.push(`<p class="inst-ingresos">Además, este ítem tiene ${n} ${plural(n, 'ingreso', 'ingresos')} al inventario por ` +
-      `${fmtCant(det.ingresos.cantidad)} ${esc(u)}` + (det.ingresos.codigos.length ? ` (${det.ingresos.codigos.map(esc).join(', ')})` : '') +
-      '. Los ingresos no son instalaciones: no entran en este detalle.</p>');
-  }
+/** Los ingresos al inventario de este ítem, aparte: no son instalaciones ('' si no hay). */
+export function htmlIngresos(det) {
+  if (!(det.ingresos && det.ingresos.movimientos > 0)) return '';
+  const n = det.ingresos.movimientos;
+  return `<p class="inst-ingresos">Además, este ítem tiene ${n} ${plural(n, 'ingreso', 'ingresos')} al inventario por ` +
+    `${fmtCant(det.ingresos.cantidad)} ${esc(det.unidad)}` + (det.ingresos.codigos.length ? ` (${det.ingresos.codigos.map(esc).join(', ')})` : '') +
+    '. Los ingresos no son instalaciones: no entran en este detalle.</p>';
+}
+
+/**
+ * HTML del detalle de un accesorio (texto escapado; sin DOM).
+ * @param {object} det     resultado de `instalacionesDeItem`
+ * @param {string} estado  de `estadoOrdenes`
+ */
+export function htmlDetalle(det, estado) {
+  const titulo = `Dónde se instaló · <code>${esc(det.codigo)}</code> ${esc(det.nombre)}`;
+  const partes = [];
+  partes.push(`
+    <div class="inst-cabeza">
+      <h3 class="inst-titulo" id="${ID_TITULO}">${titulo}</h3>
+      <button type="button" class="btn btn-secondary inst-cerrar" data-inst-cerrar>Cerrar</button>
+    </div>`);
+  partes.push(htmlResumenInstalado(det, estado));
+  if (estado === 'leyendo') partes.push('<p class="inst-nota">Leyendo las órdenes de entrada y salida: por ahora se cuentan solo los movimientos.</p>');
+  if (estado === 'error') partes.push('<p class="inst-nota">No se pudieron leer las órdenes de entrada y salida: se cuentan solo los movimientos, como en la tabla.</p>');
+  if (estado === 'sin_nexo' && det.total > 0) partes.push('<p class="inst-nota">Este contrato no se cruza con las órdenes de entrada y salida: todo sale de los movimientos registrados.</p>');
+  partes.push(htmlAvisosItem(det), htmlTablaTransformadores(det), htmlIngresos(det));
   if (det.filas.length > 2) {          // con 3 fichas en celular ya hay que subir mucho para cerrar
     partes.push('<div class="inst-pie"><button type="button" class="btn btn-secondary inst-cerrar" data-inst-cerrar>Cerrar el detalle</button></div>');
   }
@@ -406,9 +430,19 @@ export function crearDetalleInstalaciones({ tbody, columnas, datos, doc = docume
     Promise.resolve().then(() => { if (t && t.isConnected && !tbody.contains(doc.activeElement)) ultimoFoco = null; });
   });
 
+  // 99 §239: botón «Ver dónde se instaló cada accesorio (todos)» con el detalle de todos a la vez. Módulo aparte,
+  // cargado perezoso (`32 L-102`): si falta o falla, el detalle de cada ítem sigue igual.
+  let todos = null;
+  import('./suministros-instalaciones-todos.js').then((m) => {
+    if (typeof m.crearVistaTodos !== 'function') return;
+    todos = m.crearVistaTodos({ tbody, datos, doc });
+    if (todos) todos.alPintarTabla();
+  }).catch((err) => console.warn('[instalaciones] vista de todos no disponible:', err));
+  const repintarTodos = () => { if (todos) try { todos.alPintarTabla(); } catch (err) { console.warn('[instalaciones] todos:', err); } };
+
   return {
     /** El tablero acaba de repintar las filas: botones, detalle abierto con los datos nuevos y foco. */
-    alPintarTabla() { decorar(); pintar('datos'); devolverFoco(); },
+    alPintarTabla() { decorar(); pintar('datos'); devolverFoco(); repintarTodos(); },
     seleccionado: () => sel,
     cerrar: () => cerrar(false)
   };
