@@ -108,7 +108,7 @@ describe('repositorio sobre el doble de Firestore', () => {
     assert.deepEqual(puntos.map((p) => [p.id, p.estado, p.quien]), [['0', 'PENDIENTE', 'contratista'], ['1', 'PENDIENTE', 'azt']]);
     assert.equal((await repo(TERCERO).listar()).lista.length, 0);
     await assert.rejects(repo(TERCERO).leer(r.id), (e) => e.codigo === 'no_existe' && e.message === MSG_OBS_NO_EXISTE);
-    // El admin ve todas (dos consultas: las suyas y las 50 más recientes).
+    // El admin ve todas (dos consultas: las suyas y todas; por páginas de 50 desde el 99 §233.13, aquí una cada una).
     const n = fs.consultas.length;
     assert.equal((await repo(ADMIN).listar()).lista.length, 1);
     assert.equal(fs.consultas.length - n, 2);

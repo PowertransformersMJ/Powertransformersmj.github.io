@@ -21,7 +21,7 @@
 
 import { h, vaciar, aviso, mensajeDe } from './comun.js';
 import { crearRepositorioObs } from '../../data/odt_afinia_obs.js';
-import { TOPES_OBS, ordenarLista, pendientesDeMiLado, textoConteo } from '../../domain/odt_afinia_obs.js';
+import { ordenarLista, pendientesDeMiLado, textoConteo } from '../../domain/odt_afinia_obs.js';
 import { contadorPorSubsanar } from '../../domain/odt_afinia_obs_contador.js';
 import { montarDetalleObs, chipObs } from './subsanar-detalle.js';
 import { montarRegistrarObs } from './subsanar-registrar.js';
@@ -111,6 +111,10 @@ export async function montarListaObs(contenedor, { repoObs, sesion, mensaje, alI
     contenedor.appendChild(h('p', { class: 'odt-vacio', text: sesion.esAdmin ? VACIO_ADMIN : VACIO_AZT }));
     return { lista };
   }
+  // 99 §233.13: la lista ya no se corta en 50 (listar lee por páginas). Si aun así llegó al tope de seguridad, se dice
+  // ANTES de la lista (con 2.000 filas, al final nadie lo ve) y sin llamarlas «las más recientes»: al admin se le suman
+  // las suyas, que pueden ser más viejas. La cifra sale de la lista misma, así es cierta con cualquier repositorio.
+  if (datos.tope) contenedor.appendChild(aviso('Se muestran ' + lista.length.toLocaleString('es-CO') + ' ODT; puede haber otras más antiguas que no aparecen en esta lista.', 'info'));
   // «Descargar Excel»: el lugar se reserva ya (sobre la lista); el bloque llega cuando carga su archivo.
   const zonaExcel = h('div', {});
   contenedor.appendChild(zonaExcel);
@@ -125,7 +129,6 @@ export async function montarListaObs(contenedor, { repoObs, sesion, mensaje, alI
         h('span', { class: 'odt-fila-meta', text: meta || '—' }),
         h('span', { class: 'odt-fila-meta odt-obs-conteo', text: textoConteo(o) })));
   })));
-  if (datos.tope) contenedor.appendChild(aviso('Se muestran las ' + TOPES_OBS.listado + ' más recientes.', 'info'));
   const mx = await cargarExcel();
   if (mx) {
     try { zonaExcel.appendChild(mx.bloqueDescargaExcel({ repoObs })); } catch (_) { /* sin el bloque: la lista sigue */ }

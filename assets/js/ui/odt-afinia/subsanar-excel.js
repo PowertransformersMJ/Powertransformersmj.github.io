@@ -23,7 +23,6 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { h, mensajeDe, aviso, vaciar } from './comun.js';
-import { TOPES_OBS } from '../../domain/odt_afinia_obs.js';
 import { armarHojas, obsParaExportar, nombreArchivoExcel } from '../../domain/odt_afinia_obs_excel.js';
 
 export const SHEETJS_CDN = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';
@@ -32,7 +31,9 @@ export const SHEETJS_SRI = 'sha384-vtjasyidUo0kW94K5MXDXntzOJpQgBKXmE7e2Ga4LG0sk
 /** Cuántas ODT se leen del servidor a la vez. */
 export const LECTURAS_A_LA_VEZ = 4;
 
-const plural = (n, uno, varios) => n + ' ' + (n === 1 ? uno : varios);
+// 99 §233.13: la lista puede pasar de 999 ODT; las cifras van con punto de miles, como en el contador de la pestaña.
+const num = (n) => Number(n).toLocaleString('es-CO');
+const plural = (n, uno, varios) => num(n) + ' ' + (n === 1 ? uno : varios);
 /** El mensaje de un error con «Vuelva a intentarlo.» solo si no lo pide ya («…inténtelo de nuevo.», «Recargue…»). */
 const conReintento = (m) => {
   const t = String(m || '').trim();
@@ -46,10 +47,12 @@ export const TEXTOS_EXCEL = Object.freeze({
     + 'registro fotográfico u ODT). Abre listo para filtrar. Sin marcar la casilla, solo trae las ODT abiertas. '
     + 'Lo que hay que corregir va completo en la última columna.',
   consultando: 'Consultando las ODT por subsanar…',
-  preparando: (n, total) => 'Preparando… ' + n + ' de ' + total,
+  preparando: (n, total) => 'Preparando… ' + num(n) + ' de ' + num(total),
   armando: 'Armando el archivo de Excel…',
   listo: (nombre, odts, puntos) => 'Listo: se descargó «' + nombre + '» con ' + plural(odts, 'ODT', 'ODT') + ' y ' + plural(puntos, 'punto', 'puntos') + '.',
-  tope: ' Solo trae las ' + TOPES_OBS.listado + ' ODT más recientes de la lista.',
+  // 99 §233.13: la lista ya no se corta en 50 (listar lee por páginas). Con el tope de seguridad no se dice «las más
+  // recientes» (al admin se le suman las suyas, que pueden ser más viejas): solo que puede haber otras más antiguas.
+  tope: ' Solo incluye las ODT de la lista; puede haber otras más antiguas que no aparecen en ella.',
   sinNada: 'No hay ODT por subsanar para descargar.',
   sinAbiertas: (resueltas) => 'No hay ODT abiertas por subsanar. Hay ' + plural(resueltas, 'ODT resuelta', 'ODT resueltas')
     + ': marque «Incluir las ya resueltas» para ' + (resueltas === 1 ? 'descargarla.' : 'descargarlas.'),
