@@ -5,7 +5,10 @@
 // tests-rules/odt_afinia_obs.rules.test.js). Lo que se escribe lo arma
 // data/odt_afinia_obs_lotes.js (puro); aquí solo va la entrada y salida:
 //   · listar          where('lectores','array-contains', uid) + orderBy('creadoEn','desc') + limit(50)
-//                     (índice compuesto en firestore.indexes.json) y, si es admin, además las 50 más recientes
+//                     (índice compuesto en firestore.indexes.json) y, si es admin, además orderBy + limit(50) de todas;
+//                     desde el 99 §233.13 (2026-11-30: había más de 50 obs y las más viejas no se veían) cada consulta se
+//                     lee por PÁGINAS de 50 con startAfter (el último documento de la anterior) hasta una incompleta,
+//                     con un tope de PAGINAS_LISTADO_OBS páginas (2.000 obs); la regla y el índice no cambian
 //   · leer            la obs y sus puntos (list con limit ≤ 40), DEL SERVIDOR
 //   · previaDelNro    ¿el N.º ya tiene una obs? {obsId, estado, libre} (solo admin; lee el candado)
 //   · registrar       lote: obs + candado del N.º + puntos (solo admin; el AZT, de la lista blanca y habilitado)
@@ -32,6 +35,12 @@ const CDN_FIRESTORE = 'https://www.gstatic.com/firebasejs/10.14.1/firebase-fires
 const COL_USUARIOS = 'usuarios';
 /** Espera máxima de un lote antes de ir a comprobar al servidor (como en data/odt_afinia.js). */
 export const TIEMPO_LOTE_OBS_MS = 60000;
+/**
+ * 99 §233.13: tope de SEGURIDAD de páginas por consulta de listar(), cada una de TOPES_OBS.listado (50, lo que deja la
+ * regla): 40 × 50 = 2.000 obs. Si se alcanza, listar() devuelve `tope: true` y la pantalla, el contador y el Excel lo
+ * avisan. Se exporta solo para las pruebas: ningún módulo del navegador lo pide (L-102).
+ */
+export const PAGINAS_LISTADO_OBS = 40;
 
 export const MSG_OBS_NO_EXISTE = 'La ODT por subsanar no existe o usted no está asignado a ella.';
 export const MSG_NRO_ABIERTO = 'Ya hay una ODT por subsanar ABIERTA con ese N.º: agregue los puntos en ella (o dela por resuelta antes de registrar otra).';
@@ -109,6 +118,30 @@ export function crearRepositorioObs(opciones = {}) {
   /** Lectura que DECIDE: siempre del servidor (un doble sin *FromServer cae a la normal). */
   const getServidor = (F, ref) => (F.getDocFromServer || F.getDoc)(ref);
   const getsServidor = (F, q) => (F.getDocsFromServer || F.getDocs)(q);
+  /**
+   * 99 §233.13: una consulta de obs leída por PÁGINAS de TOPES_OBS.listado (la regla no deja pedir más de 50 a la vez).
+   * Cada página sigue (startAfter) al último documento de la anterior —con su orden y su nombre: ni se salta ni se
+   * repite uno aunque dos tengan la misma hora— hasta una incompleta o PAGINAS_LISTADO_OBS páginas. Devuelve
+   * {docs, tope}: tope = la última página leída vino llena (puede haber más). Un SDK sin startAfter (un doble de las
+   * pruebas) lee una sola página, como antes. `parar` (99 §233.13, revisión) lo comparten las consultas de un mismo
+   * listar(): si una falla lo marca y la otra no pide más páginas (listar() ya respondió con el error: serían lecturas
+   * que nadie usa).
+   */
+  async function leerPaginas(F, col, filtros, parar = { si: false }) {
+    const docs = [];
+    let ultimo = null;
+    try {
+      for (let p = 0; p < PAGINAS_LISTADO_OBS && !parar.si; p++) {
+        const desde = ultimo ? [F.startAfter(ultimo)] : [];
+        const r = await getsServidor(F, F.query(col, ...filtros, ...desde, F.limit(TOPES_OBS.listado)));
+        docs.push(...r.docs);
+        if (r.docs.length < TOPES_OBS.listado) return { docs, tope: false };
+        if (typeof F.startAfter !== 'function') break;
+        ultimo = r.docs[r.docs.length - 1];
+      }
+    } catch (e) { parar.si = true; throw e; }
+    return { docs, tope: true };
+  }
 
   function sesion() {
     const s = leerSesion();
@@ -187,18 +220,24 @@ export function crearRepositorioObs(opciones = {}) {
   const repo = {
     modo: 'nube',
 
-    /** Las obs que la sesión puede ver: {lista, tope}. El AZT, las suyas; el admin, además las 50 más recientes. */
+    /**
+     * Las obs que la sesión puede ver: {lista, tope}. El AZT, las suyas; el admin, además todas. Desde el 99 §233.13,
+     * TODAS: cada consulta va por páginas de 50 (leerPaginas). `tope` si alguna llegó a PAGINAS_LISTADO_OBS páginas
+     * llenas, o si el SDK no trae startAfter y su única página vino llena (50). Si falla una página cualquiera, listar()
+     * rechaza con el mismo ErrorOdt que si fallara la primera (op), sin lista a medias.
+     */
     async listar() {
       const s = sesion();
       return op(async () => {
         const F = await sdk(); const d = await db();
         const col = F.collection(d, COL_OBS.obs);
-        const consultas = [F.query(col, F.where('lectores', 'array-contains', s.uid), F.orderBy('creadoEn', 'desc'), F.limit(TOPES_OBS.listado))];
-        if (s.esAdmin) consultas.push(F.query(col, F.orderBy('creadoEn', 'desc'), F.limit(TOPES_OBS.listado)));
-        const res = await Promise.all(consultas.map((q) => getsServidor(F, q)));
+        const consultas = [[F.where('lectores', 'array-contains', s.uid), F.orderBy('creadoEn', 'desc')]];
+        if (s.esAdmin) consultas.push([F.orderBy('creadoEn', 'desc')]);
+        const parar = { si: false };   // 99 §233.13: si una consulta falla, la otra deja de pedir páginas
+        const res = await Promise.all(consultas.map((filtros) => leerPaginas(F, col, filtros, parar)));
         const porId = new Map();
         for (const r of res) for (const x of r.docs) porId.set(x.id, obsDesdeDoc(x.id, x.data()));
-        return { lista: [...porId.values()], tope: res.some((r) => r.docs.length >= TOPES_OBS.listado) };
+        return { lista: [...porId.values()], tope: res.some((r) => r.tope) };
       });
     },
 

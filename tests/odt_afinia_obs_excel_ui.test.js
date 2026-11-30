@@ -281,13 +281,31 @@ describe('el bloque: casilla, avance, lo de cada quien y los errores', () => {
       assert.deepEqual(enfoques, esperado, conFoco ? 'Enter: el foco vuelve al botón' : 'sin foco en el botón: nada cambia');
     }
   });
-  test('con más de 50 en la lista, avisa que solo trae las más recientes', async () => {
+  // 99 §233.13: la lista ya no se corta en 50. Con el tope de seguridad, el aviso NO dice «las más recientes» (al admin se
+  // le suman las suyas, que pueden ser más viejas): solo que puede haber otras más antiguas.
+  test('con la lista en el tope de seguridad, avisa que puede haber otras más antiguas (sin «las más recientes»)', async () => {
+    const abierta = { id: 'IdObsPruebaZ00000001', nro: '90000009', estado: 'ABIERTA' };
     const r = await descargarExcel({
-      repoObs: { listar: async () => ({ lista: [{ id: 'IdObsPruebaZ00000001', nro: '90000009', estado: 'ABIERTA' }], tope: true }),
-        leer: async () => ({ obs: { id: 'IdObsPruebaZ00000001', nro: '90000009', estado: 'ABIERTA' }, puntos: [] }) },
+      repoObs: { listar: async () => ({ lista: [abierta], tope: true }), leer: async () => ({ obs: abierta, puntos: [] }) },
       cargarXlsx: async () => XLSX_REAL, entregar: () => {}, ahora: () => new Date(Date.UTC(2026, 10, 24, 15, 0))
     });
-    assert.match(r.mensaje, /con 1 ODT y 0 puntos\. Solo trae las 50 ODT más recientes de la lista\.$/);
+    assert.match(r.mensaje, /con 1 ODT y 0 puntos\. Solo incluye las ODT de la lista; puede haber otras más antiguas que no aparecen en ella\.$/);
+    assert.doesNotMatch(r.mensaje, /más recientes/);
+  });
+  // 99 §233.13: la lista puede pasar de 999 ODT; las cifras van con punto de miles, como el contador de la pestaña («1.714+»).
+  test('más de 999 ODT: «Preparando… 0 de 1.200» y «con 1.200 ODT», con punto de miles', async () => {
+    const lista = Array.from({ length: 1200 }, (_, i) => ({ id: 'IdObsPruebaM' + String(i).padStart(8, '0'), nro: '9' + String(i).padStart(7, '0'), estado: 'ABIERTA' }));
+    const porId = new Map(lista.map((o) => [o.id, o]));
+    const vistos = [];
+    const r = await descargarExcel({
+      repoObs: { listar: async () => ({ lista, tope: false }), leer: async (id) => ({ obs: porId.get(id), puntos: [] }) },
+      cargarXlsx: async () => XLSX_REAL, entregar: () => {}, alEstado: (t) => vistos.push(t), ahora: () => new Date(Date.UTC(2026, 10, 24, 15, 0))
+    });
+    assert.equal(vistos[1], 'Preparando… 0 de 1.200');
+    assert.equal(vistos.at(-2), 'Preparando… 1.200 de 1.200');
+    assert.match(r.mensaje, /con 1\.200 ODT y 0 puntos\.$/);
+    assert.equal(TEXTOS_EXCEL.listo('ODT_por_subsanar_2026-11-30.xlsx', 1714, 3000), 'Listo: se descargó «ODT_por_subsanar_2026-11-30.xlsx» con 1.714 ODT y 3.000 puntos.');
+    assert.equal(TEXTOS_EXCEL.sinAbiertas(1200), 'No hay ODT abiertas por subsanar. Hay 1.200 ODT resueltas: marque «Incluir las ya resueltas» para descargarlas.');
   });
 });
 
