@@ -1727,6 +1727,62 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    // ══════════════════════════════════════════════════════════════
+    // Facturación · generadores de actas de conciliación (99 §240, pedido del Ingeniero del 2026-11-30; bloque ADITIVO)
+    // Los DATOS de cada generador (catálogo y precios, transformadores y OT, plantillas Word, datos privados que su
+    // programa trae escritos) NO van al repo público: viven aquí y solo los leen y escriben administradores con perfil.
+    //   · facturacion_generadores/{id}: la versión VIGENTE (id: uno de los 7). `datos` es el JSON de APP_DATA (texto,
+    //     ≤ 1.000.000 caracteres), `huella` su SHA-256 (se comprueba aquí), el archivo de origen, la comparación del
+    //     programa con el publicado, el número de versión, quién y cuándo (hora del servidor).
+    //   · facturacion_generadores/{id}/versiones/{n}: cada carga deja una VERSIÓN igual a la vigente, en el MISMO lote;
+    //     nunca cambia ni se borra. La vigente se crea con versión 1 y cada carga la sube de a 1.
+    // Nada se borra (delete false). Pruebas: tests-rules/facturacion.rules.test.js. Va ANTES del rastro del visitante:
+    // las pruebas estáticas de otros bloques los leen «desde su cabecera hasta el resto cerrado».
+    function facId(id) {
+      return id in ['applus', 'cdm-g1', 'tys-g2', 'tys-g3', 'moto', 'pls-rco', 'aceite-cidet-cdm'];
+    }
+    function facAdmin() { return hasProfile() && isAdmin(); }
+    function facRuta(id) { return /databases/$(database)/documents/facturacion_generadores/$(id); }
+    function facRutaVersion(id, n) { return /databases/$(database)/documents/facturacion_generadores/$(id)/versiones/$(n); }
+    function facHex(v) { return v is string && v.matches('^[0-9a-f]{64}$'); }
+    function facCarga(d) {
+      return d.size() == 8
+        && d.keys().hasOnly(['datos', 'huella', 'bytes', 'archivo', 'programa', 'version', 'cargadoPor', 'cargadoEn'])
+        && d.datos is string && d.datos.size() >= 2 && d.datos.size() <= 1000000
+        && facHex(d.huella) && hashing.sha256(d.datos).toHexString().lower() == d.huella
+        && d.bytes is int && d.bytes >= d.datos.size() && d.bytes <= 1000000
+        && d.archivo is map && d.archivo.size() == 3 && d.archivo.keys().hasOnly(['nombre', 'bytes', 'sha256'])
+        && d.archivo.nombre is string && d.archivo.nombre.matches('^[^/\\\\]{1,200}$')
+        && d.archivo.bytes is int && d.archivo.bytes >= 1 && d.archivo.bytes <= 20971520
+        && facHex(d.archivo.sha256)
+        && d.programa is map && d.programa.size() == 3 && d.programa.keys().hasOnly(['sha256', 'igual', 'estilosIguales'])
+        && facHex(d.programa.sha256) && d.programa.igual is bool && d.programa.estilosIguales is bool
+        && d.version is int && d.version >= 1 && d.version <= 999999
+        && d.cargadoPor == {'uid': request.auth.uid, 'nombre': profile().get('nombre', '')}
+        && d.cargadoEn == request.time;
+    }
+    match /facturacion_generadores/{id} {
+      allow get: if facAdmin() && facId(id);
+      allow list: if facAdmin() && request.query.limit <= 10;
+      allow create: if facAdmin() && facId(id) && facCarga(request.resource.data)
+        && request.resource.data.version == 1
+        && existsAfter(facRutaVersion(id, '1'));
+      allow update: if facAdmin() && facId(id) && facCarga(request.resource.data)
+        && request.resource.data.version == resource.data.version + 1
+        && existsAfter(facRutaVersion(id, string(request.resource.data.version)));
+      allow delete: if false;
+
+      match /versiones/{n} {
+        allow get: if facAdmin() && facId(id);
+        allow list: if facAdmin() && request.query.limit <= 50;
+        // Solo en el lote que sube la vigente: la versión es IGUAL a la vigente tal como queda, y su número es el suyo.
+        allow create: if facAdmin() && facId(id) && n.matches('^[1-9][0-9]{0,5}$')
+          && request.resource.data == getAfter(facRuta(id)).data
+          && request.resource.data.version == int(n);
+        allow update, delete: if false;
+      }
+    }
+
     // ── Rastro de actividad del visitante (`99 §199`, pedido del Ingeniero 2026-11-01: «cuántas veces inicia
     // sesión, qué consulta, todo»; control interno). El navegador del visitante AGREGA sus propios eventos
     // (forma acotada: domain/rastro_visitante.js) con la hora del servidor; nadie los edita; solo el
