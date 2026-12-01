@@ -18,7 +18,7 @@ import {
   CONTEXTOS, claseDe, leerTablaMarcas, tokensCss, contextosCss, mismaFormaCss, ErrorContexto, TOPE_VALOR
 } from '../assets/js/domain/facturacion_marcas.js';
 import { estadoGenerador, tamano, fechaHora, tituloGenerador } from '../assets/js/ui/facturacion/app.js';
-import { valoresPublicados, numerarNuevos } from '../scripts/facturacion-programa.mjs';
+import { valoresPublicados, numerarNuevos, mensajeSinUso } from '../scripts/facturacion-programa.mjs';
 import { descargarBabel, INTENTOS_DESCARGA, COPIA_BABEL } from '../scripts/facturacion-babel.mjs';
 
 const sha = (s) => createHash('sha256').update(s).digest('hex');
@@ -32,6 +32,18 @@ const tablaDe = (programa, estilos, marcasP, marcasE = {}, tipos = {}) => leerTa
   generador: 'x', programa: { sha256: sha(programa), marcas: marcasP }, estilos: { sha256: sha(estilos), marcas: marcasE }, tipos
 });
 const evaluar = (bloque) => { const window = {}; new Function('window', bloque)(window); return window.APP_DATA; };
+
+// 99 §240 r4: como los ejemplos «Ej. …» de los campos Zona y Municipio (los 2 con los mismos 60 caracteres a cada lado;
+// lo distinto, la etiqueta, está más lejos) y el de Departamento, que cierra la fila. Valores INVENTADOS.
+const campo = (etiqueta, k, despues) => `      <label>${etiqueta}</label>\n      <input type="text" onChange={e => poner(e.target.value.toUpperCase())}\n`
+  + `             placeholder="Ej. __SGM_DATO_${k}__..."/>\n    </div>\n${despues}`;
+const SIGUE = '    <div className="campo" style={{marginBottom: 0}}>\n';
+const FIN_FILA = '  </div>\n\n  <div className="fila" style={{marginBottom: 14}}>\n' + SIGUE;
+const PUB_CAMPOS = '<div className="fila">\n' + SIGUE + campo('Zona', '01', SIGUE) + campo('Departamento', '02', FIN_FILA)
+  + campo('Municipio', '03', SIGUE) + '      <label>Código</label>\n    </div>\n  </div>\n';
+const M_CAMPOS = { '01': ['jsx-atributo'], '02': ['jsx-atributo'], '03': ['jsx-atributo'] };
+const V_CAMPOS = { '01': 'NORTE FICTICIO, SUR FICTICIO', '02': 'ESTADO UNO, ESTADO DOS', '03': 'PUEBLO UNO, PUEBLO DOS' };
+const ORIG_CAMPOS = restaurarPrograma(PUB_CAMPOS, V_CAMPOS, M_CAMPOS);
 
 describe('catálogo de los 7 generadores', () => {
   test('los 7 ids pedidos, con contrato y firma; rutas públicas por id', () => {
@@ -343,6 +355,48 @@ describe('marcas de datos: restaurar y extraer (cada una con su clase)', () => {
     assert.equal(r.metodo, 'contexto');
     assert.deepEqual(r.extra, { '01': '11111111111', '02': '22222222222' });
   });
+  test('99 §240 r4: dos lugares con el MISMO contexto se distinguen (el contexto crece hasta ser único en el PUBLICADO)', () => {
+    const alrededor = (k, n) => { const i = PUB_CAMPOS.indexOf(marca(k)); return [PUB_CAMPOS.slice(i - n, i), PUB_CAMPOS.slice(i + marca(k).length, i + marca(k).length + n)]; };
+    assert.deepEqual(alrededor('01', 60), alrededor('03', 60), 'control: los lugares de la 01 y la 03 son gemelos a 60 caracteres');
+    const r = extraerDatosPrograma(ORIG_CAMPOS + '\n// cambio lejos', PUB_CAMPOS, { marcas: M_CAMPOS });
+    assert.equal(r.metodo, 'contexto');
+    assert.deepEqual(r.extra, V_CAMPOS);
+    assert.deepEqual([...r.faltan, ...r.choques], []);
+  });
+  test('99 §240 r4: si el original PIERDE el lugar de una marca con lugar gemelo, esa marca FALTA (no toma el valor de su vecina)', () => {
+    const sinMunicipio = ORIG_CAMPOS.replace(`placeholder="Ej. ${V_CAMPOS['03']}..."`, 'placeholder="Municipio"');
+    assert.notEqual(sinMunicipio, ORIG_CAMPOS);
+    const r = extraerDatosPrograma(sinMunicipio, PUB_CAMPOS, { marcas: M_CAMPOS });
+    assert.deepEqual(r.faltan, ['03'], 'antes de r4, la 03 tomaba EN SILENCIO el valor de la 01 (su contexto de 60 solo quedaba en el lugar de la 01)');
+    assert.deepEqual(r.choques, []);
+    assert.deepEqual(r.extra, { '01': V_CAMPOS['01'], '02': V_CAMPOS['02'] });
+    // Y lo mismo si cambia el texto JUSTO al lado de la marca (como una edición junto a una marca del bloque Pruebas de APPLUS).
+    const junto = ORIG_CAMPOS.replace(`placeholder="Ej. ${V_CAMPOS['03']}..."/>`, `placeholder="Ej. ${V_CAMPOS['03']}..." />`);
+    const j = extraerDatosPrograma(junto, PUB_CAMPOS, { marcas: M_CAMPOS });
+    assert.ok(j.faltan.includes('03') && !('03' in j.extra), 'la 03 falta');
+    assert.equal(j.extra['01'], V_CAMPOS['01']);
+  });
+  test('99 §240 r4: una marca repetida en dos lugares gemelos SÍ se halla (los dos lugares son de ella), también si el original pierde uno', () => {
+    const bloque = 'x'.repeat(30) + '\n' + campo('Zona', '01', SIGUE);
+    const pub = bloque + bloque + '<p>fin</p>\n';
+    const m = { '01': ['jsx-atributo'] };
+    const orig = restaurarPrograma(pub, { '01': V_CAMPOS['01'] }, m);
+    assert.deepEqual(extraerDatosPrograma(orig + '// cambio', pub, { marcas: m }).extra, { '01': V_CAMPOS['01'] });
+    const sinUno = orig.replace(`placeholder="Ej. ${V_CAMPOS['01']}..."`, 'placeholder="Zona"');
+    assert.deepEqual(extraerDatosPrograma(sinUno, pub, { marcas: m }).extra, { '01': V_CAMPOS['01'] });
+  });
+  test('99 §240 r4: si el contexto no se puede hacer único en el publicado, esa marca falta (no adivina)', () => {
+    // Dos marcas DISTINTAS rodeadas de lo mismo más allá del contexto más grande (1920 caracteres a cada lado): nada las
+    // distingue en el publicado, así que ninguna se ubica por contexto.
+    const relleno = '// ' + 'relleno '.repeat(250) + '\n';
+    const pub = relleno + "f('__SGM_DATO_01__');\n" + relleno + "f('__SGM_DATO_02__');\n" + relleno;
+    const m = { '01': ['js-comilla-simple'], '02': ['js-comilla-simple'] };
+    const orig = restaurarPrograma(pub, { '01': 'Uno Ficticio', '02': 'Dos Ficticio' }, m);
+    assert.equal(extraerDatosPrograma(orig, pub, { marcas: m }).igual, true, 'control: igual al publicado, por la comparación exacta');
+    const r = extraerDatosPrograma(orig + '// cambio', pub, { marcas: m });
+    assert.deepEqual(r.faltan.sort(), ['01', '02']);
+    assert.deepEqual(r.extra, {});
+  });
   test('contexto: una lista de marcas seguidas (cantidades de ejemplo) se distingue con las vecinas como comodines', () => {
     const pub = "const qs = ['(X__SGM_DATO_01__)', '(X__SGM_DATO_02__)', '(X__SGM_DATO_03__)', '(X__SGM_DATO_04__)'];\nfin();";
     const m = { '01': ['js-comilla-simple'], '02': ['js-comilla-simple'], '03': ['js-comilla-simple'], '04': ['js-comilla-simple'] };
@@ -441,6 +495,61 @@ describe('99 §240: publicar un programa corregido (scripts/facturacion-programa
     // Una «ultima» que no es un número de marca se niega; los errores nunca traen el valor.
     assert.throws(() => numerarNuevos({ valores: {}, lista: [], textos: textos3, ultima: 'x' }), /ultima/);
     assert.throws(() => numerarNuevos({ valores: {}, lista: ['Valor Que No Está'], textos: textos3 }), (e) => !e.message.includes('Valor Que No Está'));
+  });
+  // 99 §240 r4: el ejemplo de un campo (marca 01) y un nombre (marca 02); el programa usa la palabra «municipio» en el código.
+  const pubC = { programa: 'const campo = <input value={estado.municipio} placeholder="Ej. __SGM_DATO_01__..." />;\nconst firma = \'__SGM_DATO_02__\';', estilos: 'a{}' };
+  const tablaC = { programa: { marcas: { '01': ['jsx-atributo'], '02': ['js-comilla-simple'] } }, estilos: { marcas: {} } };
+  const vC = { '01': 'PUEBLO UNO, PUEBLO DOS', '02': 'Persona Ficticia' };
+  const tiposC = { '01': 'acta', '02': 'privado' };
+  const anteriorC = { programa: restaurarPrograma(pubC.programa, vC, tablaC.programa.marcas), estilos: 'a{}' };
+  test('99 §240 r4: el dato cambió por una palabra COMÚN del programa: se niega diciendo qué pasó y qué hacer; con --anterior, la marca se retira', () => {
+    const textos = { programa: anteriorC.programa.replace(`Ej. ${vC['01']}...`, 'Ej. municipio...'), estilos: 'a{}' };
+    // La comparación exacta lo toma como el valor nuevo de la 01 (cabe en su clase); al publicarlo se taparía también en el
+    // código (estado.municipio): antes, el script se detenía después con «lugar sin clase permitida (token «name»)».
+    const sin = valoresPublicados({ textos, pub: pubC, tablaPub: tablaC, tiposPublicados: tiposC });
+    assert.match(sin.error, /marcas 01/);
+    assert.match(sin.error, /palabra común/);
+    assert.match(sin.error, /Qué hacer: vuelva a correr con --anterior/);
+    assert.ok(!sin.error.includes(vC['01']) && !sin.error.includes('municipio'), 'el mensaje no trae valores');
+    const con = valoresPublicados({ textos, pub: pubC, tablaPub: tablaC, tiposPublicados: tiposC, anterior: anteriorC });
+    assert.equal(con.error, null);
+    assert.deepEqual(con.valores, { '02': vC['02'] }, 'la 01 se retira: su lugar queda con la palabra común tal cual');
+    assert.ok(con.avisos.some((a) => /marca 01.*se retira/.test(a)));
+  });
+  test('99 §240 r4: dos marcas con el MISMO texto en el original: se niega diciendo cuáles y qué hacer; con --anterior sale bien', () => {
+    const textos = { programa: anteriorC.programa.replace(`Ej. ${vC['01']}...`, `Ej. ${vC['02']}...`), estilos: 'a{}' };
+    const sin = valoresPublicados({ textos, pub: pubC, tablaPub: tablaC, tiposPublicados: tiposC });
+    assert.match(sin.error, /las marcas 01, 02 traen ahora el mismo texto/);
+    assert.match(sin.error, /--anterior/);
+    assert.ok(!sin.error.includes(vC['02']));
+    const con = valoresPublicados({ textos, pub: pubC, tablaPub: tablaC, tiposPublicados: tiposC, anterior: anteriorC });
+    assert.equal(con.error, null);
+    assert.deepEqual(con.valores, { '02': vC['02'] }, 'la 01 se retira; la 02 queda en los dos lugares');
+    assert.ok(con.avisos.some((a) => /marca 02.*conserva su número.*OTRO texto/.test(a)));
+  });
+  test('99 §240 r4: el original pierde el lugar de una marca con lugar gemelo: el script pide --anterior (no toma el valor de la vecina)', () => {
+    const pub = { programa: PUB_CAMPOS, estilos: 'a{}' };
+    const tabla = { programa: { marcas: M_CAMPOS }, estilos: { marcas: {} } };
+    const anterior = { programa: ORIG_CAMPOS, estilos: 'a{}' };
+    const textos = { programa: ORIG_CAMPOS.replace(`placeholder="Ej. ${V_CAMPOS['03']}..."`, 'placeholder="Municipio"'), estilos: 'a{}' };
+    const sin = valoresPublicados({ textos, pub, tablaPub: tabla });
+    assert.match(sin.error, /justo al lado de las marcas 03:/);
+    assert.ok(!sin.error.includes(V_CAMPOS['01']));
+    const con = valoresPublicados({ textos, pub, tablaPub: tabla, anterior });
+    assert.equal(con.error, null);
+    assert.deepEqual(con.valores, { '01': V_CAMPOS['01'], '02': V_CAMPOS['02'] }, 'la 03 se retira; la 01 conserva el suyo');
+    assert.ok(con.avisos.some((a) => /marca 03.*se retira/.test(a)));
+  });
+  test('99 §240 r4: el mensaje de «sin lugar» dice la causa (mismo texto que otra marca, o dentro de una más larga) y qué hacer, sin valores', () => {
+    const igual = mensajeSinUso(['02'], { '01': 'Ana Ficticia', '02': 'Ana Ficticia' });
+    assert.match(igual, /marca 02: trae el mismo texto que la marca 01/);
+    const dentro = mensajeSinUso(['02'], { '01': 'Ing. Ana Ficticia', '02': 'Ana Ficticia' });
+    assert.match(dentro, /marca 02: su texto solo está dentro del de la marca 01/);
+    for (const m of [igual, dentro]) {
+      assert.match(m, /--literales/);
+      assert.match(m, /--anterior/);
+      assert.ok(!m.includes('Ana Ficticia'));
+    }
   });
   test('99 §240 r3: si el valor de una marca solo queda DENTRO de otro valor más largo, se retira (no queda sin lugar)', () => {
     const pubB = { programa: "const cargo = '__SGM_DATO_01__';\n// firma: __SGM_DATO_02__\nconst z = 1;", estilos: 'a{}' };
@@ -626,9 +735,31 @@ describe('revisión por forma (lo que no puede quedar en un archivo público)', 
     const t = ['.x{grid-column:2/3}', 'react/18.3.1/umd', 'TENSION 230/115/69/34.5/13.2 KV', '(2026-11-30)', 'márgenes 0/70',
       "const MESES = ['Enero','Febrero','Marzo'];", 'fmt(fsi.getMonth())', 'el mes de ${mesLower} del ${yyyy}', 'T1-${x}', 'dd/mm/aaaa',
       'offset-2020', 'const MESES_LOWER = MESES.map(m => m.toLowerCase());', '`${yyyy}-${mm}-${dd}`', 'jszip/3.10.1/jszip.min.js',
-      'TR_${matricula}', 'T1-${a}/${b}'].join('\n');
-    assert.deepEqual(literalesPorForma(t), []);
+      'TR_${matricula}', 'T1-${a}/${b}', 'RESPALDO, TRAFO-MOVIL...', "tipo === 'TRAFO-MOVIL'", 'utf8-abc', 'node20-test1.5', 'T-${x}'].join('\n');
+    assert.deepEqual(literalesPorForma(t, { codigoDelModulo: true }), [], 'en el CÓDIGO del módulo');
     assert.deepEqual(FECHAS_DE_NOTAS, ['2026-11-30'], 'solo la fecha de las notas del módulo');
+  });
+  test('99 §240 r4: la fecha de las notas de SGM se exceptúa SOLO en el código del módulo; en un programa publicado se ve (y el script no la exceptúa)', () => {
+    for (const f of FECHAS_DE_NOTAS) {
+      assert.deepEqual(literalesPorForma(`// medido el ${f}`, { codigoDelModulo: true }), []);
+      assert.deepEqual(literalesPorForma(`useState('${f}')`).map((x) => x.tipo), ['fecha'], 'un programa publicado (sin la opción)');
+      assert.deepEqual(literalesPorForma(`useState('${f}')`, { codigoDelModulo: 'sí' }).map((x) => x.tipo), ['fecha'], 'solo con true');
+    }
+    // El script que publica un programa revisa lo saneado SIN la excepción.
+    const script = readFileSync(new URL('../scripts/facturacion-programa.mjs', import.meta.url), 'utf8');
+    assert.match(script, /literalesPorForma\(saneado\.programa\)/);
+    assert.doesNotMatch(script, /codigoDelModulo/);
+  });
+  test('99 §240 r4: ve las demás formas de las listas de transformadores (puesta a tierra, el móvil con su subestación y «T-<letras><n>»), todo inventado', () => {
+    const casos = [
+      "'TPT9-QQQ99.9'", '`<w:t>TR_TPT9-QQQ99.9</w:t>`', '// tpt9-qqq99.9', 'QQQQ9-ZZZ99.9', 'TPT9-QQQQ99,9', '"TPT9Q-Q/Q-ZZZ99,9"',
+      'TRAFO-MOVIL QQQ 999/99.9/99.9', "'TRAFO-MOVIL QQQ 99.9/99.9'", "placeholder=\"Ej. T-QQQ99, otra\"", "'t-qqq99'"
+    ];
+    for (const t of casos) {
+      const r = literalesPorForma(t);
+      assert.deepEqual(r.map((x) => x.tipo), ['matrícula de transformador'], t);
+      assert.ok(!/[A-Za-z\d]/.test(r[0].muestra), 'la matrícula sale tapada entera: ' + t);
+    }
   });
   test('99 §240 r3: ve matrículas pegadas a «_», en minúsculas, con un guion de más o sin guion tras el número; fechas aaaa-mm-dd, dd-mm-aaaa y dd.mm.aaaa; y periodos con guion, «/», «_» o punto (todo inventado)', () => {
     const casos = [

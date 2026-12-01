@@ -22,7 +22,7 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 import {
-  GENERADORES, generadorPorId, nombreGenerador, RE_MARCA, TOPE_VALOR, valorSeguro, restaurarPrograma
+  GENERADORES, generadorPorId, nombreGenerador, RE_MARCA, TOPE_VALOR, valorSeguro, restaurarPrograma, marca
 } from './facturacion_generadores.js';
 import { claseDe, unidadEn } from './facturacion_marcas.js';
 
@@ -324,7 +324,9 @@ function alinearExacto(o, p, marcas, clases) {
  *     programa del archivo es IGUAL al publicado.
  *   · contexto: si no, cada marca se busca por lo que la rodea en el publicado (desde 60 caracteres a cada lado; las
  *     marcas vecinas cuentan como comodines de su clase); vale si todas sus apariciones dan el mismo valor. El programa
- *     del archivo es DISTINTO.
+ *     del archivo es DISTINTO. El contexto crece hasta que es ÚNICO en el PUBLICADO (99 §240 r4): solo da lugares de
+ *     esa misma marca. Si no se puede hacer único, esa aparición no da valor (la marca queda en `faltan` si ninguna
+ *     otra lo da): nunca toma el valor de una vecina con el mismo contexto.
  * `opciones.soloExacto` corta tras el intento exacto; `opciones.soloContexto` se salta el exacto (lo usa el script
  * que publica un programa para comprobar que cada marca se puede hallar también por su contexto).
  */
@@ -339,10 +341,14 @@ export function extraerDatosPrograma(original, publicado, opciones = {}) {
   if (opciones.soloExacto) return { extra: {}, faltan: claves, choques: [], igual: false, metodo: 'exacto' };
 
   // Por contexto: lo que rodea cada marca en el publicado, con las marcas VECINAS como comodines de su clase (así dos
-  // marcas seguidas, p. ej. una lista de cantidades de ejemplo, se distinguen igual).
-  const comodin = (m) => `(?:${clases[m.k].unidad}){1,${TOPE_VALOR}}?`;
+  // marcas seguidas, p. ej. una lista de cantidades de ejemplo, se distinguen igual). Para buscar en el PUBLICADO, el
+  // comodín de una vecina admite su marca o un valor de su clase.
+  const comodin = (m, enPublicado) => {
+    const valor = `(?:${clases[m.k].unidad}){1,${TOPE_VALOR}}?`;
+    return enPublicado ? `(?:__SGM_DATO_\\d{2,3}__|${valor})` : valor;
+  };
   /** El patrón del tramo [desde, hasta) del publicado (sin cortar marcas: si el borde cae en una, se recorta). */
-  const patron = (desde, hasta) => {
+  const patron = (desde, hasta, enPublicado = false) => {
     let src = '';
     let pos = desde;
     let fin = hasta;
@@ -350,28 +356,44 @@ export function extraerDatosPrograma(original, publicado, opciones = {}) {
       if (m.hasta <= desde || m.desde >= fin) continue;
       if (m.desde < desde) { pos = m.hasta; continue; }
       if (m.hasta > fin) { fin = m.desde; break; }
-      src += escaparRe(p.slice(pos, m.desde)) + comodin(m);
+      src += escaparRe(p.slice(pos, m.desde)) + comodin(m, enPublicado);
       pos = m.hasta;
     }
     return src + escaparRe(p.slice(pos, Math.max(pos, fin)));
   };
+  // (Con tope: un archivo armado para repetir el contexto no deja la pestaña colgada recorriendo el texto entero.)
+  const hueco = `([\\s\\S]{0,${TOPE_VALOR * 8}}?)`;
+  /** Lo que queda en el hueco en TODOS los lugares de `texto` con ese contexto, también los que se solapan (en una
+   * lista repetitiva, el primero puede estar corrido). */
+  const enTodos = (izq, der, texto) => {
+    const re = new RegExp(izq + hueco + der, 'gu');
+    const out = [];
+    for (let x = re.exec(texto); x; x = re.exec(texto)) { out.push(x[1]); re.lastIndex = x.index + 1; }
+    return out;
+  };
   const hallados = new Map();
   marcas.forEach((m) => {
     const c = clases[m.k];
+    const propia = marca(m.k);
     let lugares = [];
     // Primero se ubica el LUGAR: el contexto con cualquier cosa en medio (así, si ahí hay algo que no cabe en la clase,
     // no se toma por error el valor de otro bloque parecido). El contexto crece (60, 120, 240… hasta 1920 caracteres a
-    // cada lado) mientras aparezca en más de un lugar (p. ej. el bloque de Brigada y el de Pruebas de APPLUS).
+    // cada lado) hasta que es ÚNICO en el PUBLICADO (99 §240 r4): todos los lugares del publicado con ese contexto son
+    // de ESTA marca. Se mide en el publicado, no en el original: si el original perdió el lugar de la marca, un contexto
+    // que en el publicado también rodea a otra marca (los ejemplos «Ej. …» de Zona y Municipio, los bloques de Brigada y
+    // Pruebas de APPLUS) caería en el lugar de la vecina y tomaría su valor en silencio. Recién entonces se busca en el
+    // original (y, si ahí aparece en más de un lugar, sigue creciendo). Si no se puede hacer único, no adivina.
     for (let n = CONTEXTO; n <= CONTEXTO * 32; n *= 2) {
-      const izq = patron(Math.max(0, m.desde - n), m.desde);
-      const der = patron(m.hasta, Math.min(p.length, m.hasta + n));
-      if (!izq || !der) break;                                // sin contexto a los dos lados: no se usa esta aparición
-      // (Con tope: un archivo armado para repetir el contexto no deja la pestaña colgada recorriendo el texto entero.)
-      const re = new RegExp(izq + `([\\s\\S]{0,${TOPE_VALOR * 8}}?)` + der, 'gu');
-      // TODAS las apariciones, también las que se solapan (en una lista repetitiva, la primera puede estar corrida).
-      lugares = [];
-      for (let x = re.exec(o); x; x = re.exec(o)) { lugares.push(x[1]); re.lastIndex = x.index + 1; }
-      const crece = m.desde - n > 0 || m.hasta + n < p.length;
+      const desde = Math.max(0, m.desde - n);
+      const hasta = Math.min(p.length, m.hasta + n);
+      const izq = patron(desde, m.desde);
+      const der = patron(m.hasta, hasta);
+      if (!izq || !der) { lugares = []; break; }            // sin contexto a los dos lados: no se usa esta aparición
+      const crece = desde > 0 || hasta < p.length;
+      const enPublicado = enTodos(patron(desde, m.desde, true), patron(m.hasta, hasta, true), p);
+      const unico = enPublicado.length > 0 && enPublicado.every((v) => v === propia);
+      if (!unico) { lugares = []; if (crece) continue; break; }
+      lugares = enTodos(izq, der, o);
       if (lugares.length <= 1 || !crece) break;
     }
     // Después, el valor: solo si cabe en la clase de la marca (si no, esa marca queda sin valor).
