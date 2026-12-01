@@ -31,12 +31,14 @@ jobs:
     name: Verificación previa (CI)
     uses: ./.github/workflows/ci.yml
 
-  build-deploy:
+  # Armar y subir el artefacto (aquí) y desplegarlo (`deploy`, abajo) van en DOS trabajos, como la plantilla
+  # de GitHub. En uno solo, «Desplegar» pedía el artefacto medio segundo después de subirlo y GitHub a veces
+  # aún no lo listaba («No artifacts named "github-pages" were found»): el 1/12/2026 falló 5 veces seguidas.
+  # Repetir ese trabajo volvía a subir otro artefacto y daba «Multiple artifacts» (99 §240.9). Ahora
+  # entre subir y desplegar hay un cambio de máquina, y si `deploy` falla se repite SOLO `deploy`.
+  build:
     needs: verificar          # si la verificación falla, NO se publica nada
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -72,6 +74,13 @@ jobs:
         with:
           path: _site
 
+  deploy:
+    needs: build              # solo lo que `build` armó, comprobó y subió
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
       - name: Desplegar
         id: deploy
         uses: actions/deploy-pages@v4
