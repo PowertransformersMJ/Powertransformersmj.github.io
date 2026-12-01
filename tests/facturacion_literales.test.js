@@ -7,7 +7,8 @@
 //   · POR FORMA (siempre, también en CI): los archivos públicos del módulo no traen NIT, cédulas, valores con puntos de
 //     miles, números largos, series de placa, plantillas o imágenes en base64, los datos del generador escritos, ni
 //     (99 §240) códigos con forma de matrícula (T<n>-…/…-<letras>, también en minúsculas, pegados a «_» o con un guion de
-//     más o de menos; desde r4 también las de puesta a tierra, el móvil con su subestación y «T-<letras><n>»), fechas
+//     más o de menos; desde r4 también las de puesta a tierra, el móvil con su subestación y «T-<letras><n>»; desde r5,
+//     también pegadas a letras o cifras al final), fechas
 //     (también aaaa-mm-dd, dd-mm-aaaa y dd.mm.aaaa) o periodos de actas (también «Abril-<año>», «abril/<año>»), ni
 //     cantidades de filas de ejemplo (domain/facturacion_generadores.js: literalesPorForma). La fecha de las notas de SGM
 //     (FECHAS_DE_NOTAS) se exceptúa solo en el CÓDIGO del módulo, nunca en los programas publicados (99 §240 r4).
@@ -79,6 +80,9 @@ describe('por FORMA: los archivos públicos del módulo', () => {
     // 99 §240 r4: las de puesta a tierra, el móvil con su subestación y «T-<letras><n>» (inventadas).
     const r4 = literalesPorForma(['TPT9-QQQ99.9', 'QQQQ9-ZZZ99,9', 'TPT9Q-Q/Q-ZZZ99,9', 'TRAFO-MOVIL QQQ 999/99.9/99.9', 'T-QQQ99'].join('\n')).map((x) => x.tipo);
     assert.deepEqual(r4, Array(5).fill('matrícula de transformador'));
+    // 99 §240 r5: también pegadas a letras o cifras al final (inventadas).
+    const r5 = literalesPorForma(['TPT9-QQQ99.9KV', 'T-QQQ99A', 'T9-Q/Q-ZZZKV', 'TRAFO-MOVIL QQQ 999/99KV'].join('\n')).map((x) => x.tipo);
+    assert.deepEqual(r5, Array(4).fill('matrícula de transformador'));
   });
 });
 

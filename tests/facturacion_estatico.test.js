@@ -19,6 +19,7 @@ import {
 import { generadoresPorFirma, prepararCarga, ErrorCarga } from '../assets/js/domain/facturacion_carga.js';
 import { leerTablaMarcas, contextosJs, contextosCss, mismaFormaJs, mismaFormaCss, CONTEXTOS, TIPOS_MARCA, ErrorContexto } from '../assets/js/domain/facturacion_marcas.js';
 import { cargarBabel } from '../scripts/facturacion-babel.mjs';
+import { valoresPublicados, numerarNuevos, sanear, tablaDeLoSaneado, lugaresPerdidos, decisiones } from '../scripts/facturacion-programa.mjs';
 
 const RAIZ = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const leer = (...p) => readFileSync(join(RAIZ, ...p), 'utf8');
@@ -168,6 +169,45 @@ describe('99 §240: dónde puede ir una marca en un programa (contextosJs con Ba
     assert.deepEqual(ctx('const F = { __SGM_DATO_01__: { nombre: 1 } };\nconst f = F.__SGM_DATO_01__ || F.otro;\nusar(F.__SGM_DATO_01__);\n'
       + 'F.__SGM_DATO_01__.nombre.toString();\nconst g = F?.__SGM_DATO_01__;'), { '01': ['js-nombre'] });
   });
+  test('99 §240 r5: tampoco la propiedad que se ESCRIBE o se BORRA (el dato elegiría qué se cambia)', (t) => {
+    if (!conBabel(t)) return;
+    for (const malo of [
+      'a.__SGM_DATO_01__ = v;', 'a.__SGM_DATO_01__ += v;', 'a.__SGM_DATO_01__ ??= v;', 'a.__SGM_DATO_01__ ||= v;', 'delete a.__SGM_DATO_01__;',
+      'a.__SGM_DATO_01__++;', '++a.__SGM_DATO_01__;', 'for (a.__SGM_DATO_01__ in o) {}', 'for (a.__SGM_DATO_01__ of o) {}',
+      '({x: a.__SGM_DATO_01__} = o);', '[a.__SGM_DATO_01__] = o;', '[a.__SGM_DATO_01__ = 1] = o;', '[...a.__SGM_DATO_01__] = o;',
+      'for ([a.__SGM_DATO_01__] of o) {}', 'const b = a.__SGM_DATO_01__;\na.__SGM_DATO_01__ = b;'
+    ]) assert.throws(() => ctx(malo), /propiedad que se escribe o se borra/, malo);
+  });
+  test('99 §240 r5: tampoco lo que LLEGA a una llamada por otro camino ( , || ?? ?: [ ][i] .call.call, un atributo JSX on…)', (t) => {
+    if (!conBabel(t)) return;
+    for (const malo of [
+      '(0, a.__SGM_DATO_01__)();', '(a.__SGM_DATO_01__ || f)();', '(a.__SGM_DATO_01__ ?? f)();', '(c ? a.__SGM_DATO_01__ : f)();',
+      '(c ? f : a.__SGM_DATO_01__)();', '[a.__SGM_DATO_01__][0]();', 'a.__SGM_DATO_01__.call.call(o);', '({f: a.__SGM_DATO_01__}).f();',
+      '(g = a.__SGM_DATO_01__)();', 'new (c ? a.__SGM_DATO_01__ : f)();', '(0, a.__SGM_DATO_01__)`x`;',
+      'const j = <b onClick={o.__SGM_DATO_01__} />;', 'const j = <b onChange={c ? o.__SGM_DATO_01__ : f} />;',
+      'const j = <b onclick={o.__SGM_DATO_01__} />;', 'const j = <b onClick={o.__SGM_DATO_01__.bind(o)} />;',
+      'const j = <b ref={o.__SGM_DATO_01__} />;', 'const j = <b dangerouslySetInnerHTML={o.__SGM_DATO_01__} />;'
+    ]) assert.throws(() => ctx(malo), /método que se llama/, malo);
+  });
+  test('99 §240 r5: con corchetes, una marca en la cadena del nombre de lo que se llama o se escribe no tiene clase (leerlo sí: es una cadena)', (t) => {
+    if (!conBabel(t)) return;
+    for (const malo of [
+      "a['__SGM_DATO_01__']();", 'a["__SGM_DATO_01__"]();', 'a[`__SGM_DATO_01__`]();', "new a['__SGM_DATO_01__']();", "a?.['__SGM_DATO_01__']();",
+      "(0, a['__SGM_DATO_01__'])();", "a['__SGM_DATO_01__'].call(o);", "const j = <b onClick={o['__SGM_DATO_01__']} />;", "a['x' + '__SGM_DATO_01__']();",
+      'a[`x${y}__SGM_DATO_01__`]();'
+    ]) assert.throws(() => ctx(malo), /nombre entre corchetes de una propiedad que se llama/, malo);
+    for (const malo of ["a['__SGM_DATO_01__'] = v;", 'delete a["__SGM_DATO_01__"];', "[a['__SGM_DATO_01__']] = o;"]) {
+      assert.throws(() => ctx(malo), /nombre entre corchetes de una propiedad que se escribe o se borra/, malo);
+    }
+    assert.deepEqual(ctx("const b = a['__SGM_DATO_01__'];\nusar(a[\"__SGM_DATO_02__\"]);\na['__SGM_DATO_03__'].y();\nconst o = {'__SGM_DATO_04__': f};"),
+      { '01': ['js-comilla-simple'], '02': ['js-comilla-doble'], '03': ['js-comilla-simple'], '04': ['js-comilla-simple'] });
+  });
+  test('99 §240 r5: siguen siendo js-nombre la clave y la lectura simple (como APPLUS 25 y 26), también dentro de ||, ?: o una plantilla', (t) => {
+    if (!conBabel(t)) return;
+    assert.deepEqual(ctx('const F = { __SGM_DATO_01__: { nombre: 1 } };\nconst f = F[k] || F.__SGM_DATO_01__;\nconst h = c ? F.__SGM_DATO_01__ : F.otro;\n'
+      + 'const s = `${F.__SGM_DATO_01__.nombre}`;\nconst {__SGM_DATO_01__: y} = F;\n[z = F.__SGM_DATO_01__] = o;\nconst j = <b title={F.__SGM_DATO_01__} />;'),
+    { '01': ['js-nombre'] });
+  });
   test('99 §240 r4: una letra de Unicode 16 (U+1E5D0) que Babel 7.25.0 no lee la frena la defensa por tokens, quepa o no en la clase de este motor', (t) => {
     if (!conBabel(t)) return;
     const pub = 'const F = { __SGM_DATO_01__: 1 };';
@@ -183,6 +223,64 @@ describe('99 §240: dónde puede ir una marca en un programa (contextosJs con Ba
       '01': ['js-comilla-simple'], '02': ['js-comilla-doble'], '03': ['js-plantilla'], '04': ['js-comentario-linea'],
       '05': ['js-comentario-bloque'], '06': ['js-regex'], '07': ['jsx-atributo'], '08': ['jsx-texto']
     });
+  });
+});
+
+describe('99 §240 r5: publicar un programa corregido, paso 3 (scripts/facturacion-programa.mjs tablaDeLoSaneado, con Babel 7.25.0)', () => {
+  // Inventado: el ejemplo de un campo (marca 01) y un nombre (marca 02). Con --anterior, el ejemplo pasa a ser un texto que
+  // el programa publicado YA tiene escrito como palabra entera y la persona decide que es un dato (--literales).
+  const tabla = { programa: { marcas: { '01': ['jsx-atributo'], '02': ['js-comilla-simple'] } }, estilos: { marcas: {} } };
+  const v = { '01': 'PUEBLO UNO, PUEBLO DOS', '02': 'Persona Ficticia' };
+  const paso3 = (pubProg, nuevo) => {
+    const pub = { programa: pubProg, estilos: 'a{}' };
+    const anterior = { programa: restaurarPrograma(pubProg, v, tabla.programa.marcas), estilos: 'a{}' };
+    const textos = { programa: anterior.programa.replace(`Ej. ${v['01']}...`, `Ej. ${nuevo}...`), estilos: 'a{}' };
+    const r = valoresPublicados({ textos, pub, tablaPub: tabla, tiposPublicados: { '01': 'acta', '02': 'privado' }, anterior });
+    assert.equal(r.error, null);
+    const n = numerarNuevos({ valores: r.valores, tipos: r.tipos, lista: [nuevo], textos, usadas: ['01', '02'], ultima: '02' });
+    const saneado = { programa: sanear(textos.programa, n.valores), estilos: sanear(textos.estilos, n.valores) };
+    // 99 §240 r5, vuelta 2: LUGARES dice qué marca nueva quedó en el lugar que perdió la 01, y que con el dato en
+    // --literales ese lugar ya no pide --publico (también si el dato se tapa DENTRO de otra palabra: «Pueblo Viejos»).
+    const lp = lugaresPerdidos(pub, saneado, n.valores);
+    assert.deepEqual(lp.deComun, { '03': ['01'] });
+    assert.equal(decisiones({ perdidos: lp.perdidos }).error, null);
+    return { textos, n, saneado, rt: tablaDeLoSaneado(babel.parsear, saneado, { deComun: lp.deComun }) };
+  };
+  test('si el texto nuevo está escrito también como NOMBRE del código, taparlo lo dañaría: se niega diciendo qué hacer (sin valores)', (t) => {
+    if (!conBabel(t)) return;
+    for (const pubProg of [
+      'const campo = <input value={estado.municipio} placeholder="Ej. __SGM_DATO_01__..." />;\nconst firma = \'__SGM_DATO_02__\';',
+      'const municipio = 1;\nconst campo = <input placeholder="Ej. __SGM_DATO_01__..." />;\nconst firma = \'__SGM_DATO_02__\';'
+    ]) {
+      const { rt } = paso3(pubProg, 'municipio');
+      assert.match(rt.error, /el texto nuevo del lugar de la marca 01, que va en --literales \(marca nueva 03\), también está escrito en el CÓDIGO/);
+      assert.match(rt.error, /agregue --publico 01/);
+      assert.ok(!rt.error.includes('municipio'), 'el mensaje no trae el valor');
+    }
+  });
+  test('si solo está en textos o comentarios (aunque sea dentro de otra palabra), se tapa en TODOS sus lugares y el programa vuelve igual', (t) => {
+    if (!conBabel(t)) return;
+    const pubProg = '// el ejemplo se llena con Pueblo Viejo o con Pueblo Viejos\nconst campo = <input placeholder="Ej. __SGM_DATO_01__..." />;\n'
+      + "const firma = '__SGM_DATO_02__';\nconst nota = 'Pueblo Viejo';";
+    const { textos, n, saneado, rt } = paso3(pubProg, 'Pueblo Viejo');
+    assert.equal(rt.error, undefined);
+    assert.deepEqual(rt.tabla.programa.marcas, { '02': ['js-comilla-simple'], '03': ['js-comentario-linea', 'js-comilla-simple', 'jsx-atributo'] });
+    assert.ok(!saneado.programa.includes('Pueblo Viejo'), 'ya no queda a la vista');
+    assert.match(saneado.programa, /__SGM_DATO_03__s\n/, 'también dentro de otra palabra');
+    assert.equal(restaurarPrograma(saneado.programa, n.valores, rt.tabla.programa.marcas), textos.programa);
+  });
+  test('un texto nuevo que solo está DENTRO de un nombre del código no es «común»: es el dato nuevo de su marca, y al taparlo se niega (dentro de un nombre)', (t) => {
+    if (!conBabel(t)) return;
+    const pubProg = 'const campo = <input value={estado.municipios} placeholder="Ej. __SGM_DATO_01__..." />;\nconst firma = \'__SGM_DATO_02__\';';
+    const anterior = restaurarPrograma(pubProg, v, tabla.programa.marcas);
+    const textos = { programa: anterior.replace(`Ej. ${v['01']}...`, 'Ej. municipio...'), estilos: 'a{}' };
+    const r = valoresPublicados({ textos, pub: { programa: pubProg, estilos: 'a{}' }, tablaPub: tabla });
+    assert.equal(r.error, null);
+    const saneado = { programa: sanear(textos.programa, r.valores), estilos: 'a{}' };
+    const rt = tablaDeLoSaneado(babel.parsear, saneado, { deComun: lugaresPerdidos({ programa: pubProg, estilos: 'a{}' }, saneado, r.valores).deComun });
+    assert.match(rt.error, /La marca 01 .*lugar sin clase permitida/);
+    assert.match(rt.error, /no se puede tapar sin dañar ese nombre: corrija ese lugar en el original/);
+    assert.ok(!rt.error.includes('municipio'));
   });
 });
 

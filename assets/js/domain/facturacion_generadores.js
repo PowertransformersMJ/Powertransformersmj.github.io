@@ -234,14 +234,20 @@ const FORMAS = [
   // «_», con un guion de más «T<n>-<l>-<l>/<l>-<código>» o sin guion tras el número «T<n><l>/<l>-<código>»), fechas
   // (dd/mm/aa o aaaa, dd-mm-aaaa, dd.mm.aaaa, aaaa-mm-dd, «<día> de <mes>»), periodos («marzo de <año>», «Abril-<año>»,
   // «abril/<año>», «dic-<año>») y cantidades de filas de ejemplo («(X<n> <unidad>)»).
-  { tipo: 'matrícula de transformador', re: /(?<![A-Za-z0-9])T\d{1,2}[A-Z]?-?(?:[A-Z]{1,3}-)?[A-Z]{1,3}\/[A-Z]{1,3}-[A-Z]{2,4}\d{0,2}(?![A-Za-z0-9])/gi, tapar: taparTodo },
+  // 99 §240 r5: las matrículas NO piden borde al final: una pegada a letras o cifras («…99.9KV», «T-…99A», inventadas)
+  // también se ve (con borde, no se veía). Sin él siguen 0 hallazgos en los archivos públicos del módulo y, fuera de las
+  // pruebas, las mismas cuentas en el resto del repo (medido en la revisión r5; ve las 239 reales distintas, sueltas y
+  // pegadas). Un código más largo que EMPIECE con esa forma («T-», tres letras y cuatro cifras) también se marca: es el
+  // lado seguro. El borde del PRINCIPIO sigue: sin él, el final de una palabra del código con cifras (p. ej.
+  // «React18-dom18.3») daría un falso hallazgo.
+  { tipo: 'matrícula de transformador', re: /(?<![A-Za-z0-9])T\d{1,2}[A-Z]?-?(?:[A-Z]{1,3}-)?[A-Z]{1,3}\/[A-Z]{1,3}-[A-Z]{2,4}\d{0,2}/gi, tapar: taparTodo },
   // 99 §240 r4: las demás formas de las listas reales de transformadores (medido en los 7 originales en la revisión r4:
   // sin ellas, la forma no veía 35 de las 239 matrículas distintas): las de puesta a tierra («<2 a 4 letras><n>[<l>]-» y
   // «<letras><kV con decimal>», también con «<l>/<l>-» en medio), el móvil con su subestación y sus tensiones
   // («TRAFO-MOVIL <código> <kV>/<kV>») y «T-<letras><n>».
-  { tipo: 'matrícula de transformador', re: /(?<![A-Za-z0-9])[A-Z]{2,4}\d{1,2}[A-Z]?-(?:[A-Z]{1,3}\/[A-Z]{1,3}-)?[A-Z]{2,5}\d{2,3}[.,]\d{1,2}(?![A-Za-z0-9])/gi, tapar: taparTodo },
-  { tipo: 'matrícula de transformador', re: /(?<![A-Za-z0-9])TRAFO[-_ ]MOVIL[-_ ]+[A-Z]{2,5}[-_ ]+\d{2,3}(?:[.,]\d{1,2})?(?:\/\d{1,3}(?:[.,]\d{1,2})?)+(?![A-Za-z0-9])/gi, tapar: taparTodo },
-  { tipo: 'matrícula de transformador', re: /(?<![A-Za-z0-9])T-[A-Z]{3,4}\d{1,2}(?![A-Za-z0-9])/gi, tapar: taparTodo },
+  { tipo: 'matrícula de transformador', re: /(?<![A-Za-z0-9])[A-Z]{2,4}\d{1,2}[A-Z]?-(?:[A-Z]{1,3}\/[A-Z]{1,3}-)?[A-Z]{2,5}\d{2,3}[.,]\d{1,2}/gi, tapar: taparTodo },
+  { tipo: 'matrícula de transformador', re: /(?<![A-Za-z0-9])TRAFO[-_ ]MOVIL[-_ ]+[A-Z]{2,5}[-_ ]+\d{2,3}(?:[.,]\d{1,2})?(?:\/\d{1,3}(?:[.,]\d{1,2})?)+/gi, tapar: taparTodo },
+  { tipo: 'matrícula de transformador', re: /(?<![A-Za-z0-9])T-[A-Z]{3,4}\d{1,2}/gi, tapar: taparTodo },
   { tipo: 'fecha', re: /(?<![\d/])\d{1,2}\/\d{1,2}\/(?:\d{4}|\d{2})(?![\d/])/g },
   { tipo: 'fecha', re: /(?<![\d\-/.])\d{1,2}([-.])\d{1,2}\1(?:19|20)\d{2}(?![\d\-/.])/g },
   { tipo: 'fecha', re: /(?<![\d\-/.])(?:19|20)\d{2}([-/.])\d{1,2}\1\d{1,2}(?![\d\-/.])/g, exceptoEnCodigo: FECHAS_DE_NOTAS },
