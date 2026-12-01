@@ -67,22 +67,31 @@ const CLASES = new Map();
  *     ahí (también una palabra reservada como `if`, que desde ES5 vale como nombre de propiedad);
  *   · contextosJs da 'js-nombre' SOLO a (1) la clave sin corchetes, no abreviada, de una propiedad de un objeto
  *     (`{ b: … }`, también en una desestructuración, donde elige qué se lee), y (2) la propiedad sin corchetes de `a.b` /
- *     `a?.b` que se LEE, si en ese mismo lugar no se ESCRIBE ni se LLAMA (99 §240 r4 y r5). Escribir: `a.b = …` (y `+=`,
- *     `??=`…), `a.b++`, `++a.b`, `delete a.b`, `for (a.b in/of …)` y ser destino de una desestructuración (`({y: a.b} = o)`,
- *     `[a.b] = o`). Llamar: que lo leído llegue a donde algo se llama: `a.b()`, `a?.b()`, `a.b?.()`, `new a.b`, `a.b\`…\``;
- *     por `.call`/`.apply`/`.bind`, también encadenados (`a.b.call.call(o)`); a través de `( , )`, `||`, `&&`, `??`, `?:` o
- *     una asignación (`(g = a.b)()`); metido en un `[…]` que se indexa o en un `{…}` del que se lee (`[a.b][0]()`,
- *     `({f: a.b}).f()`); o como valor de un atributo JSX que React llama o pone como HTML (`onClick={a.b}`, cualquier
- *     `on…`, `ref={a.b}`, `dangerouslySetInnerHTML={a.b}`). En esos mismos lugares con corchetes, una
- *     marca en una cadena o plantilla de lo que va entre ellos (`a['b']()`, `a["b"] = …`, `a[\`b\`]()`, `a['x' + 'b']()`)
- *     no tiene clase: no se publica (leer `a['b']` sí: ahí sigue siendo una cadena);
+ *     `a?.b` que se LEE, y solo si en ese mismo lugar del programa (99 §240 r4, r5 y r6; `motivoPeligro`):
+ *       - no se ESCRIBE ni se BORRA: `a.b = …` (y `+=`, `??=`…), `a.b++`, `++a.b`, `delete a.b`, `for (a.b in/of …)` y
+ *         ser destino de una desestructuración (`({y: a.b} = o)`, `[a.b] = o`, `[...a.b] = o`);
+ *       - su valor no LLEGA a algo que se llama. Se sigue el valor tal cual por: `( , )` (el último), `||`, `&&`, `??`,
+ *         `?:` (no la condición), una asignación (`(g = a.b)()`), `.call`/`.apply`/`.bind` (también encadenados:
+ *         `a.b.call.call(o)`) y, una vez metido en un `[…]` o un `{…}` LITERAL (a cualquier profundidad, también por
+ *         `...` dentro de otro literal), por TODO lo que se lea de él (`[[a.b]][0][0]()`, `({o: {f: a.b}}).o.f()`,
+ *         `(0, [a.b])[0]()`, `[...[a.b]][0]()`; de más: `[a.b].map(f)` también se niega, aunque no llame a `a.b`). Llega
+ *         si termina en lo que se llama (`f()`, `f?.()`, `new f`, f`…`), en la clase de la que otra hereda (`class C
+ *         extends a.b {}`: crearla la llama), en un atributo JSX que React llama o pone como HTML (`on…`, `ref`,
+ *         `dangerouslySetInnerHTML`) o en lo que se esparce en una etiqueta JSX (`<b {...{onClick: a.b}} />`,
+ *         `<b {...a.b} />`: React llamaría lo que traiga);
+ *       - no está DENTRO del nombre entre corchetes de una propiedad que se llama o se escribe, a cualquier profundidad
+ *         (`a[b.X]()`, `a[b.X] = 1`, `a['x' + b.X]()`, `a[\`${b.X}\`]()`, `a[c[b.X]]()`): lo leído elegiría qué se ejecuta
+ *         o qué se cambia. Por lo mismo, ahí una marca en una cadena, una plantilla o una expresión regular (`a['b']()`,
+ *         `a["b"] = …`, `a[\`b\`]()`, `a['x' + 'b']()`, `a[/b/.source]()`) no tiene clase: no se publica (leer `a['b']`
+ *         sí: ahí sigue siendo una cadena);
  *   · lo que NO sigue (ahí corre el programa del original, con otra propiedad nombrada): lo leído que se guarda en una
- *     variable y se llama después, que se pasa a una función (`usar(a.b)`, también como función que esa otra llame), que
- *     se esparce (`...a.b`), se devuelve o se espera (`return`, `await`, `yield`); leer de lo leído otra propiedad y
- *     llamarla o escribirla (`a.b.c()`, `a.b.c = …`); ni lo que el programa, el motor o React hagan con un objeto cuya
- *     clave se definió (con una función como valor, una clave `toString`, `then`, `toJSON` u `onClick` la llamaría alguno
- *     de ellos). Hoy hay 2 marcas 'js-nombre', APPLUS 25 y 26: las claves de la tabla FIRMANTES (su valor es un objeto con
- *     datos) y una lectura `FIRMANTES[k] || FIRMANTES.b` que va a una constante;
+ *     VARIABLE y se usa después; lo que se PASA a una función como argumento, suelto, esparcido o dentro de un literal
+ *     (`usar(a.b)`, `f(...a.b)`, `h('b', {onClick: a.b})`, `Reflect.apply(a.b, o, [])`: esa función puede llamarlo); lo
+ *     que se devuelve o se espera (`return`, `await`, `yield`); leer de lo leído otra propiedad y llamarla o escribirla
+ *     (`a.b.c()`, `a.b.c = …`); ni lo que el programa, el motor o React hagan con un objeto cuya clave se definió (con una
+ *     función como valor, una clave `toString`, `then`, `toJSON` u `onClick` la llamaría alguno de ellos). Hoy hay 2
+ *     marcas 'js-nombre', APPLUS 25 y 26: las claves de la tabla FIRMANTES (su valor es un objeto con datos) y, de la 25,
+ *     dos lecturas iguales `FIRMANTES[k] || FIRMANTES.b` que van a una constante;
  *   · \p{ID_Continue} no tiene NINGUNO de los `cierres` de los demás contextos (comillas, «\», «$», «`», llaves,
  *     corchetes, paréntesis, «<» «>», «*», «/», «|», «+», «?», «^», «.», espacios ni saltos de línea; lo revisa
  *     tests/facturacion_carga.test.js): si la misma marca está además en una cadena, un comentario o un texto JSX, el
@@ -246,7 +255,8 @@ export function parsearConBabel(Babel) {
   }).ast;
 }
 
-const tipoToken = (t) => (typeof t.type === 'string' ? t.type : (t.type && t.type.label) || '?');
+/** La etiqueta de un token de Babel ('name', 'string', 'jsxText', 'CommentLine', 'const'…; también la usa el script). */
+export const tipoToken = (t) => (typeof t.type === 'string' ? t.type : (t.type && t.type.label) || '?');
 const SALTAR = new Set(['loc', 'extra', 'tokens', 'comments', 'leadingComments', 'trailingComments', 'innerComments', 'range']);
 
 /** Los nodos del árbol, cada uno con su padre y la clave del padre donde está (iterativo: un programa grande no agota la pila). */
@@ -278,38 +288,64 @@ const nombreDeAtributo = (a) => (a && a.name ? (a.name.type === 'JSXNamespacedNa
 const ATRIBUTOS_QUE_LLAMAN = /^(?:on.*|ref|dangerouslySetInnerHTML)$/i;
 
 /**
- * 99 §240 r5: ¿el VALOR de la lectura `n` llega, en ese mismo lugar del programa, a donde algo se LLAMA? Sube por lo que
+ * 99 §240 r5/r6: ¿el VALOR de la lectura `n` llega, en ese mismo lugar del programa, a donde algo se LLAMA? Sube por lo que
  * deja pasar el valor tal cual: `( , )` (el último), `||` `&&` `??`, `?:` (no la condición), una asignación (su valor es el
- * de la derecha), `x.call` / `x.apply` / `x.bind` (llamarlos es llamar a x), y un `[…]` que se indexa o un `{…}` del que se
- * lee. Llega si termina en lo que se llama (`f()`, `f?.()`, `new f`, f`…`) o en un atributo JSX que React llama o pone
- * como HTML (`onClick={f}`, `ref={f}`, `dangerouslySetInnerHTML={f}`). No
- * sigue variables, argumentos, `return` ni lecturas de otra propiedad (`x.y`): ver el comentario de claseDe.
+ * de la derecha) y `x.call` / `x.apply` / `x.bind` (llamarlos es llamar a x). Desde que el valor entra en un `[…]` o un
+ * `{…}` LITERAL (también por `...` dentro de otro literal), sigue TODO lo que se lea de ahí, a cualquier profundidad (r6:
+ * antes solo un nivel). Llega si termina en lo que se llama (`f()`, `f?.()`, `new f`, f`…`), en la clase de la que otra
+ * hereda (`class C extends f`), en un atributo JSX que React llama o pone como HTML (`onClick={f}`, `ref={f}`,
+ * `dangerouslySetInnerHTML={f}`) o en lo que se esparce en una etiqueta JSX (`<b {...f} />`). No sigue variables,
+ * argumentos, `return` ni lecturas de otra propiedad de lo leído (`x.y`) fuera de un literal: ver el comentario de claseDe.
  */
 function seLlama(n, padres) {
   let x = n;
+  let enLiteral = false;           // el valor ya va dentro de un […] o {…} literal: lo que se lea de él puede ser él
   for (let i = 0; i < 10000; i++) {
     const { p, k } = padres.get(x) || {};
     if (!p) return false;
     switch (p.type) {
       case 'CallExpression': case 'OptionalCallExpression': case 'NewExpression': return k === 'callee';
       case 'TaggedTemplateExpression': return k === 'tag';
+      case 'ClassDeclaration': case 'ClassExpression': return k === 'superClass';
+      case 'JSXSpreadAttribute': return true;
       case 'JSXExpressionContainer': { const a = (padres.get(p) || {}).p; return !!a && a.type === 'JSXAttribute' && ATRIBUTOS_QUE_LLAMAN.test(nombreDeAtributo(a)); }
       case 'SequenceExpression': if (p.expressions[p.expressions.length - 1] !== x) return false; break;
       case 'LogicalExpression': case 'ParenthesizedExpression': break;
       case 'ConditionalExpression': if (k === 'test') return false; break;
       case 'AssignmentExpression': if (k !== 'right') return false; break;
-      case 'ArrayExpression': case 'ObjectExpression': break;
+      case 'ArrayExpression': case 'ObjectExpression': enLiteral = true; break;
+      case 'SpreadElement': { const pp = ((padres.get(p) || {}).p || {}).type; if (pp !== 'ArrayExpression' && pp !== 'ObjectExpression') return false; break; }
       case 'ObjectProperty': if (k !== 'value' || ((padres.get(p) || {}).p || {}).type !== 'ObjectExpression') return false; break;
       case 'MemberExpression': case 'OptionalMemberExpression':
         if (k !== 'object') return false;
-        if (['call', 'apply', 'bind'].includes(nombreDePropiedad(p))) break;
-        if (x.type === 'ObjectExpression' || (x.type === 'ArrayExpression' && p.computed)) break;
+        if (enLiteral || ['call', 'apply', 'bind'].includes(nombreDePropiedad(p))) break;
         return false;
       default: return false;
     }
     x = p;
   }
   return false;
+}
+
+/**
+ * 99 §240 r5/r6: por qué la propiedad `n` (de `a.b` o `a[…]`) no puede llevar un dato: 'escribe' (se escribe o se borra
+ * ahí), 'llama' (su valor llega a algo que se llama: `seLlama`) o, r6, lo mismo de una propiedad entre corchetes en cuyo
+ * NOMBRE está `n`, a cualquier profundidad (`a[b.X]()`, `a['x' + b.X] = 1`, `a[c[b.X]]()`); o null.
+ */
+function motivoPeligro(n, padres) {
+  if (seEscribe(n, padres)) return 'escribe';
+  if (seLlama(n, padres)) return 'llama';
+  let x = n;
+  for (let i = 0; i < 10000; i++) {
+    const { p, k } = padres.get(x) || {};
+    if (!p) return null;
+    if (esMiembro(p) && p.computed && k === 'property') {
+      if (seEscribe(p, padres)) return 'escribe';
+      if (seLlama(p, padres)) return 'llama';
+    }
+    x = p;
+  }
+  return null;
 }
 
 /**
@@ -352,8 +388,9 @@ export function contextosJs(codigo, ast) {
   // `{ x }` la clave es también una variable) o la propiedad sin corchetes de `a.b` / `a?.b`. Una variable o una
   // función no: su valor cambiaría a qué se llama. Tampoco la propiedad que se LLAMA (99 §240 r4: `a.b()`…; r5: también
   // lo que llega a una llamada por `( , )`, `||`, `?:`, `[…][i]`, `.call.call`, un atributo JSX `on…`/`ref`: `seLlama`) ni la
-  // que se ESCRIBE o se BORRA (99 §240 r5: `seEscribe`): el valor elegiría qué se ejecuta o qué se cambia. Con corchetes
-  // y una cadena (`a['b']()`, `a["b"] = …`) en esos mismos lugares, la marca de la cadena tampoco tiene clase.
+  // que se ESCRIBE o se BORRA (99 §240 r5: `seEscribe`), ni (r6) la que va DENTRO del nombre entre corchetes de una de
+  // esas (`motivoPeligro`): el valor elegiría qué se ejecuta o qué se cambia. Con corchetes y una cadena, una plantilla o
+  // una expresión regular (`a['b']()`, `a["b"] = …`, `a[/b/.source]()`) en esos mismos lugares, la marca tampoco tiene clase.
   const nombres = new Set();
   const peligro = new Map();       // inicio de la propiedad sin corchetes → 'llama' | 'escribe'
   const corchetes = [];            // [desde, hasta, 'llama' | 'escribe'] de lo que va entre corchetes en esos lugares
@@ -366,7 +403,7 @@ export function contextosJs(codigo, ast) {
     if (esMiembro(n) && n.property) miembros.push(n);
   });
   for (const n of miembros) {
-    const motivo = seEscribe(n, padres) ? 'escribe' : (seLlama(n, padres) ? 'llama' : null);
+    const motivo = motivoPeligro(n, padres);
     if (!n.computed && n.property.type === 'Identifier') {
       nombres.add(n.property.start);
       if (motivo) peligro.set(n.property.start, motivo);
@@ -390,7 +427,7 @@ export function contextosJs(codigo, ast) {
     const tipo = tok ? tipoToken(tok) : 'nada';
     if (!tok || tok.end < b) throw new ErrorContexto(`La marca ${m[1]} (línea ${t.slice(0, a).split('\n').length}) no cae entera dentro de un token.`);
     const linea = () => t.slice(0, a).split('\n').length;
-    const enCorchetes = (tipo === 'string' || tipo === 'template') && corchetes.find(([d, h]) => d <= a && b <= h);
+    const enCorchetes = (tipo === 'string' || tipo === 'template' || tipo === 'regexp') && corchetes.find(([d, h]) => d <= a && b <= h);
     if (enCorchetes) {
       throw new ErrorContexto(`La marca ${m[1]} (línea ${linea()}) va en el nombre entre corchetes de una propiedad que ` +
         (enCorchetes[2] === 'llama' ? "se llama (a['b'](), new a['b'](), (0, a['b'])()…): el dato elegiría qué se ejecuta" : "se escribe o se borra (a['b'] = …, delete a['b']…): el dato elegiría qué se cambia") +
@@ -405,8 +442,8 @@ export function contextosJs(codigo, ast) {
     else if (tipo === 'regexp') ctx = 'js-regex';
     else if (tipo === 'name' && tok.start === a && tok.end === b) {
       if (!nombres.has(tok.start)) throw new ErrorContexto(`La marca ${m[1]} (línea ${linea()}) es un nombre que no es la clave ni la propiedad de un objeto (una variable o una función): no se acepta.`);
-      if (peligro.get(tok.start) === 'llama') throw new ErrorContexto(`La marca ${m[1]} (línea ${linea()}) es el nombre de un método que se llama (a.b(), new a.b(), a.b.call(…), (0, a.b)(), (a.b || f)(), [a.b][0](), onClick={a.b}…): el dato elegiría qué se ejecuta, no se acepta.`);
-      if (peligro.get(tok.start) === 'escribe') throw new ErrorContexto(`La marca ${m[1]} (línea ${linea()}) es el nombre de una propiedad que se escribe o se borra (a.b = …, a.b += …, a.b++, delete a.b, for (a.b of …), [a.b] = …): el dato elegiría qué se cambia, no se acepta.`);
+      if (peligro.get(tok.start) === 'llama') throw new ErrorContexto(`La marca ${m[1]} (línea ${linea()}) es el nombre de un método que se llama, que React llama o pone como HTML, o va dentro del nombre de uno (a.b(), new a.b(), a.b.call(…), (0, a.b)(), (a.b || f)(), [a.b][0](), class C extends a.b, onClick={a.b}, dangerouslySetInnerHTML={a.b}, <b {...a.b} />, x[a.b]()…): el dato elegiría qué se ejecuta, no se acepta.`);
+      if (peligro.get(tok.start) === 'escribe') throw new ErrorContexto(`La marca ${m[1]} (línea ${linea()}) es el nombre de una propiedad que se escribe o se borra, o va dentro del nombre de una (a.b = …, a.b += …, a.b++, delete a.b, for (a.b of …), [a.b] = …, x[a.b] = …): el dato elegiría qué se cambia, no se acepta.`);
       ctx = 'js-nombre';
     }
     if (!ctx) throw new ErrorContexto(`La marca ${m[1]} (línea ${linea()}) está en un lugar sin clase permitida (token «${tipo}»).`);

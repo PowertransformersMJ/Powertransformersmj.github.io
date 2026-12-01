@@ -708,7 +708,9 @@ describe('99 §240 r5, vuelta 2: LUGARES — un lugar que una marca pierde nunca
     assert.deepEqual(diffLineas(['a', 'b', 'c'], ['a', 'c']), [{ a0: 1, a1: 2, b0: 1, b1: 1 }]);
     assert.deepEqual(diffLineas(['a', 'c'], ['a', 'b', 'c']), [{ a0: 1, a1: 1, b0: 1, b1: 2 }]);
     assert.deepEqual(diffLineas(['a', 'b', 'c', 'd'], ['x', 'b', 'c', 'y']), [{ a0: 0, a1: 1, b0: 0, b1: 1 }, { a0: 3, a1: 4, b0: 3, b1: 4 }]);
-    assert.deepEqual(diffLineas(['a', 'b', 'c', 'd'], ['x', 'b', 'c', 'y'], 1), [{ a0: 0, a1: 4, b0: 0, b1: 4 }], 'pasado el tope: un solo tramo (lo seguro)');
+    // r6, vuelta 2: el tramo del tope va marcado (`tope: true`): ahí --publico no vale (no se sabe qué línea ocupa cada lugar).
+    assert.deepEqual(diffLineas(['a', 'b', 'c', 'd'], ['x', 'b', 'c', 'y'], 1), [{ a0: 0, a1: 4, b0: 0, b1: 4, tope: true }], 'pasado el tope: un solo tramo (lo seguro)');
+    assert.deepEqual(diffLineas(['a', 'b'], ['a', 'b', 'c'], 0), [{ a0: 2, a1: 2, b0: 2, b1: 3 }], 'solo agregar (o solo quitar) no llega al tope');
     let semilla = 7;
     const azar = (n) => { semilla = (semilla * 1103515245 + 12345) % 2147483648; return semilla % n; };
     const lcs = (a, b) => {
@@ -731,13 +733,15 @@ describe('99 §240 r5, vuelta 2: LUGARES — un lugar que una marca pierde nunca
       assert.equal(iguales, lcs(a, b), 'el menor número de líneas quitadas y puestas');
     }
   });
-  test('palabrasNuevas: cuenta palabras (no marcas) que no estaban, con repeticiones; un trozo pegado a una marca de --literales cuenta como la palabra entera del original', () => {
+  test('palabrasNuevas: cuenta palabras (no marcas) que no estaban, con repeticiones; r6: un trozo pegado a una marca es una palabra (la que se ve)', () => {
     assert.equal(palabrasNuevas('Ej. __SGM_DATO_01__...', 'Ej. Villa Imaginada...'), 2);
     assert.equal(palabrasNuevas('Ej. __SGM_DATO_01__...', 'Ej. __SGM_DATO_02__...'), 0, 'lo tapa otra marca');
     assert.equal(palabrasNuevas('Ej. __SGM_DATO_01__...', 'Ej. (...)'), 0, 'solo signos');
     assert.equal(palabrasNuevas('Zona: __SGM_DATO_01__', 'Zona: Zona'), 1, 'una palabra que ya estaba, pero una vez más');
-    assert.equal(palabrasNuevas('// con Pueblo Viejo o con Pueblo Viejos', '// con __SGM_DATO_04__ o con __SGM_DATO_04__s', { '04': 'Pueblo Viejo' }), 0, '«s» es el resto de «Viejos», que ya estaba');
-    assert.equal(palabrasNuevas('// con __SGM_DATO_01__', '// con __SGM_DATO_04__s', { '04': 'Imaginadaza' }), 1, '«Imaginadazas» no estaba');
+    // 99 §240 r6: se cuenta lo que queda publicado. «s» (el resto de «Viejos» cuando «Pueblo Viejo» va en --literales) es
+    // nuevo en lo publicado: se decide (antes, r5, se medía «Viejos», que ya estaba, y pasaba sin decidir).
+    assert.equal(palabrasNuevas('// con Pueblo Viejo o con Pueblo Viejos', '// con __SGM_DATO_04__ o con __SGM_DATO_04__s'), 1, '«s» se ve: es nueva');
+    assert.equal(palabrasNuevas('// con __SGM_DATO_01__s', '// con __SGM_DATO_04__s'), 0, 'el mismo trozo pegado a otra marca no es nuevo');
     assert.equal(palabrasNuevas('TR___SGM_DATO_05__ x', 'TR___SGM_DATO_05__ x'), 0, 'la marca empieza en el 2.º «_», como RE_MARCA');
   });
   test('control: el original sin cambios, o con una corrección lejos de las marcas, no pide nada', () => {
@@ -818,22 +822,35 @@ describe('99 §240 r5, vuelta 2: LUGARES — un lugar que una marca pierde nunca
     assert.equal((r.saneado.programa.match(/__SGM_DATO_02__/g) || []).length, 2, 'en total, la 02 sigue en 2 lugares');
     assert.match(r.error, /^la marca 02 pierde un lugar .*línea 8\)/);
   });
-  test('código o texto NUEVO lejos de las marcas: no se exige nada (el script no puede saber si es un dato), pero se dice dónde está (sinMarca); LÍMITE: un dato cambiado cuya línea se MUEVE lejos cae ahí', () => {
+  test('LUGARES solo mira los lugares que una marca PIERDE: el código o texto nuevo lejos de las marcas, o la línea de una marca que cambia y se mueve, no es un lugar perdido (99 §240 r6: eso lo pide decidir PALABRAS, tests/facturacion_palabras.test.js)', () => {
     const lejos = cambiar('// fin del programa de prueba', '// fin del programa de prueba\n// revisó: Revisora Imaginada Gamma');
     const r = publicar({ textos: lejos, conAnterior: false });
-    assert.equal(r.error, null);
-    const lp = lugaresPerdidos(pub, r.saneado, r.valores);
-    assert.deepEqual(lp.sinMarca, [{ archivo: 'app.jsx', lineas: [15, 15] }]);
-    // Con el dato en --literales, la línea sigue teniendo palabras nuevas («revisó»): se sigue avisando (no se exige).
+    assert.equal(r.error, null, 'aquí (sin el analizador) solo se revisan los lugares perdidos');
+    assert.deepEqual(r.perdidos, {});
+    // r6: ya no hay «sinMarca» (un aviso que se podía ignorar): lo nuevo lo pide decidir palabrasSinDecidir.
+    assert.equal('sinMarca' in lugaresPerdidos(pub, r.saneado, r.valores), false);
     const lit = publicar({ textos: lejos, conAnterior: false, lista: ['Revisora Imaginada Gamma'] });
     assert.ok(!aLaVista(lit, 'Revisora Imaginada Gamma'));
-    // El LÍMITE, a la vista: la firma (02) se borra de su línea y reaparece, con otro nombre, al final del programa.
+    // La firma (02) se borra de su línea y reaparece, con otro nombre, al final del programa: el lugar borrado no deja
+    // nada a la vista (aviso); el texto nuevo del final lo pide decidir PALABRAS (antes era el LÍMITE: solo un aviso).
     const t = cambiar(`      <p className="firma">Firma: ${v['02']}</p>\n`, '');
     const movida = { ...t, programa: t.programa.replace('// fin del programa de prueba', '// fin del programa de prueba\nconst firma2 = <p className="firma">Firma: Otra Firmante Imaginada</p>;') };
     const m = publicar({ textos: movida, conAnterior: false });
     assert.equal(m.error, null, 'la 02 se halla en su otro lugar; el lugar borrado no deja nada a la vista');
     assert.deepEqual(m.perdidos, { '02': [{ archivo: 'app.jsx', lineas: [8], aLaVista: false }] });
-    assert.deepEqual(lugaresPerdidos(pub, m.saneado, m.valores).sinMarca, [{ archivo: 'app.jsx', lineas: [14, 14] }], 'el texto nuevo cae en sinMarca: solo aviso');
+  });
+  test('99 §240 r6: --publico acepta una cifra sola («7» es la marca 07) y los mensajes concuerdan en singular y plural', () => {
+    const perdidos = { '07': [{ archivo: 'app.jsx', lineas: [3], aLaVista: true }] };
+    assert.equal(decisiones({ perdidos, publicos: ['7'] }).error, null, '«7» decide la marca 07');
+    assert.equal(decisiones({ perdidos, publicos: ['007'] }).error, null);
+    assert.match(decisiones({ perdidos, publicos: ['7a'] }).error, /--publico lleva el número de una marca, solo con cifras \(p\. ej\. --publico 89, o --publico 7 para la marca 07\)/);
+    const uno = decisiones({ perdidos, publicos: ['07', '9'] }).error;
+    assert.match(uno, /^--publico 09: la marca 09 no necesita esa decisión .*Quite ese --publico/);
+    const dos = decisiones({ perdidos, publicos: ['07', '8', '9'] }).error;
+    assert.match(dos, /^--publico 08, 09: las marcas 08 y 09 no necesitan esa decisión \(no pierden .*Quite esos --publico/);
+    const sinUso = mensajeSinUso(['03', '04'], { '01': 'Ing. Ana Ficticia', '02': 'Dra. Ana Ficticia', '03': 'Ana Ficticia', '04': 'Ana Ficticia' });
+    assert.match(sinUso, /el original cambió en el lugar de esas marcas/);
+    assert.match(mensajeSinUso(['02'], { '01': 'Ing. Ana Ficticia', '02': 'Ana Ficticia' }), /el original cambió en el lugar de esa marca: .*de ahí sale su valor/);
   });
   test('también en los ESTILOS: el comentario con la marca cambia (al lado y el dato): pide decidir y dice el archivo', () => {
     const textos = cambiar(`/* hecho por ${v['03']} */`, '/* hecho por: Autora Imaginada Beta */', 'estilos');

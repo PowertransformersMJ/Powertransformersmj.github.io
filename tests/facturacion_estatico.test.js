@@ -19,7 +19,7 @@ import {
 import { generadoresPorFirma, prepararCarga, ErrorCarga } from '../assets/js/domain/facturacion_carga.js';
 import { leerTablaMarcas, contextosJs, contextosCss, mismaFormaJs, mismaFormaCss, CONTEXTOS, TIPOS_MARCA, ErrorContexto } from '../assets/js/domain/facturacion_marcas.js';
 import { cargarBabel } from '../scripts/facturacion-babel.mjs';
-import { valoresPublicados, numerarNuevos, sanear, tablaDeLoSaneado, lugaresPerdidos, decisiones } from '../scripts/facturacion-programa.mjs';
+import { valoresPublicados, numerarNuevos, sanear, tablaDeLoSaneado, lugaresPerdidos, decisiones, palabrasSinDecidir } from '../scripts/facturacion-programa.mjs';
 
 const RAIZ = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const leer = (...p) => readFileSync(join(RAIZ, ...p), 'utf8');
@@ -202,6 +202,24 @@ describe('99 §240: dónde puede ir una marca en un programa (contextosJs con Ba
     assert.deepEqual(ctx("const b = a['__SGM_DATO_01__'];\nusar(a[\"__SGM_DATO_02__\"]);\na['__SGM_DATO_03__'].y();\nconst o = {'__SGM_DATO_04__': f};"),
       { '01': ['js-comilla-simple'], '02': ['js-comilla-doble'], '03': ['js-comilla-simple'], '04': ['js-comilla-simple'] });
   });
+  test('99 §240 r6: se sigue lo leído en literales a CUALQUIER profundidad, lo que se esparce en JSX, la clase de la que se hereda y lo que va DENTRO del nombre entre corchetes de lo que se llama o se escribe', (t) => {
+    if (!conBabel(t)) return;
+    for (const malo of [
+      '[[a.__SGM_DATO_01__]][0][0]();', '({o: {f: a.__SGM_DATO_01__}}).o.f();', '(0, [a.__SGM_DATO_01__])[0]();', '(c ? [a.__SGM_DATO_01__] : [])[0]();',
+      '[...[a.__SGM_DATO_01__]][0]();', '({...{f: a.__SGM_DATO_01__}}).f();', 'const j = <b onClick={[[a.__SGM_DATO_01__]][0][0]} />;',
+      'const j = <b {...{onClick: a.__SGM_DATO_01__}} />;', 'const j = <b {...a.__SGM_DATO_01__} />;', 'class C extends a.__SGM_DATO_01__ {}',
+      'const C = class extends a.__SGM_DATO_01__ {};', 'x[a.__SGM_DATO_01__]();', 'x[`${a.__SGM_DATO_01__}`]();', "x['y' + a.__SGM_DATO_01__]();",
+      'x[c[a.__SGM_DATO_01__]]();', 'const j = <b onClick={x[a.__SGM_DATO_01__]} />;', '[a.__SGM_DATO_01__].map(f);'
+    ]) assert.throws(() => ctx(malo), /método que se llama/, malo);
+    for (const malo of ['x[a.__SGM_DATO_01__] = 1;', 'delete x[a.__SGM_DATO_01__];', 'x[c[a.__SGM_DATO_01__]] += 1;']) {
+      assert.throws(() => ctx(malo), /propiedad que se escribe o se borra/, malo);
+    }
+    for (const malo of ['a[/__SGM_DATO_01__/.source]();', 'a[/__SGM_DATO_01__/.source] = 1;']) assert.throws(() => ctx(malo), /nombre entre corchetes/, malo);
+    // Lo que el comentario de claseDe dice que NO sigue (se pasa a una función): sigue siendo js-nombre. Leer de un
+    // literal sin llamar, también; y una expresión regular entre corchetes que solo se lee sigue siendo js-regex.
+    assert.deepEqual(ctx('h("b", {onClick: a.__SGM_DATO_01__});\nusar(a.__SGM_DATO_01__);\nconst n = [a.__SGM_DATO_01__].length;\nconst v = x[a.__SGM_DATO_01__];'), { '01': ['js-nombre'] });
+    assert.deepEqual(ctx('const v = a[/__SGM_DATO_01__/.source];'), { '01': ['js-regex'] });
+  });
   test('99 §240 r5: siguen siendo js-nombre la clave y la lectura simple (como APPLUS 25 y 26), también dentro de ||, ?: o una plantilla', (t) => {
     if (!conBabel(t)) return;
     assert.deepEqual(ctx('const F = { __SGM_DATO_01__: { nombre: 1 } };\nconst f = F[k] || F.__SGM_DATO_01__;\nconst h = c ? F.__SGM_DATO_01__ : F.otro;\n'
@@ -239,12 +257,11 @@ describe('99 §240 r5: publicar un programa corregido, paso 3 (scripts/facturaci
     assert.equal(r.error, null);
     const n = numerarNuevos({ valores: r.valores, tipos: r.tipos, lista: [nuevo], textos, usadas: ['01', '02'], ultima: '02' });
     const saneado = { programa: sanear(textos.programa, n.valores), estilos: sanear(textos.estilos, n.valores) };
-    // 99 §240 r5, vuelta 2: LUGARES dice qué marca nueva quedó en el lugar que perdió la 01, y que con el dato en
-    // --literales ese lugar ya no pide --publico (también si el dato se tapa DENTRO de otra palabra: «Pueblo Viejos»).
+    // 99 §240 r5, vuelta 2: LUGARES dice qué marca nueva quedó en el lugar que perdió la 01 (para decir qué --publico
+    // usar si no se puede tapar). r6: lo que queda a la vista lo revisa PALABRAS (abajo, «Pueblo Viejos»).
     const lp = lugaresPerdidos(pub, saneado, n.valores);
     assert.deepEqual(lp.deComun, { '03': ['01'] });
-    assert.equal(decisiones({ perdidos: lp.perdidos }).error, null);
-    return { textos, n, saneado, rt: tablaDeLoSaneado(babel.parsear, saneado, { deComun: lp.deComun }) };
+    return { pub, textos, n, saneado, rt: tablaDeLoSaneado(babel.parsear, saneado, { deComun: lp.deComun }) };
   };
   test('si el texto nuevo está escrito también como NOMBRE del código, taparlo lo dañaría: se niega diciendo qué hacer (sin valores)', (t) => {
     if (!conBabel(t)) return;
@@ -262,12 +279,19 @@ describe('99 §240 r5: publicar un programa corregido, paso 3 (scripts/facturaci
     if (!conBabel(t)) return;
     const pubProg = '// el ejemplo se llena con Pueblo Viejo o con Pueblo Viejos\nconst campo = <input placeholder="Ej. __SGM_DATO_01__..." />;\n'
       + "const firma = '__SGM_DATO_02__';\nconst nota = 'Pueblo Viejo';";
-    const { textos, n, saneado, rt } = paso3(pubProg, 'Pueblo Viejo');
+    const { pub, textos, n, saneado, rt } = paso3(pubProg, 'Pueblo Viejo');
     assert.equal(rt.error, undefined);
     assert.deepEqual(rt.tabla.programa.marcas, { '02': ['js-comilla-simple'], '03': ['js-comentario-linea', 'js-comilla-simple', 'jsx-atributo'] });
     assert.ok(!saneado.programa.includes('Pueblo Viejo'), 'ya no queda a la vista');
     assert.match(saneado.programa, /__SGM_DATO_03__s\n/, 'también dentro de otra palabra');
     assert.equal(restaurarPrograma(saneado.programa, n.valores, rt.tabla.programa.marcas), textos.programa);
+    // 99 §240 r6: el trozo «s» que queda pegado a la marca nueva es una palabra NUEVA en lo publicado (por la historia del
+    // repo diría cómo termina el dato): se decide, aquí declarándola pública (o tapando entera «Pueblo Viejos»).
+    const palabras = palabrasSinDecidir(pub, saneado, n.valores, babel.parsear);
+    assert.deepEqual(palabras.map((p) => [p.linea, p.cuenta, p.pegada]), [[1, 's', ['03']]]);
+    const lp = lugaresPerdidos(pub, saneado, n.valores, palabras);
+    assert.match(decisiones({ perdidos: lp.perdidos, palabras }).error, /pegada a la marca 03/);
+    assert.equal(decisiones({ perdidos: lp.perdidos, palabras, publicas: [{ linea: 1, n: 1, palabra: 's' }] }).error, null);
   });
   test('un texto nuevo que solo está DENTRO de un nombre del código no es «común»: es el dato nuevo de su marca, y al taparlo se niega (dentro de un nombre)', (t) => {
     if (!conBabel(t)) return;
