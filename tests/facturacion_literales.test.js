@@ -7,8 +7,10 @@
 //   · POR FORMA (siempre, también en CI): los archivos públicos del módulo no traen NIT, cédulas, valores con puntos de
 //     miles, números largos, series de placa, plantillas o imágenes en base64, los datos del generador escritos, ni
 //     (99 §240) códigos con forma de matrícula (T<n>-…/…-<letras>, también en minúsculas, pegados a «_» o con un guion de
-//     más o de menos), fechas (también aaaa-mm-dd, dd-mm-aaaa y dd.mm.aaaa) o periodos de actas (también «Abril-<año>»,
-//     «abril/<año>»), ni cantidades de filas de ejemplo (domain/facturacion_generadores.js: literalesPorForma).
+//     más o de menos; desde r4 también las de puesta a tierra, el móvil con su subestación y «T-<letras><n>»), fechas
+//     (también aaaa-mm-dd, dd-mm-aaaa y dd.mm.aaaa) o periodos de actas (también «Abril-<año>», «abril/<año>»), ni
+//     cantidades de filas de ejemplo (domain/facturacion_generadores.js: literalesPorForma). La fecha de las notas de SGM
+//     (FECHAS_DE_NOTAS) se exceptúa solo en el CÓDIGO del módulo, nunca en los programas publicados (99 §240 r4).
 //   · POR DATO (en el computador del Ingeniero, donde están los originales): se leen los 7 HTML originales del repo
 //     local `generadores-actas-afinia` (o de SGM_FACTURACION_ORIGEN) y se sacan sus datos como lo hace la página. Se
 //     buscan en TODO lo que git rastrea o vería (lo nuevo no ignorado) los datos PRIVADOS: los que el programa trae
@@ -30,7 +32,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { dirname, resolve, join } from 'node:path';
+import { dirname, resolve, join, sep } from 'node:path';
 import { GENERADORES, rutasPublicadas, literalesPorForma } from '../assets/js/domain/facturacion_generadores.js';
 import { extraerBloques, leerBloqueDatos, extraerDatosGenerador } from '../assets/js/domain/facturacion_carga.js';
 import { leerTablaMarcas } from '../assets/js/domain/facturacion_marcas.js';
@@ -50,11 +52,19 @@ function archivosDelModulo() {
   return out;
 }
 
+/**
+ * ¿Es un programa publicado (o sus estilos o su tabla), que sale de un original? (99 §240 r4: ahí no vale ninguna
+ * excepción de las notas de SGM; en el resto, el CÓDIGO del módulo, sí.)
+ */
+const esProgramaPublicado = (p) => p.startsWith(join(RAIZ, 'assets', 'facturacion') + sep);
+
 describe('por FORMA: los archivos públicos del módulo', () => {
   test('ninguno trae algo con forma de dato privado', () => {
     const hallazgos = [];
-    for (const p of archivosDelModulo()) {
-      for (const x of literalesPorForma(readFileSync(p, 'utf8'))) hallazgos.push(`${p.slice(RAIZ.length + 1)}:${x.linea}:${x.columna} ${x.tipo} «${x.muestra}»`);
+    const archivos = archivosDelModulo();
+    assert.ok(archivos.filter(esProgramaPublicado).length >= 21, 'los 7 programas, sus estilos y sus tablas, revisados sin excepciones');
+    for (const p of archivos) {
+      for (const x of literalesPorForma(readFileSync(p, 'utf8'), { codigoDelModulo: !esProgramaPublicado(p) })) hallazgos.push(`${p.slice(RAIZ.length + 1)}:${x.linea}:${x.columna} ${x.tipo} «${x.muestra}»`);
     }
     assert.deepEqual(hallazgos, []);
   });
@@ -66,6 +76,9 @@ describe('por FORMA: los archivos públicos del módulo', () => {
     const r3 = literalesPorForma(['`TR_T9-Q/Q-ZZZ`', "'t9-q/q-zzz'", 'T9-Q-Q/Q-ZZZZ', 'T9Q/Q-ZZZ', "'1999-09-09'", '09-09-1999', '09.09.1999',
       'Septiembre-1999', 'septiembre/1999', 'marzo-1999'].join('\n')).map((x) => x.tipo);
     assert.deepEqual(r3, [...Array(4).fill('matrícula de transformador'), ...Array(3).fill('fecha'), ...Array(3).fill('periodo')]);
+    // 99 §240 r4: las de puesta a tierra, el móvil con su subestación y «T-<letras><n>» (inventadas).
+    const r4 = literalesPorForma(['TPT9-QQQ99.9', 'QQQQ9-ZZZ99,9', 'TPT9Q-Q/Q-ZZZ99,9', 'TRAFO-MOVIL QQQ 999/99.9/99.9', 'T-QQQ99'].join('\n')).map((x) => x.tipo);
+    assert.deepEqual(r4, Array(5).fill('matrícula de transformador'));
   });
 });
 

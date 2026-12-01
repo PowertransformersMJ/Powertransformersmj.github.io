@@ -15,9 +15,10 @@
  *   --anterior   (opcional) el HTML original que se publicó ANTES (el que corresponde al app.jsx publicado hoy), p. ej.
  *                `git -C ~/Proyectos/generadores-actas-afinia show HEAD:Generador_Acta_Applus.html > <carpeta temporal>/
  *                anterior.html`, FUERA de este repo. Hace falta cuando el original nuevo cambió justo al lado de una marca
- *                (la marca ya no se halla por su contexto): su valor se toma del anterior y, si sigue en el original
- *                nuevo, conserva su número; si ya no está, la marca se retira (y su número no se vuelve a usar:
- *                marcas.json guarda la «ultima» usada y los datos nuevos siempre van por encima).
+ *                (la marca ya no se halla por su contexto) o en su lugar (99 §240 r4: ahí trae ahora un texto que el
+ *                programa publicado ya tiene escrito, o el mismo de otra marca): su valor se toma del anterior y, si
+ *                sigue en el original nuevo, conserva su número; si ya no está, la marca se retira (y su número no se
+ *                vuelve a usar: marcas.json guarda la «ultima» usada y los datos nuevos siempre van por encima).
  *   --literales  (opcional) un JSON con una LISTA de textos NUEVOS que el programa trae escritos: cada uno un texto
  *                (dato privado) o {"valor": "…", "tipo": "acta"} (texto de un acta anterior o del catálogo). Debe vivir
  *                FUERA del repo. Los que ya estaban publicados se reconocen solos: se sacan comparando el original con
@@ -81,13 +82,18 @@ export function sanear(programaOriginal, valoresPorClave) {
   return texto;
 }
 
+/** Cómo se pide el --anterior en los mensajes. */
+const USE_ANTERIOR = 'vuelva a correr con --anterior <el HTML original que se publicó antes> (por ejemplo, sacado de la historia de git de ' +
+  'generadores-actas-afinia, en una carpeta FUERA de este repo)';
+
 /**
  * Paso 1: los valores de las marcas YA publicadas, sacados del original nuevo (`textos`: {programa, estilos}) comparándolo
  * con lo publicado (`pub`: {programa, estilos}; `tablaPub`: {programa:{marcas}, estilos:{marcas}}). Si el original cambió
- * justo al lado de una marca (no se halla por su contexto, o da valores distintos en sus lugares), su valor sale del
+ * justo al lado de una marca (no se halla por su contexto, o da valores distintos en sus lugares) o EN su lugar (99 §240
+ * r4: su texto es ahora uno que el programa publicado ya trae escrito, o el mismo de otra marca), su valor sale del
  * `anterior` ({programa, estilos} del HTML que se publicó antes, que debe ser IGUAL a lo publicado con un valor en cada
  * marca): si ese valor sigue en el original nuevo, la marca conserva su número; si no, se retira. Sin `anterior`, esas
- * marcas son un error que dice qué hacer. `tiposPublicados`: {NN: 'privado'|'acta'} de marcas.json.
+ * marcas son un error que dice qué pasó y qué hacer. `tiposPublicados`: {NN: 'privado'|'acta'} de marcas.json.
  * Devuelve {valores, tipos, avisos, error, igual} (nunca imprime ni devuelve en `avisos`/`error` un valor). 99 §240.
  */
 export function valoresPublicados({ textos, pub, tablaPub, tiposPublicados = {}, anterior = null }) {
@@ -110,13 +116,36 @@ export function valoresPublicados({ textos, pub, tablaPub, tiposPublicados = {},
     }
   }
   for (const k of pendientes) { delete valores[k]; delete tipos[k]; }
+  const sinHallar = [...pendientes].sort();
+  // 99 §240 r4: al publicar, cada valor se tapa en TODO el texto, así que lo publicado nunca trae un valor escrito tal
+  // cual. Si el texto que el original trae ahora en el lugar de una marca SÍ está escrito en lo publicado (fuera de las
+  // marcas), el dato se cambió por un texto común del programa (p. ej. el ejemplo «Ej. …» de un campo pasó a ser
+  // «Ej. municipio...»): publicarlo como dato lo taparía también en el código. Y si dos marcas traen ahora el MISMO texto,
+  // al publicar tomaría el número de una sola y la otra quedaría sin lugar. Esas marcas también quedan pendientes.
+  const publicadoSinMarcas = `${pub.programa}\n${pub.estilos}`.replace(/__SGM_DATO_\d{2,3}__/g, '\u0000');
+  const comunes = Object.keys(valores).filter((k) => publicadoSinMarcas.includes(valores[k])).sort();
+  const porTexto = new Map();
+  for (const [k, v] of Object.entries(valores)) porTexto.set(v, [...(porTexto.get(v) || []), k]);
+  const repetidas = [...porTexto.values()].filter((ks) => ks.length > 1).map((ks) => ks.sort());
+  for (const k of [...comunes, ...repetidas.flat()]) { pendientes.add(k); choques.add(k); delete valores[k]; delete tipos[k]; }
   const lista = [...pendientes].sort();
   if (lista.length && !anterior) {
+    const partes = [];
+    if (sinHallar.length) partes.push(`el original cambió justo al lado de las marcas ${sinHallar.join(', ')}: no se pueden hallar por su contexto.`);
+    if (comunes.length) {
+      partes.push(`en el lugar de las marcas ${comunes.join(', ')} el original trae ahora un texto que el programa publicado ya tiene ` +
+        'escrito en otros lugares (una palabra común, no el dato que había): parece que ese dato se quitó o se cambió. Publicarlo como ' +
+        'dato lo taparía también en esos otros lugares (p. ej. en nombres del código) y el programa se dañaría.');
+    }
+    for (const ks of repetidas) {
+      partes.push(`las marcas ${ks.join(', ')} traen ahora el mismo texto en el original: al publicar, ese texto tomaría el número de una ` +
+        'sola y la otra quedaría sin lugar.');
+    }
     return {
       valores, tipos, avisos, igual,
-      error: `el original cambió justo al lado de las marcas ${lista.join(', ')}: no se pueden hallar por su contexto. ` +
-        'Vuelva a correr con --anterior <el HTML original que se publicó antes> (por ejemplo, sacado de la historia de git de ' +
-        'generadores-actas-afinia, en una carpeta FUERA de este repo): de ahí salen sus valores.'
+      error: partes.join(' ') + ` Qué hacer: ${USE_ANTERIOR}. De ahí salen los valores de esas marcas: la que ya no esté en el ` +
+        'original nuevo se retira y su lugar queda con el texto nuevo tal cual (si ese texto nuevo es un dato, páselo además en ' +
+        '--literales). Si el cambio no fue a propósito, corrija ese lugar en el original.'
     };
   }
   if (lista.length) {
@@ -187,6 +216,24 @@ export function numerarNuevos({ valores = {}, tipos = {}, lista = [], textos, us
     out.nuevos += 1;
   }
   return { ...out, ultima: numero(n) };
+}
+
+/**
+ * El mensaje (sin valores) cuando, al sanear, unas marcas no quedaron en ningún lugar propio (99 §240 r4: antes decía
+ * siempre «otro valor más largo los contiene entero», también cuando la causa era que dos marcas traían el mismo texto).
+ */
+export function mensajeSinUso(sinUso, valores) {
+  const otras = (k, cumple) => Object.keys(valores).filter((kk) => kk !== k && cumple(valores[kk], valores[k])).sort();
+  const motivos = sinUso.map((k) => {
+    const iguales = otras(k, (w, v) => w === v);
+    if (iguales.length) return `marca ${k}: trae el mismo texto que la marca ${iguales.join(', ')} (cada texto toma un solo número)`;
+    const mayores = otras(k, (w, v) => w.length > v.length && w.includes(v));
+    if (mayores.length) return `marca ${k}: su texto solo está dentro del de la marca ${mayores.join(', ')} (los más largos se tapan primero)`;
+    return `marca ${k}: su texto no está en el original nuevo`;
+  });
+  return 'estas marcas no quedaron en ningún lugar propio al publicar:\n   ' + motivos.join('\n   ') +
+    '\n   Qué hacer: si el texto de una de ellas lo pasó en --literales, quítelo de la lista o elija un trozo más largo y propio del ' +
+    `dato. Si no, el original cambió en el lugar de esa marca: ${USE_ANTERIOR}; de ahí sale su valor y, si ya no está, se retira.`;
 }
 
 /** La tabla de marcas de un programa y sus estilos: {programa:{marcas}, estilos:{marcas}}. */
@@ -263,9 +310,16 @@ async function principal() {
   // 3. Lo saneado, su tabla y sus comprobaciones.
   const saneado = { programa: sanear(textos.programa, valores), estilos: sanear(textos.estilos, valores) };
   const sinUso = Object.keys(valores).filter((k) => !saneado.programa.includes(marca(k)) && !saneado.estilos.includes(marca(k)));
-  if (sinUso.length) salir('valores que no quedaron en ninguna marca (otro valor más largo los contiene entero): ' + sinUso.join(', '));
+  if (sinUso.length) salir(mensajeSinUso(sinUso, valores));
   let tabla;
-  try { tabla = derivarTabla(parsear, saneado.programa, saneado.estilos); } catch (e) { salir(e.message + ' (elija otro trozo para esa marca)'); }
+  try { tabla = derivarTabla(parsear, saneado.programa, saneado.estilos); } catch (e) {
+    // Solo la primera línea: el error de Babel trae debajo un trozo del programa (nunca se imprime un valor).
+    if (!e || e.name !== 'ErrorContexto') salir('el programa saneado no se puede leer con Babel 7.25.0: ' + String(e && e.message).split('\n')[0]);
+    if (!/^La marca \d/.test(e.message)) salir(e.message);   // p. ej. los estilos traen un url( sin comillas
+    salir(e.message + ' Pasó al cambiar cada valor por su marca en TODO el texto: el valor de esa marca está escrito también en un ' +
+      'lugar del código donde no puede ir un dato (p. ej. dentro de un nombre). Si ese valor lo pasó en --literales, quítelo o elija un ' +
+      `trozo más largo y propio del dato. Si no, el original cambió en el lugar de esa marca: revise ese cambio o ${USE_ANTERIOR}.`);
+  }
   const lugares = (k) => [...new Set([...(tabla.programa.marcas[k] || []), ...(tabla.estilos.marcas[k] || [])])];
   const fuera = [];
   for (const [k, v] of Object.entries(valores)) {

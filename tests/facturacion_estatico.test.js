@@ -157,6 +157,24 @@ describe('99 §240: dónde puede ir una marca en un programa (contextosJs con Ba
       'const a = <__SGM_DATO_01__ />;'
     ]) assert.throws(() => ctx(malo), ErrorContexto, malo);
   });
+  test('99 §240 r4: tampoco la propiedad que se LLAMA (el dato elegiría qué método corre); leerla o definirla, sí', (t) => {
+    if (!conBabel(t)) return;
+    for (const malo of [
+      'o.__SGM_DATO_01__();', 'o?.__SGM_DATO_01__();', 'o.__SGM_DATO_01__?.();', 'new o.__SGM_DATO_01__();', 'new o.__SGM_DATO_01__;',
+      'o.__SGM_DATO_01__`x`;', '(o.__SGM_DATO_01__)();', 'o.__SGM_DATO_01__.call(o);', 'o.__SGM_DATO_01__.apply(o, []);',
+      'o.__SGM_DATO_01__.bind(o)();', 'const a = o.__SGM_DATO_01__;\nconst b = o.__SGM_DATO_01__(1);'
+    ]) assert.throws(() => ctx(malo), /método que se llama/, malo);
+    // Como APPLUS 25 y 26 (una clave de objeto y una lectura FIRMANTES.X): solo eligen el nombre de la propiedad.
+    assert.deepEqual(ctx('const F = { __SGM_DATO_01__: { nombre: 1 } };\nconst f = F.__SGM_DATO_01__ || F.otro;\nusar(F.__SGM_DATO_01__);\n'
+      + 'F.__SGM_DATO_01__.nombre.toString();\nconst g = F?.__SGM_DATO_01__;'), { '01': ['js-nombre'] });
+  });
+  test('99 §240 r4: una letra de Unicode 16 (U+1E5D0) que Babel 7.25.0 no lee la frena la defensa por tokens, quepa o no en la clase de este motor', (t) => {
+    if (!conBabel(t)) return;
+    const pub = 'const F = { __SGM_DATO_01__: 1 };';
+    const valor = 'Nombre' + String.fromCodePoint(0x1E5D0);
+    assert.throws(() => babel.parsear(pub.replace('__SGM_DATO_01__', valor)), 'Babel 7.25.0 no la lee');
+    assert.equal(mismaFormaJs(babel.parsear, pub, pub.replace('__SGM_DATO_01__', valor)), false);
+  });
   test('cadenas, plantillas, texto y atributos JSX, comentarios y expresiones regulares, cada uno con su contexto', (t) => {
     if (!conBabel(t)) return;
     const c = ctx("const a = '__SGM_DATO_01__' + \"__SGM_DATO_02__\" + `x __SGM_DATO_03__ ${a}`;\n// __SGM_DATO_04__\n/* __SGM_DATO_05__ */\n"

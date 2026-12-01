@@ -209,13 +209,17 @@ export const NUMEROS_TECNICOS = Object.freeze([
   '86400000', '434975', '1747520', '3333333', '01234567', '00000000', '77777777'
 ]);
 /**
- * Fechas ISO que NO son de un acta: las de las notas del propio SGM en el código del módulo (cuándo se midió, se decidió
- * o se descargó algo: «medido el 2026-11-30»). Sumar una aquí es una decisión que se revisa: nunca una fecha de un acta.
+ * Fechas ISO que NO son de un acta: las de las notas del propio SGM en el CÓDIGO del módulo (cuándo se midió, se decidió
+ * o se descargó algo: «medido el 2026-11-30»). Solo se exceptúan con `literalesPorForma(texto, { codigoDelModulo: true })`
+ * (99 §240 r4): nunca en un programa publicado (assets/facturacion/<id>/), que sale de un original y podría traer esa
+ * misma fecha de un acta. Sumar una aquí es una decisión que se revisa: nunca una fecha de un acta.
  */
 export const FECHAS_DE_NOTAS = Object.freeze(['2026-11-30']);
 const MESES = 'enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre';
 /** Ni letra ni cifra antes (así «TR_» + matrícula o «Liquidacion_abril_…» también se ven: «_» no cuenta como letra). */
 const NO_ALNUM_ANTES = '(?<![A-Za-z0-9ÁÉÍÓÚÑáéíóúñ])';
+/** Una matrícula sale tapada entera (letras y cifras), no solo sus cifras. */
+const taparTodo = (v) => v.replace(/[A-Za-z\d]/g, '•');
 const FORMAS = [
   { tipo: 'NIT', re: /\d{3}\.\d{3}\.\d{3}-\d/g },
   // Cédulas y valores en pesos con puntos de miles (también escapados «\.»), de 6 cifras o más.
@@ -230,10 +234,17 @@ const FORMAS = [
   // «_», con un guion de más «T<n>-<l>-<l>/<l>-<código>» o sin guion tras el número «T<n><l>/<l>-<código>»), fechas
   // (dd/mm/aa o aaaa, dd-mm-aaaa, dd.mm.aaaa, aaaa-mm-dd, «<día> de <mes>»), periodos («marzo de <año>», «Abril-<año>»,
   // «abril/<año>», «dic-<año>») y cantidades de filas de ejemplo («(X<n> <unidad>)»).
-  { tipo: 'matrícula de transformador', re: /(?<![A-Za-z0-9])T\d{1,2}[A-Z]?-?(?:[A-Z]{1,3}-)?[A-Z]{1,3}\/[A-Z]{1,3}-[A-Z]{2,4}\d{0,2}(?![A-Za-z0-9])/gi, tapar: (v) => v.replace(/[A-Za-z\d]/g, '•') },
+  { tipo: 'matrícula de transformador', re: /(?<![A-Za-z0-9])T\d{1,2}[A-Z]?-?(?:[A-Z]{1,3}-)?[A-Z]{1,3}\/[A-Z]{1,3}-[A-Z]{2,4}\d{0,2}(?![A-Za-z0-9])/gi, tapar: taparTodo },
+  // 99 §240 r4: las demás formas de las listas reales de transformadores (medido en los 7 originales en la revisión r4:
+  // sin ellas, la forma no veía 35 de las 239 matrículas distintas): las de puesta a tierra («<2 a 4 letras><n>[<l>]-» y
+  // «<letras><kV con decimal>», también con «<l>/<l>-» en medio), el móvil con su subestación y sus tensiones
+  // («TRAFO-MOVIL <código> <kV>/<kV>») y «T-<letras><n>».
+  { tipo: 'matrícula de transformador', re: /(?<![A-Za-z0-9])[A-Z]{2,4}\d{1,2}[A-Z]?-(?:[A-Z]{1,3}\/[A-Z]{1,3}-)?[A-Z]{2,5}\d{2,3}[.,]\d{1,2}(?![A-Za-z0-9])/gi, tapar: taparTodo },
+  { tipo: 'matrícula de transformador', re: /(?<![A-Za-z0-9])TRAFO[-_ ]MOVIL[-_ ]+[A-Z]{2,5}[-_ ]+\d{2,3}(?:[.,]\d{1,2})?(?:\/\d{1,3}(?:[.,]\d{1,2})?)+(?![A-Za-z0-9])/gi, tapar: taparTodo },
+  { tipo: 'matrícula de transformador', re: /(?<![A-Za-z0-9])T-[A-Z]{3,4}\d{1,2}(?![A-Za-z0-9])/gi, tapar: taparTodo },
   { tipo: 'fecha', re: /(?<![\d/])\d{1,2}\/\d{1,2}\/(?:\d{4}|\d{2})(?![\d/])/g },
   { tipo: 'fecha', re: /(?<![\d\-/.])\d{1,2}([-.])\d{1,2}\1(?:19|20)\d{2}(?![\d\-/.])/g },
-  { tipo: 'fecha', re: /(?<![\d\-/.])(?:19|20)\d{2}([-/.])\d{1,2}\1\d{1,2}(?![\d\-/.])/g, excepto: FECHAS_DE_NOTAS },
+  { tipo: 'fecha', re: /(?<![\d\-/.])(?:19|20)\d{2}([-/.])\d{1,2}\1\d{1,2}(?![\d\-/.])/g, exceptoEnCodigo: FECHAS_DE_NOTAS },
   { tipo: 'fecha', re: new RegExp(`\\b\\d{1,2} (?:de )?(?:${MESES})\\b`, 'gi') },
   { tipo: 'periodo', re: new RegExp(`${NO_ALNUM_ANTES}(?:${MESES})(?:(?: de| del)? |\\s?[-/_.]\\s?)(?:19|20)\\d{2}(?!\\d)`, 'gi') },
   { tipo: 'periodo', re: new RegExp(`${NO_ALNUM_ANTES}(?:ene|feb|mar|abr|may|jun|jul|ago|sep|set|oct|nov|dic)[-/_. ](?:19|20)\\d{2}(?!\\d)`, 'gi') },
@@ -243,14 +254,17 @@ const FORMAS = [
 /**
  * Lo que un texto trae con FORMA de dato privado: [{tipo, linea, columna, muestra}], con la muestra ENMASCARADA (las
  * cifras salen como «•»). Se usa en la prueba estática del repo y en el script que publica un programa.
+ * `opciones.codigoDelModulo`: el texto es CÓDIGO del módulo (domain, ui, data, scripts, páginas, css), no un programa
+ * publicado ni sus estilos: solo entonces valen las excepciones de las notas de SGM (FECHAS_DE_NOTAS; 99 §240 r4).
  */
-export function literalesPorForma(texto) {
+export function literalesPorForma(texto, opciones = {}) {
   const t = String(texto);
   const out = [];
+  const enCodigo = !!(opciones && opciones.codigoDelModulo === true);
   for (const f of FORMAS) {
     for (const m of t.matchAll(f.re)) {
       const v = m[0];
-      if (NUMEROS_TECNICOS.includes(v) || (f.excepto && f.excepto.includes(v))) continue;
+      if (NUMEROS_TECNICOS.includes(v) || (enCodigo && f.exceptoEnCodigo && f.exceptoEnCodigo.includes(v))) continue;
       if (f.min && v.replace(/\D/g, '').length < f.min) continue;
       const antes = t.slice(0, m.index);
       const linea = antes.split('\n').length;

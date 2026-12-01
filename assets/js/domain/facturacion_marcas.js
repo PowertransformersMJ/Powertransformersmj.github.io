@@ -61,17 +61,23 @@ const CLASES = new Map();
  *
  * Con 'js-nombre' entre los contextos NO se hace la intersección: la clase es la de un NOMBRE de JavaScript y nada más
  * (`nombre: true`): el primer carácter de \p{ID_Start} (letras), los demás de \p{ID_Continue} (letras, cifras, «_», marcas
- * que se combinan con una letra y los unidores invisibles U+200C/U+200D), hasta TOPE_VALOR. Por qué es seguro:
- *   · contextosJs solo da 'js-nombre' a la clave sin corchetes de un objeto o a la propiedad sin corchetes de `a.b`
- *     (nunca una variable ni una función): el valor solo puede ser el NOMBRE de una propiedad. Cualquier nombre (también
- *     una palabra reservada como `if`, que desde ES5 vale como nombre de propiedad) no llama ni cambia nada del programa;
+ * que se combinan con una letra y los unidores invisibles U+200C/U+200D), hasta TOPE_VALOR. Qué asegura y qué no:
+ *   · contextosJs solo da 'js-nombre' a la clave sin corchetes de un objeto o a la propiedad sin corchetes de `a.b` que
+ *     se LEE (nunca una variable ni una función, ni la propiedad que se llama: `a.b()`, `a?.b()`, `new a.b()`,
+ *     `a.b\`…\`` o `a.b.call(…)`; 99 §240 r4): el valor solo elige el NOMBRE de la propiedad que se define o se lee
+ *     (también una palabra reservada como `if`, que desde ES5 vale como nombre de propiedad). No elige qué método se llama
+ *     en ese lugar; lo que el programa haga después con lo leído es el mismo programa del original;
  *   · \p{ID_Continue} no tiene NINGUNO de los `cierres` de los demás contextos (comillas, «\», «$», «`», llaves,
  *     corchetes, paréntesis, «<» «>», «*», «/», «|», «+», «?», «^», «.», espacios ni saltos de línea; lo revisa
  *     tests/facturacion_carga.test.js): si la misma marca está además en una cadena, un comentario o un texto JSX, el
  *     valor tampoco lo puede cerrar ahí;
- *   · no puede empezar por «_» ni «$» (no están en \p{ID_Start}): nada de `__proto__`; y lo que Babel no lee en un
- *     nombre (como «²» o «㈠», que \p{L}\p{N} sí dejaba pasar) queda fuera;
- *   · y, como en toda marca, la defensa por tokens (mismaFormaJs) niega al abrir lo que cambie la forma del programa.
+ *   · no puede empezar por «_» ni «$» (no están en \p{ID_Start}): nada de `__proto__`; y deja fuera lo que \p{L}\p{N}
+ *     dejaba pasar y no es de un nombre (como «²» o «㈠»);
+ *   · la clase la decide el Unicode del motor de JavaScript que la evalúa (la página o Node), no el de Babel 7.25.0: con
+ *     el Node de hoy (Unicode 17), una letra nueva de Unicode 16 (p. ej. U+1E5D0) CABE en la clase y Babel 7.25.0 no la
+ *     lee. A esa la frena SOLO la defensa por tokens (mismaFormaJs: el programa con ese valor ni se puede leer, así que no
+ *     abre; lo prueba tests/facturacion_estatico.test.js), como en toda marca: al abrir se niega lo que cambie la forma
+ *     del programa.
  */
 export function claseDe(contextos) {
   if (!Array.isArray(contextos) || contextos.length === 0 || contextos.some((c) => typeof c !== 'string' || !own(CONTEXTOS, c))) return null;
@@ -257,12 +263,22 @@ export function contextosJs(codigo, ast) {
   const atributos = new Set();
   // Los únicos nombres donde puede ir una marca (99 §240): la clave sin corchetes de una propiedad (no abreviada: en
   // `{ x }` la clave es también una variable) o la propiedad sin corchetes de `a.b` / `a?.b`. Una variable o una
-  // función no: su valor cambiaría a qué se llama.
+  // función no: su valor cambiaría a qué se llama. Tampoco (99 §240 r4) la propiedad que se LLAMA: `a.b()`, `a?.b()`,
+  // `new a.b()`, `a.b\`…\`` y `a.b.call/apply/bind(…)` (el valor elegiría qué método corre).
   const nombres = new Set();
+  const llamadas = new Set();
+  const esMiembro = (x) => x && (x.type === 'MemberExpression' || x.type === 'OptionalMemberExpression') && !x.computed && x.property && x.property.type === 'Identifier';
+  const llamada = (callee) => {
+    if (!esMiembro(callee)) return;
+    llamadas.add(callee.property.start);
+    if (['call', 'apply', 'bind'].includes(callee.property.name) && esMiembro(callee.object)) llamadas.add(callee.object.property.start);
+  };
   recorrer(ast.program || ast, (n) => {
     if (n.type === 'JSXAttribute' && n.value && n.value.type === 'StringLiteral') atributos.add(n.value.start);
     if (n.type === 'ObjectProperty' && !n.computed && !n.shorthand && n.key && n.key.type === 'Identifier') nombres.add(n.key.start);
-    if ((n.type === 'MemberExpression' || n.type === 'OptionalMemberExpression') && !n.computed && n.property && n.property.type === 'Identifier') nombres.add(n.property.start);
+    if (esMiembro(n)) nombres.add(n.property.start);
+    if (n.type === 'CallExpression' || n.type === 'OptionalCallExpression' || n.type === 'NewExpression') llamada(n.callee);
+    if (n.type === 'TaggedTemplateExpression') llamada(n.tag);
   });
   const buscar = (a) => {
     let lo = 0;
@@ -290,6 +306,7 @@ export function contextosJs(codigo, ast) {
     else if (tipo === 'regexp') ctx = 'js-regex';
     else if (tipo === 'name' && tok.start === a && tok.end === b) {
       if (!nombres.has(tok.start)) throw new ErrorContexto(`La marca ${m[1]} (línea ${t.slice(0, a).split('\n').length}) es un nombre que no es la clave ni la propiedad de un objeto (una variable o una función): no se acepta.`);
+      if (llamadas.has(tok.start)) throw new ErrorContexto(`La marca ${m[1]} (línea ${t.slice(0, a).split('\n').length}) es el nombre de un método que se llama (a.b()): el dato elegiría qué se ejecuta, no se acepta.`);
       ctx = 'js-nombre';
     }
     if (!ctx) throw new ErrorContexto(`La marca ${m[1]} (línea ${t.slice(0, a).split('\n').length}) está en un lugar sin clase permitida (token «${tipo}»).`);
