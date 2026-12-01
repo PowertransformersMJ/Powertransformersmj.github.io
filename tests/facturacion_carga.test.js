@@ -18,7 +18,9 @@ import {
   CONTEXTOS, claseDe, leerTablaMarcas, tokensCss, contextosCss, mismaFormaCss, ErrorContexto, TOPE_VALOR
 } from '../assets/js/domain/facturacion_marcas.js';
 import { estadoGenerador, tamano, fechaHora, tituloGenerador } from '../assets/js/ui/facturacion/app.js';
-import { valoresPublicados, numerarNuevos, mensajeSinUso } from '../scripts/facturacion-programa.mjs';
+import {
+  valoresPublicados, numerarNuevos, mensajeSinUso, lasMarcas, comoPalabra, sanear, diffLineas, palabrasNuevas, lugaresPerdidos, decisiones
+} from '../scripts/facturacion-programa.mjs';
 import { descargarBabel, INTENTOS_DESCARGA, COPIA_BABEL } from '../scripts/facturacion-babel.mjs';
 
 const sha = (s) => createHash('sha256').update(s).digest('hex');
@@ -502,30 +504,113 @@ describe('99 §240: publicar un programa corregido (scripts/facturacion-programa
   const vC = { '01': 'PUEBLO UNO, PUEBLO DOS', '02': 'Persona Ficticia' };
   const tiposC = { '01': 'acta', '02': 'privado' };
   const anteriorC = { programa: restaurarPrograma(pubC.programa, vC, tablaC.programa.marcas), estilos: 'a{}' };
-  test('99 §240 r4: el dato cambió por una palabra COMÚN del programa: se niega diciendo qué pasó y qué hacer; con --anterior, la marca se retira', () => {
+  /**
+   * El camino del script SIN Babel (paso 1, paso 2, lo saneado y LUGARES; 99 §240 r5, vuelta 2): {error, avisos, valores,
+   * saneado, perdidos, deComun}. `lista`: --literales; `publicos`: --publico.
+   */
+  const publicar = ({ textos, pub, tablaPub, tiposPublicados = {}, anterior = null, lista = [], publicos = [] }) => {
+    const r = valoresPublicados({ textos, pub, tablaPub, tiposPublicados, anterior });
+    if (r.error) return { error: r.error, avisos: r.avisos };
+    const usadas = [...clavesDeMarcas(pub.programa), ...clavesDeMarcas(pub.estilos)];
+    const n = numerarNuevos({ valores: r.valores, tipos: r.tipos, lista, textos, usadas, ultima: usadas.sort().at(-1) || null });
+    const saneado = { programa: sanear(textos.programa, n.valores), estilos: sanear(textos.estilos, n.valores) };
+    const lp = lugaresPerdidos(pub, saneado, n.valores);
+    const d = decisiones({ perdidos: lp.perdidos, publicos });
+    return { error: d.error, avisos: [...r.avisos, ...d.avisos], valores: n.valores, saneado, perdidos: lp.perdidos, deComun: lp.deComun };
+  };
+  test('99 §240 r4/r5: el dato cambió por una palabra COMÚN del programa: sin --anterior dice qué pasó y qué hacer; con --anterior la marca se retira y su lugar PIDE decidir', () => {
     const textos = { programa: anteriorC.programa.replace(`Ej. ${vC['01']}...`, 'Ej. municipio...'), estilos: 'a{}' };
     // La comparación exacta lo toma como el valor nuevo de la 01 (cabe en su clase); al publicarlo se taparía también en el
-    // código (estado.municipio): antes, el script se detenía después con «lugar sin clase permitida (token «name»)».
+    // código (estado.municipio): antes de r4, el script se detenía después con «lugar sin clase permitida (token «name»)».
     const sin = valoresPublicados({ textos, pub: pubC, tablaPub: tablaC, tiposPublicados: tiposC });
-    assert.match(sin.error, /marcas 01/);
+    assert.match(sin.error, /en el lugar de la marca 01 el original trae ahora un texto que el programa publicado ya tiene escrito, como palabra entera/);
     assert.match(sin.error, /palabra común/);
     assert.match(sin.error, /Qué hacer: vuelva a correr con --anterior/);
+    assert.match(sin.error, /se niega hasta que usted decida qué es: si es un dato, páselo en --literales/);
+    assert.match(sin.error, /agregue --publico con el número de esa marca/);
     assert.ok(!sin.error.includes(vC['01']) && !sin.error.includes('municipio'), 'el mensaje no trae valores');
     const con = valoresPublicados({ textos, pub: pubC, tablaPub: tablaC, tiposPublicados: tiposC, anterior: anteriorC });
     assert.equal(con.error, null);
-    assert.deepEqual(con.valores, { '02': vC['02'] }, 'la 01 se retira: su lugar queda con la palabra común tal cual');
-    assert.ok(con.avisos.some((a) => /marca 01.*se retira/.test(a)));
+    assert.deepEqual(con.valores, { '02': vC['02'] }, 'la 01 se retira');
+    assert.ok(con.avisos.some((a) => /^marca 01: su valor ya no está en el original nuevo: se retira/.test(a)));
+    // 99 §240 r5, vuelta 2: pero NO en silencio: en su lugar queda «municipio» a la vista y el script pide decidir.
+    const p = publicar({ textos, pub: pubC, tablaPub: tablaC, tiposPublicados: tiposC, anterior: anteriorC });
+    assert.match(p.error, /^la marca 01 pierde un lugar y ahí el original trae ahora palabras NUEVAS que ninguna marca tapa \(marca 01: app\.jsx publicado, línea 1\)/);
+    assert.match(p.error, /A LA VISTA/);
+    assert.match(p.error, /páselo en --literales/);
+    assert.match(p.error, /agregue --publico 01 /);
+    assert.ok(!p.error.includes(vC['01']) && !p.error.includes('municipio'), 'el mensaje no trae valores');
   });
-  test('99 §240 r4: dos marcas con el MISMO texto en el original: se niega diciendo cuáles y qué hacer; con --anterior sale bien', () => {
+  test('99 §240 r5: --publico N: lo que el original trae ahora en el lugar que perdió la marca N queda publicado tal cual (decisión explícita); un --publico de más o mal escrito se niega', () => {
+    const textos = { programa: anteriorC.programa.replace(`Ej. ${vC['01']}...`, 'Ej. municipio...'), estilos: 'a{}' };
+    const base = { textos, pub: pubC, tablaPub: tablaC, tiposPublicados: tiposC, anterior: anteriorC };
+    const r = publicar({ ...base, publicos: ['01'] });
+    assert.equal(r.error, null);
+    assert.deepEqual(r.valores, { '02': vC['02'] });
+    assert.ok(r.saneado.programa.includes('Ej. municipio...'), 'queda a la vista porque se decidió así');
+    assert.ok(r.avisos.some((a) => a === 'marca 01: lo que el original trae ahora en el lugar que perdió (app.jsx publicado, línea 1) queda publicado tal cual, a la vista de todos (--publico 01)'));
+    assert.ok(r.avisos.every((a) => !a.includes('municipio') && !a.includes(vC['01'])));
+    assert.match(publicar({ ...base, publicos: ['01', '02'] }).error, /^--publico 02: la marca 02 no necesita esa decisión/);
+    assert.match(publicar({ ...base, textos: { programa: anteriorC.programa, estilos: 'a{}' }, publicos: ['01'] }).error, /^--publico 01: la marca 01 no necesita/);
+    assert.match(publicar({ ...base, publicos: ['x'] }).error, /--publico lleva el número de una marca/);
+  });
+  test('99 §240 r5: --literales con el texto nuevo: se tapa con una marca nueva, ese lugar ya no pide --publico y la marca nueva queda anotada (el paso 3 revisa que no toque el código)', () => {
+    const textos = { programa: anteriorC.programa.replace(`Ej. ${vC['01']}...`, 'Ej. municipio...'), estilos: 'a{}' };
+    const r = publicar({ textos, pub: pubC, tablaPub: tablaC, tiposPublicados: tiposC, anterior: anteriorC, lista: ['municipio'] });
+    assert.equal(r.error, null);
+    assert.deepEqual(r.valores, { '02': vC['02'], '03': 'municipio' }, 'el texto nuevo toma un número nuevo');
+    assert.deepEqual(r.deComun, { '03': ['01'] }, 'la 03 quedó en el lugar que perdió la 01');
+    assert.ok(r.avisos.some((a) => /^marca 01: pierde un lugar \(app\.jsx publicado, línea 1\); ahí no queda ninguna palabra nueva a la vista/.test(a)));
+    // Con --literales Y --publico a la vez: lo nuevo ya lo tapa la 03, así que el --publico sobra.
+    assert.match(publicar({ textos, pub: pubC, tablaPub: tablaC, anterior: anteriorC, lista: ['municipio'], publicos: ['01'] }).error, /^--publico 01: la marca 01 no necesita esa decisión .*p\. ej\. la de --literales/);
+  });
+  test('99 §240 r5: la «palabra común» es una palabra ENTERA: un texto nuevo que solo está DENTRO de otra palabra es un dato nuevo de su marca (se tapa como tal)', () => {
+    assert.equal(comoPalabra('value={estado.municipio}', 'municipio'), true);
+    assert.equal(comoPalabra('value={estado.municipios}', 'municipio'), false);
+    assert.equal(comoPalabra('const x_municipio = 1;', 'municipio'), false);
+    assert.equal(comoPalabra('const $municipio = 1;', 'municipio'), false);
+    assert.equal(comoPalabra('// el municipio.', 'municipio'), true);
+    assert.equal(comoPalabra('// XPUEBLO UNO', 'PUEBLO UNO'), false);
+    assert.equal(comoPalabra('// (PUEBLO UNO)', 'PUEBLO UNO'), true);
+    assert.equal(comoPalabra('a\u0000municipio\u0000b', 'municipio'), true, 'una marca cuenta como borde');
+    assert.equal(comoPalabra('Ej. -9', '-9'), true);
+    // En el código: `estado.municipios`. El ejemplo pasa a «municipio» (solo dentro de esa palabra): ya no es «común».
+    const pubS = { programa: pubC.programa.replace('estado.municipio', 'estado.municipios'), estilos: 'a{}' };
+    const antS = { programa: restaurarPrograma(pubS.programa, vC, tablaC.programa.marcas), estilos: 'a{}' };
+    const textos = { programa: antS.programa.replace(`Ej. ${vC['01']}...`, 'Ej. municipio...'), estilos: 'a{}' };
+    const r = valoresPublicados({ textos, pub: pubS, tablaPub: tablaC, tiposPublicados: tiposC });
+    assert.equal(r.error, null, 'no pide --anterior');
+    assert.deepEqual(r.valores, { '01': 'municipio', '02': vC['02'] }, 'es el valor nuevo de la 01 (al tapar, el paso 3 revisa el nombre)');
+  });
+  test('99 §240 r4/r5: dos marcas con el MISMO texto en el original: se niega diciendo cuáles y qué hacer; con --anterior, el aviso no culpa a la que no cambió y no hace falta decidir', () => {
     const textos = { programa: anteriorC.programa.replace(`Ej. ${vC['01']}...`, `Ej. ${vC['02']}...`), estilos: 'a{}' };
     const sin = valoresPublicados({ textos, pub: pubC, tablaPub: tablaC, tiposPublicados: tiposC });
-    assert.match(sin.error, /las marcas 01, 02 traen ahora el mismo texto/);
+    assert.match(sin.error, /las marcas 01 y 02 traen ahora el mismo texto/);
     assert.match(sin.error, /--anterior/);
     assert.ok(!sin.error.includes(vC['02']));
-    const con = valoresPublicados({ textos, pub: pubC, tablaPub: tablaC, tiposPublicados: tiposC, anterior: anteriorC });
-    assert.equal(con.error, null);
+    const con = publicar({ textos, pub: pubC, tablaPub: tablaC, tiposPublicados: tiposC, anterior: anteriorC });
+    assert.equal(con.error, null, 'en el lugar de la 01 queda la 02: nada a la vista');
     assert.deepEqual(con.valores, { '02': vC['02'] }, 'la 01 se retira; la 02 queda en los dos lugares');
-    assert.ok(con.avisos.some((a) => /marca 02.*conserva su número.*OTRO texto/.test(a)));
+    // 99 §240 r5: cambió el lugar de la 01, no el de la 02 (antes el aviso de la 02 decía «en algún lugar el original trae
+    // ahora OTRO texto»).
+    assert.deepEqual(con.avisos.filter((a) => a.startsWith('marca 02')), ['marca 02: su valor sale del --anterior (sigue en el original nuevo; conserva su número)']);
+    assert.ok(con.avisos.some((a) => a === 'marca 01: en su lugar el original trae ahora el mismo texto que la marca 02, que lo sigue tapando'));
+    assert.ok(con.avisos.some((a) => /^marca 01: su valor ya no está en el original nuevo: se retira/.test(a)));
+    assert.ok(con.avisos.some((a) => /^marca 01: pierde un lugar \(app\.jsx publicado, línea 1\); ahí no queda ninguna palabra nueva a la vista \(se borró, o lo tapa una marca\)$/.test(a)));
+  });
+  test('99 §240 r5: dos marcas cambian al MISMO texto nuevo: con --anterior no se retiran en silencio (el texto quedaría a la vista): pide decidir', () => {
+    const nuevo = 'Texto Nuevo Ficticio';
+    const textos = { programa: anteriorC.programa.replace(`Ej. ${vC['01']}...`, `Ej. ${nuevo}...`).replace(`'${vC['02']}'`, `'${nuevo}'`), estilos: 'a{}' };
+    const con = publicar({ textos, pub: pubC, tablaPub: tablaC, tiposPublicados: tiposC, anterior: anteriorC });
+    assert.match(con.error, /^las marcas 01 y 02 pierden un lugar y ahí el original trae ahora palabras NUEVAS/);
+    assert.match(con.error, /marca 01: app\.jsx publicado, línea 1 · marca 02: app\.jsx publicado, línea 2/);
+    assert.match(con.error, /agregue --publico 01 --publico 02 /);
+    assert.ok(!con.error.includes(nuevo));
+    const lit = publicar({ textos, pub: pubC, tablaPub: tablaC, tiposPublicados: tiposC, anterior: anteriorC, lista: [nuevo] });
+    assert.equal(lit.error, null);
+    assert.deepEqual(lit.valores, { '03': nuevo });
+    assert.deepEqual(lit.deComun, { '03': ['01', '02'] });
+    assert.ok(!lit.saneado.programa.includes(nuevo));
   });
   test('99 §240 r4: el original pierde el lugar de una marca con lugar gemelo: el script pide --anterior (no toma el valor de la vecina)', () => {
     const pub = { programa: PUB_CAMPOS, estilos: 'a{}' };
@@ -533,7 +618,7 @@ describe('99 §240: publicar un programa corregido (scripts/facturacion-programa
     const anterior = { programa: ORIG_CAMPOS, estilos: 'a{}' };
     const textos = { programa: ORIG_CAMPOS.replace(`placeholder="Ej. ${V_CAMPOS['03']}..."`, 'placeholder="Municipio"'), estilos: 'a{}' };
     const sin = valoresPublicados({ textos, pub, tablaPub: tabla });
-    assert.match(sin.error, /justo al lado de las marcas 03:/);
+    assert.match(sin.error, /el original cambió en el lugar de la marca 03 o justo al lado: no se puede hallar por su contexto/);
     assert.ok(!sin.error.includes(V_CAMPOS['01']));
     const con = valoresPublicados({ textos, pub, tablaPub: tabla, anterior });
     assert.equal(con.error, null);
@@ -544,8 +629,17 @@ describe('99 §240: publicar un programa corregido (scripts/facturacion-programa
     const igual = mensajeSinUso(['02'], { '01': 'Ana Ficticia', '02': 'Ana Ficticia' });
     assert.match(igual, /marca 02: trae el mismo texto que la marca 01/);
     const dentro = mensajeSinUso(['02'], { '01': 'Ing. Ana Ficticia', '02': 'Ana Ficticia' });
-    assert.match(dentro, /marca 02: su texto solo está dentro del de la marca 01/);
-    for (const m of [igual, dentro]) {
+    assert.match(dentro, /marca 02: su texto solo está dentro del texto de la marca 01/);
+    // 99 §240 r5: singular o plural según cuántas.
+    assert.match(igual, /^esta marca no quedó en ningún lugar propio/);
+    const varias = mensajeSinUso(['03', '04'], { '01': 'Ing. Ana Ficticia', '02': 'Dra. Ana Ficticia', '03': 'Ana Ficticia', '04': 'Ana Ficticia' });
+    assert.match(varias, /^estas marcas no quedaron en ningún lugar propio/);
+    assert.match(varias, /marca 03: trae el mismo texto que la marca 04/);
+    const dentroDeVarias = mensajeSinUso(['03'], { '01': 'Ing. Ana Ficticia', '02': 'Dra. Ana Ficticia', '03': 'Ana Ficticia' });
+    assert.match(dentroDeVarias, /marca 03: su texto solo está dentro del texto de las marcas 01 y 02 /);
+    assert.equal(lasMarcas(['17', '18', '19']), 'las marcas 17, 18 y 19');
+    assert.equal(lasMarcas(['89']), 'la marca 89');
+    for (const m of [igual, dentro, varias, dentroDeVarias]) {
       assert.match(m, /--literales/);
       assert.match(m, /--anterior/);
       assert.ok(!m.includes('Ana Ficticia'));
@@ -561,6 +655,193 @@ describe('99 §240: publicar un programa corregido (scripts/facturacion-programa
     assert.equal(r.error, null);
     assert.deepEqual(r.valores, { '01': vB['01'] }, 'la 02 solo seguía dentro de la 01: se retira');
     assert.ok(r.avisos.some((a) => /marca 02.*se retira/.test(a)));
+  });
+});
+
+describe('99 §240 r5, vuelta 2: LUGARES — un lugar que una marca pierde nunca deja un texto nuevo a la vista sin decidir (scripts/facturacion-programa.mjs)', () => {
+  // Un programa INVENTADO: el ejemplo de un campo (01, una vez), un nombre en DOS lugares (02: texto JSX y comillas
+  // simples) y un autor en un comentario de los estilos (03). Los textos nuevos también son inventados.
+  const PUB = [
+    'function Acta({ estado, poner }) {',
+    '  return (',
+    '    <div className="acta">',
+    '      <label>Municipio</label>',
+    '      <input value={estado.municipio} onChange={(e) => poner(e.target.value)}',
+    '             placeholder="Ej. __SGM_DATO_01__..."/>',
+    '      {/* separa el campo de la firma: un comentario bastante largo, para que cada marca tenga su contexto */}',
+    '      <p className="firma">Firma: __SGM_DATO_02__</p>',
+    '      {/* separa la firma del cierre: otro comentario bastante largo, para que cada marca tenga el suyo */}',
+    '    </div>',
+    '  );',
+    '}',
+    "const quien = { cargo: 'Revisor', nombre: '__SGM_DATO_02__' };",
+    '// fin del programa de prueba'
+  ].join('\n');
+  const EST = '/* hecho por __SGM_DATO_03__ */\n.acta { color: red; }';
+  const tabla = { programa: { marcas: { '01': ['jsx-atributo'], '02': ['js-comilla-simple', 'jsx-texto'] } }, estilos: { marcas: { '03': ['css-comentario'] } } };
+  const v = { '01': 'PUEBLO UNO, PUEBLO DOS', '02': 'Persona Ficticia', '03': 'Autor Ficticio' };
+  const tipos = { '01': 'acta', '02': 'privado', '03': 'privado' };
+  const pub = { programa: PUB, estilos: EST };
+  const anterior = { programa: restaurarPrograma(PUB, v, tabla.programa.marcas), estilos: restaurarPrograma(EST, v, tabla.estilos.marcas) };
+  const cambiar = (de, a, q = 'programa') => {
+    const t = { ...anterior };
+    assert.equal(t[q].split(de).length - 1, 1, 'el trozo a cambiar está una sola vez');
+    t[q] = t[q].replace(de, a);
+    return t;
+  };
+  /** El camino del script sin Babel, como en el paso 1 (valores → numerar → sanear → LUGARES → decisiones). */
+  const publicar = ({ textos, conAnterior = true, lista = [], publicos = [] }) => {
+    const r = valoresPublicados({ textos, pub, tablaPub: tabla, tiposPublicados: tipos, anterior: conAnterior ? anterior : null });
+    if (r.error) return { error: r.error, avisos: r.avisos, paso: 1 };
+    const n = numerarNuevos({ valores: r.valores, tipos: r.tipos, lista, textos, usadas: ['01', '02', '03'], ultima: '03' });
+    const saneado = { programa: sanear(textos.programa, n.valores), estilos: sanear(textos.estilos, n.valores) };
+    const lp = lugaresPerdidos(pub, saneado, n.valores);
+    const d = decisiones({ perdidos: lp.perdidos, publicos });
+    return { error: d.error, avisos: [...r.avisos, ...d.avisos], valores: n.valores, saneado, perdidos: lp.perdidos, deComun: lp.deComun, paso: 'lugares' };
+  };
+  const aLaVista = (r, t) => r.saneado.programa.includes(t) || r.saneado.estilos.includes(t);
+  const sinValores = (m, ...nuevos) => { for (const t of [...Object.values(v), ...nuevos]) assert.ok(!m.includes(t), 'el mensaje no trae valores'); };
+
+  test('diffLineas: los tramos cambiados, mínimos (contra la subsecuencia común más larga, con datos al azar) y con tope', () => {
+    assert.deepEqual(diffLineas(['a', 'b', 'c'], ['a', 'b', 'c']), []);
+    assert.deepEqual(diffLineas(['a', 'b', 'c'], ['a', 'x', 'c']), [{ a0: 1, a1: 2, b0: 1, b1: 2 }]);
+    assert.deepEqual(diffLineas(['a', 'b', 'c'], ['a', 'c']), [{ a0: 1, a1: 2, b0: 1, b1: 1 }]);
+    assert.deepEqual(diffLineas(['a', 'c'], ['a', 'b', 'c']), [{ a0: 1, a1: 1, b0: 1, b1: 2 }]);
+    assert.deepEqual(diffLineas(['a', 'b', 'c', 'd'], ['x', 'b', 'c', 'y']), [{ a0: 0, a1: 1, b0: 0, b1: 1 }, { a0: 3, a1: 4, b0: 3, b1: 4 }]);
+    assert.deepEqual(diffLineas(['a', 'b', 'c', 'd'], ['x', 'b', 'c', 'y'], 1), [{ a0: 0, a1: 4, b0: 0, b1: 4 }], 'pasado el tope: un solo tramo (lo seguro)');
+    let semilla = 7;
+    const azar = (n) => { semilla = (semilla * 1103515245 + 12345) % 2147483648; return semilla % n; };
+    const lcs = (a, b) => {
+      const t = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
+      for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) t[i][j] = a[i - 1] === b[j - 1] ? t[i - 1][j - 1] + 1 : Math.max(t[i - 1][j], t[i][j - 1]);
+      return t[a.length][b.length];
+    };
+    for (let caso = 0; caso < 300; caso++) {
+      const a = Array.from({ length: azar(20) }, () => 'l' + azar(4));
+      const b = Array.from({ length: azar(20) }, () => 'l' + azar(4));
+      let ia = 0;
+      let ib = 0;
+      let iguales = 0;
+      for (const h of [...diffLineas(a, b), { a0: a.length, a1: a.length, b0: b.length, b1: b.length }]) {
+        assert.equal(h.a0 - ia, h.b0 - ib);
+        for (let i = 0; i < h.a0 - ia; i++) { assert.equal(a[ia + i], b[ib + i]); iguales++; }
+        ia = h.a1;
+        ib = h.b1;
+      }
+      assert.equal(iguales, lcs(a, b), 'el menor número de líneas quitadas y puestas');
+    }
+  });
+  test('palabrasNuevas: cuenta palabras (no marcas) que no estaban, con repeticiones; un trozo pegado a una marca de --literales cuenta como la palabra entera del original', () => {
+    assert.equal(palabrasNuevas('Ej. __SGM_DATO_01__...', 'Ej. Villa Imaginada...'), 2);
+    assert.equal(palabrasNuevas('Ej. __SGM_DATO_01__...', 'Ej. __SGM_DATO_02__...'), 0, 'lo tapa otra marca');
+    assert.equal(palabrasNuevas('Ej. __SGM_DATO_01__...', 'Ej. (...)'), 0, 'solo signos');
+    assert.equal(palabrasNuevas('Zona: __SGM_DATO_01__', 'Zona: Zona'), 1, 'una palabra que ya estaba, pero una vez más');
+    assert.equal(palabrasNuevas('// con Pueblo Viejo o con Pueblo Viejos', '// con __SGM_DATO_04__ o con __SGM_DATO_04__s', { '04': 'Pueblo Viejo' }), 0, '«s» es el resto de «Viejos», que ya estaba');
+    assert.equal(palabrasNuevas('// con __SGM_DATO_01__', '// con __SGM_DATO_04__s', { '04': 'Imaginadaza' }), 1, '«Imaginadazas» no estaba');
+    assert.equal(palabrasNuevas('TR___SGM_DATO_05__ x', 'TR___SGM_DATO_05__ x'), 0, 'la marca empieza en el 2.º «_», como RE_MARCA');
+  });
+  test('control: el original sin cambios, o con una corrección lejos de las marcas, no pide nada', () => {
+    for (const textos of [anterior, cambiar('// fin del programa de prueba', '// fin del programa de prueba (corregido)')]) {
+      const r = publicar({ textos, conAnterior: false });
+      assert.equal(r.error, null);
+      assert.deepEqual(r.perdidos, {});
+      assert.deepEqual(r.valores, v);
+    }
+  });
+  test('X1/F1: cambió JUSTO al lado y el dato también («Ej.» → «Ejemplo:»): con --anterior ya no se retira con un aviso: pide decidir; el dato en --literales y --publico para el rótulo', () => {
+    const textos = cambiar(`placeholder="Ej. ${v['01']}..."`, 'placeholder="Ejemplo: Villa Imaginada Nueva..."');
+    const sin = publicar({ textos, conAnterior: false });
+    assert.equal(sin.paso, 1);
+    assert.match(sin.error, /^el original cambió en el lugar de la marca 01 o justo al lado: no se puede hallar por su contexto/);
+    assert.match(sin.error, /se niega hasta que usted decida qué es/, 'el mensaje dice lo que el script hace');
+    const con = publicar({ textos });
+    assert.match(con.error, /^la marca 01 pierde un lugar y ahí el original trae ahora palabras NUEVAS que ninguna marca tapa \(marca 01: app\.jsx publicado, línea 6\)/);
+    assert.match(con.error, /agregue --publico 01 /);
+    assert.match(con.error, /el dato en --literales y --publico para lo demás/);
+    sinValores(con.error, 'Villa Imaginada Nueva');
+    // Solo el dato en --literales: «Ejemplo» sigue a la vista → todavía pide decidir.
+    assert.match(publicar({ textos, lista: ['Villa Imaginada Nueva'] }).error, /^la marca 01 pierde un lugar/);
+    const ambas = publicar({ textos, lista: ['Villa Imaginada Nueva'], publicos: ['01'] });
+    assert.equal(ambas.error, null);
+    assert.ok(!aLaVista(ambas, 'Villa Imaginada Nueva') && aLaVista(ambas, 'Ejemplo:'));
+    const pub01 = publicar({ textos, publicos: ['01'] });
+    assert.equal(pub01.error, null);
+    assert.ok(aLaVista(pub01, 'Villa Imaginada Nueva'), 'a la vista SOLO porque se decidió (--publico 01)');
+  });
+  test('X2: el dato nuevo trae caracteres fuera de la clase de su lugar («( )»): pide decidir; partido en --literales, lo que queda son signos y no pide nada', () => {
+    const textos = cambiar(`Ej. ${v['01']}...`, 'Ej. Villa (Imaginada)...');
+    assert.match(publicar({ textos, conAnterior: false }).error, /en el lugar de la marca 01 o justo al lado/);
+    assert.match(publicar({ textos }).error, /^la marca 01 pierde un lugar .*\(marca 01: app\.jsx publicado, línea 6\)/);
+    const lit = publicar({ textos, lista: ['Villa', 'Imaginada'] });
+    assert.equal(lit.error, null);
+    assert.ok(!aLaVista(lit, 'Villa') && !aLaVista(lit, 'Imaginada'));
+  });
+  test('X3: una marca con DOS lugares cambia en UNO a un texto fuera de su clase: antes publicaba sin aviso (solo se notaba en la cuenta de marcas); ahora pide decidir, sin --anterior', () => {
+    const textos = cambiar(`Firma: ${v['02']}</p>`, 'Firma: Firmante (Imaginada)</p>');
+    const r = publicar({ textos, conAnterior: false });
+    assert.equal(r.paso, 'lugares', 'la marca se halla en su otro lugar: no hace falta --anterior');
+    assert.match(r.error, /^la marca 02 pierde un lugar y ahí el original trae ahora palabras NUEVAS que ninguna marca tapa \(marca 02: app\.jsx publicado, línea 8\)/);
+    sinValores(r.error, 'Firmante (Imaginada)');
+    const lit = publicar({ textos, conAnterior: false, lista: ['Firmante', 'Imaginada'] });
+    assert.equal(lit.error, null);
+    assert.ok(lit.avisos.some((a) => /^marca 02: pierde un lugar \(app\.jsx publicado, línea 8\); ahí no queda ninguna palabra nueva a la vista/.test(a)));
+    assert.equal(publicar({ textos, conAnterior: false, publicos: ['02'] }).error, null);
+  });
+  test('X4/X5/F4: una marca con DOS lugares cambia en UNO a un texto que SÍ cabe (choque): el mensaje sin --anterior dice lo que pasó; con --anterior conserva su número y pide decidir', () => {
+    for (const [de, a, linea] of [[`Firma: ${v['02']}</p>`, 'Firma: Otra Firmante Imaginada</p>', 8], [`nombre: '${v['02']}'`, "nombre: 'Otra Firmante Imaginada'", 13]]) {
+      const textos = cambiar(de, a);
+      const sin = publicar({ textos, conAnterior: false });
+      assert.match(sin.error, /^la marca 02 da textos distintos en sus lugares: en alguno el original trae ahora otro texto/);
+      assert.ok(!/justo al lado de la marca 02/.test(sin.error));
+      const con = publicar({ textos });
+      assert.ok(con.avisos.some((x) => /^marca 02: su valor sale del --anterior .*conserva su número.*OTRO texto: abajo se revisa ese lugar$/.test(x)));
+      assert.match(con.error, new RegExp(`^la marca 02 pierde un lugar .*\\(marca 02: app\\.jsx publicado, línea ${linea}\\)`));
+      sinValores(con.error, 'Otra Firmante Imaginada');
+      const lit = publicar({ textos, lista: ['Otra Firmante Imaginada'] });
+      assert.equal(lit.error, null);
+      assert.deepEqual(lit.valores, { ...v, '04': 'Otra Firmante Imaginada' }, 'la 02 sigue; el texto nuevo es la 04');
+      assert.ok(!aLaVista(lit, 'Otra Firmante Imaginada'));
+      assert.match(publicar({ textos, lista: ['Otra Firmante Imaginada'], publicos: ['02'] }).error, /^--publico 02: la marca 02 no necesita esa decisión/);
+    }
+  });
+  test('se BORRÓ el lugar de una marca: no hace falta decidir (no queda nada nuevo a la vista); solo avisa', () => {
+    const textos = cambiar(`      <p className="firma">Firma: ${v['02']}</p>\n`, '');
+    const r = publicar({ textos, conAnterior: false });
+    assert.equal(r.error, null);
+    assert.deepEqual(r.perdidos, { '02': [{ archivo: 'app.jsx', lineas: [8], aLaVista: false }] });
+    assert.ok(r.avisos.some((a) => a === 'marca 02: pierde un lugar (app.jsx publicado, línea 8); ahí no queda ninguna palabra nueva a la vista (se borró, o lo tapa una marca)'));
+  });
+  test('se mide LUGAR por lugar, no la cuenta total: la marca pierde un lugar (con texto nuevo) y gana otro (una copia de su valor): igual pide decidir', () => {
+    const t = cambiar(`Firma: ${v['02']}</p>`, 'Firma: Otra Firmante Imaginada</p>');
+    const textos = { ...t, programa: t.programa.replace('// fin del programa de prueba', `// fin del programa de prueba\n// copia: ${v['02']}`) };
+    const r = publicar({ textos });
+    assert.equal((r.saneado.programa.match(/__SGM_DATO_02__/g) || []).length, 2, 'en total, la 02 sigue en 2 lugares');
+    assert.match(r.error, /^la marca 02 pierde un lugar .*línea 8\)/);
+  });
+  test('código o texto NUEVO lejos de las marcas: no se exige nada (el script no puede saber si es un dato), pero se dice dónde está (sinMarca); LÍMITE: un dato cambiado cuya línea se MUEVE lejos cae ahí', () => {
+    const lejos = cambiar('// fin del programa de prueba', '// fin del programa de prueba\n// revisó: Revisora Imaginada Gamma');
+    const r = publicar({ textos: lejos, conAnterior: false });
+    assert.equal(r.error, null);
+    const lp = lugaresPerdidos(pub, r.saneado, r.valores);
+    assert.deepEqual(lp.sinMarca, [{ archivo: 'app.jsx', lineas: [15, 15] }]);
+    // Con el dato en --literales, la línea sigue teniendo palabras nuevas («revisó»): se sigue avisando (no se exige).
+    const lit = publicar({ textos: lejos, conAnterior: false, lista: ['Revisora Imaginada Gamma'] });
+    assert.ok(!aLaVista(lit, 'Revisora Imaginada Gamma'));
+    // El LÍMITE, a la vista: la firma (02) se borra de su línea y reaparece, con otro nombre, al final del programa.
+    const t = cambiar(`      <p className="firma">Firma: ${v['02']}</p>\n`, '');
+    const movida = { ...t, programa: t.programa.replace('// fin del programa de prueba', '// fin del programa de prueba\nconst firma2 = <p className="firma">Firma: Otra Firmante Imaginada</p>;') };
+    const m = publicar({ textos: movida, conAnterior: false });
+    assert.equal(m.error, null, 'la 02 se halla en su otro lugar; el lugar borrado no deja nada a la vista');
+    assert.deepEqual(m.perdidos, { '02': [{ archivo: 'app.jsx', lineas: [8], aLaVista: false }] });
+    assert.deepEqual(lugaresPerdidos(pub, m.saneado, m.valores).sinMarca, [{ archivo: 'app.jsx', lineas: [14, 14] }], 'el texto nuevo cae en sinMarca: solo aviso');
+  });
+  test('también en los ESTILOS: el comentario con la marca cambia (al lado y el dato): pide decidir y dice el archivo', () => {
+    const textos = cambiar(`/* hecho por ${v['03']} */`, '/* hecho por: Autora Imaginada Beta */', 'estilos');
+    assert.match(publicar({ textos, conAnterior: false }).error, /en el lugar de la marca 03 o justo al lado/);
+    const r = publicar({ textos });
+    assert.match(r.error, /^la marca 03 pierde un lugar .*\(marca 03: estilos\.css publicado, línea 1\)/);
+    sinValores(r.error, 'Autora Imaginada Beta');
+    assert.equal(publicar({ textos, lista: ['Autora Imaginada Beta'] }).error, null);
   });
 });
 
@@ -759,6 +1040,21 @@ describe('revisión por forma (lo que no puede quedar en un archivo público)', 
       const r = literalesPorForma(t);
       assert.deepEqual(r.map((x) => x.tipo), ['matrícula de transformador'], t);
       assert.ok(!/[A-Za-z\d]/.test(r[0].muestra), 'la matrícula sale tapada entera: ' + t);
+    }
+  });
+  test('99 §240 r5: ve una matrícula PEGADA a letras o cifras al final (inventadas), tapada; los controles siguen sin marcarse', () => {
+    const casos = [
+      'TPT9-QQQ99.9KV', 'T-QQQ99A', "'T-QQQ9X'", '`<w:t>TPT9-QQQ99.9KV</w:t>`', 'tpt9-qqq99,9kv', 'T9-Q/Q-ZZZ9A', 'T9-Q/Q-ZZZKV',
+      'TRAFO-MOVIL QQQ 999/99KV', 'TRAFO-MOVIL QQQ 999/99.9/99.9KV', 'T9-Q/Q-ZZZ123', 'T-QQQ991', 'TPT9-QQQ99.912'
+    ];
+    for (const t of casos) {
+      const r = literalesPorForma(t);
+      assert.deepEqual(r.map((x) => x.tipo), ['matrícula de transformador'], t);
+      assert.ok(!/\d/.test(r[0].muestra) && !/Q|Z|q/.test(r[0].muestra), 'tapada: ' + t);
+    }
+    for (const t of ['utf8-abc', 'node20-test1.5', 'es2015-preset', 'React18-dom18.3', 'x-abc12.5', 'grid-col12.5', 'T-${x}', 'T-ABC', 'T-AB12',
+      'T-ABCDE1', 'T-Shirt12', 'IT-ABCDEF12', "tipo === 'TRAFO-MOVIL'", 'RESPALDO, TRAFO-MOVIL...', 'TR_${matricula}', 'T1-${a}/${b}']) {
+      assert.deepEqual(literalesPorForma(t, { codigoDelModulo: true }), [], t);
     }
   });
   test('99 §240 r3: ve matrículas pegadas a «_», en minúsculas, con un guion de más o sin guion tras el número; fechas aaaa-mm-dd, dd-mm-aaaa y dd.mm.aaaa; y periodos con guion, «/», «_» o punto (todo inventado)', () => {
