@@ -1,0 +1,728 @@
+// Facturación (99 §240): leer el HTML ORIGINAL de un generador de actas SIN ejecutarlo, reconocerlo, sacar sus datos
+// privados comparándolo con el programa publicado y armar lo que se guarda. Datos INVENTADOS: ningún precio, OT,
+// persona, NIT ni plantilla real (los generadores reales se prueban fuera del repo, con el arnés de fidelidad).
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import {
+  GENERADORES, generadorPorId, IDS_GENERADORES, restaurarPrograma, valorSeguro, clavesDeMarcas, literalesPorForma,
+  NUMEROS_TECNICOS, FECHAS_DE_NOTAS, ErrorPrograma, marca, rutasPublicadas, CDN_GENERADOR, SRI_GENERADOR, borrarAlmacenLocal, nombreGenerador
+} from '../assets/js/domain/facturacion_generadores.js';
+import {
+  extraerBloques, leerBloqueDatos, extraerDatosPrograma, extraerDatosGenerador, reconocerGenerador, generadoresPorFirma,
+  prepararCarga, huellaSha256, resumenDatos, unirEstilos, ErrorCarga, TOPE_DATOS_BYTES, estadoProgramaVigente, tablaCorresponde,
+  TOPE_ARCHIVO_BYTES, TOPE_ETIQUETAS
+} from '../assets/js/domain/facturacion_carga.js';
+import {
+  CONTEXTOS, claseDe, leerTablaMarcas, tokensCss, contextosCss, mismaFormaCss, ErrorContexto, TOPE_VALOR
+} from '../assets/js/domain/facturacion_marcas.js';
+import { estadoGenerador, tamano, fechaHora, tituloGenerador } from '../assets/js/ui/facturacion/app.js';
+import { valoresPublicados, numerarNuevos } from '../scripts/facturacion-programa.mjs';
+import { descargarBabel, INTENTOS_DESCARGA, COPIA_BABEL } from '../scripts/facturacion-babel.mjs';
+
+const sha = (s) => createHash('sha256').update(s).digest('hex');
+/**
+ * Tope de tiempo de las pruebas de «no se cuelga» (99 §240): atrapa la explosión que se quiso evitar (sin los topes, el
+ * peor archivo armado tardaba 36,8 s) sin fallar porque el computador o la CI estén cargados (lo normal son décimas).
+ */
+const TOPE_MS = 8000;
+/** Una tabla de marcas como la de marcas.json (99 §240), para un programa y unos estilos inventados. */
+const tablaDe = (programa, estilos, marcasP, marcasE = {}, tipos = {}) => leerTablaMarcas({
+  generador: 'x', programa: { sha256: sha(programa), marcas: marcasP }, estilos: { sha256: sha(estilos), marcas: marcasE }, tipos
+});
+const evaluar = (bloque) => { const window = {}; new Function('window', bloque)(window); return window.APP_DATA; };
+
+describe('catálogo de los 7 generadores', () => {
+  test('los 7 ids pedidos, con contrato y firma; rutas públicas por id', () => {
+    assert.deepEqual(IDS_GENERADORES, ['applus', 'cdm-g1', 'tys-g2', 'tys-g3', 'moto', 'pls-rco', 'aceite-cidet-cdm']);
+    for (const g of GENERADORES) {
+      assert.match(g.contrato, /^41\d{8}$/, g.id);
+      assert.ok(g.firma.length >= 1 && g.claves.length >= 4, g.id);
+      assert.ok(g.firma.some((f) => f.includes(g.contrato)), 'la firma incluye su contrato: ' + g.id);
+    }
+    assert.equal(generadorPorId('nada'), null);
+    assert.deepEqual(rutasPublicadas('moto'), { programa: 'assets/facturacion/moto/app.jsx', estilos: 'assets/facturacion/moto/estilos.css', marcas: 'assets/facturacion/moto/marcas.json' });
+    assert.equal(CDN_GENERADOR.length, 5);
+    for (const u of CDN_GENERADOR) assert.match(u, /^https:\/\/cdnjs\.cloudflare\.com\/ajax\/libs\/[a-z-]+\/\d+\.\d+\.\d+\//);
+    // Cada librería con su huella SRI (99 §240, revisión de seguridad: la página tiene la sesión del administrador).
+    for (const u of CDN_GENERADOR) assert.match(SRI_GENERADOR[u] || '', /^sha(384|512)-[A-Za-z0-9+/]{60,}={0,2}$/, u);
+    assert.equal(Object.keys(SRI_GENERADOR).length, 5);
+  });
+  test('el localStorage que usa un programa (solo Aceite) se borra; sin almacén o si lanza, no falla', () => {
+    const borradas = [];
+    const almacen = { removeItem: (k) => borradas.push(k) };
+    borrarAlmacenLocal(almacen, 'applus');
+    assert.deepEqual(borradas, []);
+    borrarAlmacenLocal(almacen, 'aceite-cidet-cdm');
+    assert.deepEqual(borradas, ['actaAnalisisAceite.contrato.v2']);
+    borrarAlmacenLocal(almacen);
+    assert.deepEqual(borradas, ['actaAnalisisAceite.contrato.v2', 'actaAnalisisAceite.contrato.v2']);
+    borrarAlmacenLocal(null);
+    borrarAlmacenLocal({ removeItem: () => { throw new Error('bloqueado'); } });
+    assert.ok(generadorPorId('aceite-cidet-cdm').nota.length > 20, 'la pantalla avisa que los datos del contrato no se recuerdan');
+  });
+  test('cada firma reconoce a UNO solo (un programa con la firma de dos no se reconoce)', () => {
+    for (const g of GENERADORES) assert.deepEqual(generadoresPorFirma('// ' + g.firma.join('\n// ')), [g.id]);
+    const dos = GENERADORES[0].firma.join(' ') + GENERADORES[1].firma.join(' ');
+    assert.equal(reconocerGenerador(dos), null);
+  });
+});
+
+describe('leerBloqueDatos: el literal de APP_DATA sin evaluar', () => {
+  const BLOQUE = String.raw`
+// Auto-generado. comentario con { llaves } y "comillas"
+/* bloque
+   de comentario */
+window.APP_DATA = {
+  catalogo: [{"id": 1, "desc": "Ítem ficticio “A”", "unidad": 'UND', "precio": 2.0}, {id: 2, desc: 'con \'comilla\' y \\ barra', precio: 1e3,},],
+  ots: [{matricula: "TX-1", ot: "OT-FICTICIA", mva: -3.5, sn: .5}],
+  'clave con espacio': null, 3: true, vacio: {}, lista: [],
+  escapes: "a\nb\tc á \x41 \u{1F600} fin\
+siguiente",
+  templateB64: "QUJDRA==",
+};
+// cola
+`;
+  test('lee claves sin comillas, comillas simples, escapes, comas finales y comentarios; igual que evaluarlo', () => {
+    const v = leerBloqueDatos(BLOQUE);
+    assert.deepEqual(v, evaluar(BLOQUE));
+    assert.deepEqual(Object.keys(v), Object.keys(evaluar(BLOQUE)), 'mismo orden de claves');
+    assert.equal(v.catalogo[1].desc, "con 'comilla' y \\ barra");
+    assert.equal(v.escapes, 'a\nb\tc á A 😀 finsiguiente');
+    assert.deepEqual(JSON.parse(JSON.stringify(v)), v, 'es JSON exacto');
+  });
+  test('fin de línea de Windows', () => {
+    assert.deepEqual(leerBloqueDatos(BLOQUE.replace(/\n/g, '\r\n')), evaluar(BLOQUE));
+  });
+  const NIEGA = {
+    'una llamada': 'window.APP_DATA = { a: f() };',
+    'una suma': 'window.APP_DATA = { a: 1 + 2 };',
+    'una plantilla': 'window.APP_DATA = { a: `x` };',
+    'undefined': 'window.APP_DATA = { a: undefined };',
+    'NaN': 'window.APP_DATA = { a: NaN };',
+    'infinito': 'window.APP_DATA = { a: 1e999 };',
+    'menos cero': 'window.APP_DATA = { a: -0 };',
+    '__proto__': 'window.APP_DATA = { __proto__: { a: 1 } };',
+    'lista con huecos': 'window.APP_DATA = { a: [1,,2] };',
+    'otra instrucción': 'window.APP_DATA = { a: 1 }; alert(1);',
+    'sin window.APP_DATA': 'var APP_DATA = { a: 1 };',
+    'no es objeto': 'window.APP_DATA = [1];',
+    'texto sin cerrar': 'window.APP_DATA = { a: "abc };',
+    'salto en un texto': 'window.APP_DATA = { a: "a\nb" };',
+    'escape octal': String.raw`window.APP_DATA = { a: "\1" };`,
+    'comentario sin cerrar': 'window.APP_DATA = { a: 1 /* };',
+    'número con letras': 'window.APP_DATA = { a: 12px };',
+    'variable': 'window.APP_DATA = { a: b };'
+  };
+  for (const [que, bloque] of Object.entries(NIEGA)) {
+    test('NIEGA ' + que, () => assert.throws(() => leerBloqueDatos(bloque), ErrorCarga));
+  }
+  test('el error dice dónde (línea y columna), sin copiar el contenido', () => {
+    assert.throws(() => leerBloqueDatos('window.APP_DATA = {\n  a: f()\n};'), /línea 2, columna \d+/);
+  });
+});
+
+describe('extraerBloques', () => {
+  const html = (extra = '') => `<!DOCTYPE html><html><head><title>Generador de prueba</title><style>a{color:red}</style>${extra}</head><body>
+<script id="app-data">window.APP_DATA = { a: 1 };</script>
+<script type="text/babel" id="app-code">const x = 1;</script></body></html>`;
+  test('separa datos, programa, estilos y título', () => {
+    const b = extraerBloques(html('<style id="dos">b{}</style>'));
+    assert.equal(b.datos, 'window.APP_DATA = { a: 1 };');
+    assert.equal(b.programa, 'const x = 1;');
+    assert.deepEqual(b.estilos, ['a{color:red}', 'b{}']);
+    assert.equal(unirEstilos(b.estilos), 'a{color:red}\nb{}');
+    assert.equal(b.titulo, 'Generador de prueba');
+  });
+  test('NIEGA sin bloque de datos, sin programa o con dos', () => {
+    assert.throws(() => extraerBloques('<html></html>'), ErrorCarga);
+    assert.throws(() => extraerBloques(html('<script id="app-data">window.APP_DATA={}</script>')), ErrorCarga);
+    assert.throws(() => extraerBloques(html().replace('text/babel', 'text/javascript')), ErrorCarga);
+  });
+  test('99 §240: un archivo armado con muchas etiquetas sin cerrar se niega RÁPIDO (no cuelga la pestaña)', () => {
+    assert.ok(TOPE_ARCHIVO_BYTES <= 4 * 1024 * 1024, 'el tope del archivo no deja pasar archivos enormes');
+    const muchas = '<script id="app-data">'.repeat(Math.floor(TOPE_ARCHIVO_BYTES / 22));
+    let t0 = performance.now();
+    assert.throws(() => extraerBloques(muchas), ErrorCarga);
+    assert.ok(performance.now() - t0 < TOPE_MS, 'muchas etiquetas: menos de 8 s');
+    // Justo bajo el tope de etiquetas, repartidas en el tamaño máximo y sin cerrar ni el «>».
+    const n = TOPE_ETIQUETAS - 1;
+    const seg = Math.floor(TOPE_ARCHIVO_BYTES / n);
+    let h = '';
+    for (let i = 0; i < n; i++) h += (i % 2 ? '<script id="app-data" ' : '<style ') + 'a'.repeat(seg - 30);
+    t0 = performance.now();
+    assert.throws(() => extraerBloques(h), ErrorCarga);
+    assert.ok(performance.now() - t0 < TOPE_MS, 'etiquetas sin cerrar repartidas: menos de 8 s');
+  });
+});
+
+describe('marcas con contexto (99 §240): clases, tabla y estilos', () => {
+  // Valores hostiles propios de cada contexto: cada uno cierra su lugar o lo vuelve programa.
+  const HOSTILES = {
+    'js-comilla-simple': ["x' + alert(1) + '", 'a\\', 'a\nb'],
+    'js-comilla-doble': ['x" + alert(1) + "', 'a\\', 'a b'],
+    'js-plantilla': ['a`+alert(1)+`', '${alert(1)}', 'a\\', 'a$b'],
+    'jsx-texto': ['{alert(1)}', '<img src=x onerror=alert(1)>', 'a}b', 'a>b'],
+    'jsx-atributo': ['x" onClick={alert}', "x' y", '{alert(1)}', 'a<b'],
+    'js-comentario-bloque': ['*/alert(1)/*', 'a*b', 'a/b'],
+    'js-comentario-linea': ['a\nalert(1)', 'a\ralert(1)', 'a alert(1)', 'a alert(1)'],
+    'js-regex': ['1/,x(),/x', 'a(b)', 'a/b', 'a|b', 'a\\'],
+    'js-nombre': ['a;alert(1);b', 'a b', 'a.b', 'a-b', '1a', 'a㈠', 'a²', '_a', '$a', '__proto__', 'a$'],
+    'css-comentario': ['*/ body{display:none} /*', 'a*b', 'a<b']
+  };
+  test('cada contexto NIEGA lo que lo cierra (sus «cierres») y sus valores hostiles; ninguno admite saltos ni controles', () => {
+    for (const [c, def] of Object.entries(CONTEXTOS)) {
+      for (const ch of def.cierres) assert.equal(valorSeguro('a' + ch + 'b', [c]), false, `${c} admite ${JSON.stringify(ch)}`);
+      for (const h of HOSTILES[c]) assert.equal(valorSeguro(h, [c]), false, `${c}: ${JSON.stringify(h)}`);
+      for (const ch of ['\n', '\r', '\t', '\u0000', '\u001b', ' ', ' ', '\u0085', '­']) assert.equal(valorSeguro('a' + ch + 'b', [c]), false, `${c} admite U+${ch.codePointAt(0).toString(16)}`);
+      assert.equal(valorSeguro('', [c]), false);
+      assert.equal(valorSeguro('a'.repeat(TOPE_VALOR + 1), [c]), false);
+    }
+    assert.deepEqual(Object.keys(HOSTILES).sort(), Object.keys(CONTEXTOS).sort(), 'cada contexto con sus hostiles');
+  });
+  test('la base de siempre cabe en todos (salvo «nombre»: un identificador); los extra, solo donde hacen falta', () => {
+    for (const c of Object.keys(CONTEXTOS)) {
+      if (c === 'js-nombre') { assert.equal(valorSeguro('Ñandú2', [c]), true); continue; }
+      for (const v of ['Ñandú Pérez de la A.', '12.345.678-9', 'Firma uno · dos', 'MANTENIMIENTO, ACCIONES Y PRUEBAS.']) assert.equal(valorSeguro(v, [c]), true, `${c}: ${v}`);
+    }
+    // «/» (matrículas y fechas inventadas): plantilla, atributo JSX, comentario de línea y cadena entre comillas dobles
+    // (frases de alcance: «66/110», «Y/O»); no en comillas simples, texto JSX, comentarios de bloque ni expresiones regulares.
+    for (const c of ['js-plantilla', 'jsx-atributo', 'js-comentario-linea', 'js-comilla-doble']) assert.equal(valorSeguro('T9-Z/Z-QQQ 09/09/1999', [c]), true, c);
+    for (const c of ['js-comilla-simple', 'jsx-texto', 'js-comentario-bloque', 'js-regex', 'css-comentario']) assert.equal(valorSeguro('a/b', [c]), false, c);
+    // «(», «)» y «'» (frases de alcance inventadas como «ANALISIS DE XYZ'S (GRUPO 9)»): SOLO entre comillas dobles.
+    assert.equal(valorSeguro("ANALISIS DE XYZ'S (GRUPO 9) 99/999 KV", ['js-comilla-doble']), true);
+    for (const c of Object.keys(CONTEXTOS).filter((x) => x !== 'js-comilla-doble')) {
+      for (const ch of ['(', ')', "'"]) assert.equal(valorSeguro('a' + ch + 'b', [c]), false, `${c} admite ${ch}`);
+    }
+    // «–» solo en una plantilla; «\.» solo en una expresión regular.
+    assert.equal(valorSeguro('SSEE UNO – SSEE DOS', ['js-plantilla']), true);
+    assert.equal(valorSeguro('SSEE UNO – SSEE DOS', ['js-comentario-linea']), false);
+    assert.equal(valorSeguro('9\\.999,00', ['js-regex']), true);
+    for (const c of Object.keys(CONTEXTOS).filter((x) => x !== 'js-regex')) assert.equal(valorSeguro('9\\.999', [c]), false, c);
+  });
+  test('una marca en varios lugares: la clase es la INTERSECCIÓN (y sin contextos conocidos, nada cabe)', () => {
+    assert.equal(valorSeguro('T9-Z/Z-QQQ', ['js-plantilla', 'jsx-atributo']), true);
+    assert.equal(valorSeguro('T9-Z/Z-QQQ', ['js-plantilla', 'js-comilla-simple']), false);
+    assert.equal(valorSeguro('Nombre', ['js-nombre', 'js-comilla-simple', 'js-comentario-linea']), true);
+    assert.equal(valorSeguro('Nombre Dos', ['js-nombre', 'js-comilla-simple']), false);
+    assert.equal(valorSeguro('a\\.b', ['js-regex', 'js-plantilla']), false);
+    for (const malo of [undefined, [], ['inventado'], ['js-plantilla', 'otro'], 'js-plantilla']) assert.equal(claseDe(malo), null);
+    assert.equal(valorSeguro('abc', []), false);
+    assert.equal(valorSeguro('abc'), false);
+  });
+  test('leerTablaMarcas: valida la forma y el generador', () => {
+    const ok = { generador: 'moto', programa: { sha256: 'a'.repeat(64), marcas: { '01': ['jsx-texto'] } }, estilos: { sha256: 'b'.repeat(64), marcas: {} }, tipos: { '01': 'acta' } };
+    const t = leerTablaMarcas(JSON.stringify(ok), 'moto');
+    assert.deepEqual(t.programa.marcas, { '01': ['jsx-texto'] });
+    assert.equal(t.tipos['01'], 'acta');
+    assert.throws(() => leerTablaMarcas(JSON.stringify(ok), 'applus'), ErrorContexto);
+    assert.throws(() => leerTablaMarcas('{', 'moto'), ErrorContexto);
+    for (const malo of [
+      { ...ok, programa: { ...ok.programa, marcas: { '01': ['inventado'] } } },
+      { ...ok, programa: { ...ok.programa, marcas: { 'x1': ['jsx-texto'] } } },
+      { ...ok, programa: { ...ok.programa, marcas: { '01': [] } } },
+      { ...ok, programa: { ...ok.programa, sha256: 'z' } },
+      { ...ok, estilos: null },
+      { ...ok, tipos: { '01': 'otro' } }
+    ]) assert.throws(() => leerTablaMarcas(JSON.stringify(malo), 'moto'), ErrorContexto);
+  });
+  test('99 §240: el nombre admite lo que JavaScript acepta en un identificador (sin «_» ni «$» al empezar)', () => {
+    for (const v of ['Ñandú2', 'ǅǈǋﬀｱ', 'abc_def', 'X9']) assert.equal(valorSeguro(v, ['js-nombre']), true, v);
+  });
+  test('99 §240: con «js-nombre» la clase es la de un nombre (no la intersección) y no admite NINGÚN cierre de otro contexto', () => {
+    const todos = new Set(Object.values(CONTEXTOS).flatMap((d) => [...d.cierres]));
+    for (const ch of todos) assert.equal(/\p{ID_Continue}/u.test(ch), false, `\\p{ID_Continue} admite ${JSON.stringify(ch)}`);
+    for (const c of Object.keys(CONTEXTOS).filter((x) => x !== 'js-nombre')) {
+      assert.equal(claseDe(['js-nombre', c]).nombre, true, c);
+      for (const ch of todos) assert.equal(valorSeguro('a' + ch + 'b', ['js-nombre', c]), false, `js-nombre + ${c} admite ${JSON.stringify(ch)}`);
+      assert.equal(valorSeguro('Nombre_Ficticio9', ['js-nombre', c]), true, c);
+    }
+  });
+  test('99 §240: estilos con url( sin comillas o una «\\» fuera de una cadena: no se publican (no se adivina el lugar)', () => {
+    assert.throws(() => contextosCss('a{background:url(x/*__SGM_DATO_01__*/.png)}'), /url\( sin comillas/);
+    assert.throws(() => contextosCss('a{b:URL( x)} /* __SGM_DATO_01__ */'), /url\( sin comillas/);
+    assert.throws(() => contextosCss('.a\\/* __SGM_DATO_01__ */ {}'), /fuera de una cadena/);
+    assert.deepEqual(contextosCss('a{background:url("x.png")} b{c:url( \'y\' )} /* __SGM_DATO_01__ */ d{content:"\\\\"}'), { '01': ['css-comentario'] });
+  });
+  test('estilos: tokens, contexto de cada marca (solo comentarios) y misma forma', () => {
+    const css = '/* nota __SGM_DATO_01__ */ a{content:"x"} .b{grid-column:2/3}';
+    assert.deepEqual(tokensCss(css).map((x) => x.tipo).slice(0, 4), ['comentario', 'espacio', 'palabra', 'signo:{']);
+    assert.deepEqual(contextosCss(css), { '01': ['css-comentario'] });
+    assert.throws(() => contextosCss('a{color:__SGM_DATO_02__}'), ErrorContexto);
+    assert.throws(() => contextosCss('a{content:"__SGM_DATO_02__"}'), ErrorContexto);
+    assert.equal(mismaFormaCss(css, css.replace('__SGM_DATO_01__', 'Persona Ficticia')), true);
+    assert.equal(mismaFormaCss(css, css.replace('__SGM_DATO_01__', '*/ body{display:none} /*')), false);
+  });
+});
+
+describe('marcas de datos: restaurar y extraer (cada una con su clase)', () => {
+  const PUB = [
+    "const FIRM = { nombre: '__SGM_DATO_01__', doc: '__SGM_DATO_02__' };",
+    'const marcaXml = `<w:t>__SGM_DATO_02__</w:t>`;',
+    'const re = /\\$__SGM_DATO_03__/;',
+    '<dd>__SGM_DATO_04__</dd> // comentario con __SGM_DATO_01__ (fin del bloque)'
+  ].join('\n');
+  // La tabla que derivaría el analizador (la prueba estática lo comprueba con Babel en los 7 programas reales).
+  const MARCAS = { '01': ['js-comilla-simple', 'js-comentario-linea'], '02': ['js-comilla-simple', 'js-plantilla'], '03': ['js-regex'], '04': ['jsx-texto'] };
+  const VALORES = { '01': 'Persona Ficticia de Prueba', '02': '9.999.999', '03': '1\\.234\\.567,00', '04': 'NIT FICTICIO 1' };
+  const ORIG = restaurarPrograma(PUB, VALORES, MARCAS);
+  const extraer = (o, p = PUB, op = {}) => extraerDatosPrograma(o, p, { marcas: MARCAS, ...op });
+
+  test('restaurar pone cada valor tal cual en su marca (también las repetidas)', () => {
+    assert.ok(ORIG.includes("nombre: 'Persona Ficticia de Prueba'"));
+    assert.ok(ORIG.includes('<w:t>9.999.999</w:t>'));
+    assert.ok(ORIG.includes('/\\$1\\.234\\.567,00/'));
+    assert.ok(!/__SGM_DATO_/.test(ORIG));
+    assert.deepEqual(clavesDeMarcas(PUB), ['01', '02', '03', '04']);
+  });
+  test('restaurar NIEGA si falta un valor, si la marca no tiene lugar en la tabla o si el valor no cabe en SU clase', () => {
+    assert.throws(() => restaurarPrograma(PUB, { ...VALORES, '04': undefined }, MARCAS), ErrorPrograma);
+    const { '03': _, ...sin03 } = VALORES;
+    assert.throws(() => restaurarPrograma(PUB, sin03, MARCAS), /necesita 1 dato/);
+    const { '04': __, ...sinLugar } = MARCAS;
+    assert.throws(() => restaurarPrograma(PUB, VALORES, sinLugar), /sin su lugar/);
+    assert.throws(() => restaurarPrograma(PUB, VALORES), /sin su lugar/);
+    assert.throws(() => restaurarPrograma(PUB, VALORES, { ...MARCAS, '04': ['inventado'] }), /sin su lugar/);
+    for (const malo of ["x' + alert(1) + '", 'a`b', '${x}', 'a\\', '<script>', 'a;b', 'a"b', 'a{b}', 'x'.repeat(TOPE_VALOR + 1), '',
+      '1/,x(),/x', 'a(b)', 'a/b', 'a:b', 'Firma: uno', 'a\nb', 'a b', 'a*/b', 'a=b', 'a+b']) {
+      assert.throws(() => restaurarPrograma(PUB, { ...VALORES, '04': malo }, MARCAS), ErrorPrograma, malo);
+    }
+    // El «\.» solo cabe en la marca de la expresión regular.
+    assert.doesNotThrow(() => restaurarPrograma(PUB, { ...VALORES, '03': '9\\.999' }, MARCAS));
+    assert.throws(() => restaurarPrograma(PUB, { ...VALORES, '02': '9\\.999' }, MARCAS), ErrorPrograma);
+  });
+  test('un valor hostil en la marca que va DENTRO de una expresión regular no pasa ni al cargar ni al abrir', () => {
+    // El publicado tiene la marca 03 en /\$__SGM_DATO_03__/; un archivo trucado pone ahí «1/,x(),/x».
+    const trucado = ORIG.replace('/\\$1\\.234\\.567,00/', '/\\$1/,x(),/x/');
+    assert.notEqual(trucado, ORIG);
+    const r = extraer(trucado);
+    assert.equal(r.igual, false, 'no se alinea como «igual al publicado»');
+    assert.ok(r.faltan.includes('03'), 'ni por contexto: la marca queda sin valor');
+    assert.throws(() => restaurarPrograma(PUB, { ...VALORES, '03': '1/,x(),/x' }, MARCAS), ErrorPrograma);
+  });
+  test('exacto: el original igual al publicado devuelve cada valor', () => {
+    const r = extraer(ORIG);
+    assert.equal(r.igual, true);
+    assert.equal(r.metodo, 'exacto');
+    assert.deepEqual(r.extra, VALORES);
+  });
+  test('sin la tabla de una marca, la extracción se niega (no adivina su clase)', () => {
+    assert.throws(() => extraerDatosPrograma(ORIG, PUB, { marcas: { '01': ['js-comilla-simple'] } }), ErrorCarga);
+    assert.throws(() => extraerDatosPrograma(ORIG, PUB), ErrorCarga);
+  });
+  test('exacto NIEGA si una marca repetida trae dos valores distintos (va por contexto)', () => {
+    const roto = ORIG.replace('// comentario con Persona Ficticia de Prueba', '// comentario con Otra Persona');
+    const r = extraer(roto, PUB, { soloExacto: true });
+    assert.equal(r.igual, false);
+    const c = extraer(roto);
+    assert.equal(c.metodo, 'contexto');
+    assert.deepEqual(c.choques, ['01']);
+  });
+  test('contexto: con el programa cambiado LEJOS de las marcas, los valores se hallan igual y avisa DISTINTO', () => {
+    const cambiado = ORIG + '\nconst nuevo = 2; // corrección del Ingeniero';
+    const r = extraer(cambiado);
+    assert.equal(r.igual, false);
+    assert.equal(r.metodo, 'contexto');
+    assert.deepEqual(r.extra, VALORES);
+    assert.deepEqual(r.faltan, []);
+  });
+  test('contexto: si cambió JUSTO al lado de una marca, esa falta', () => {
+    const cambiado = ORIG.replace('<dd>NIT FICTICIO 1</dd>', '<span>NIT FICTICIO 1</span>');
+    const r = extraer(cambiado);
+    assert.ok(r.faltan.includes('04'));
+    assert.equal(r.extra['01'], VALORES['01']);
+    assert.equal(r.extra['02'], VALORES['02']);
+  });
+  test('contexto: dos bloques casi iguales se distinguen ampliando el contexto', () => {
+    const bloque = (k, titulo) => `// ${titulo}\n` + 'x'.repeat(200) + `\nrow = row.replace('<w:t>__SGM_DATO_${k}__</w:t>', ot);\n` + 'y'.repeat(200) + '\n';
+    const pub = bloque('01', 'BRIGADA') + bloque('02', 'PRUEBAS');
+    const m = { '01': ['js-comilla-simple'], '02': ['js-comilla-simple'] };
+    const orig = restaurarPrograma(pub, { '01': '11111111111', '02': '22222222222' }, m) + '// cambio al final';
+    const r = extraerDatosPrograma(orig, pub, { marcas: m });
+    assert.equal(r.metodo, 'contexto');
+    assert.deepEqual(r.extra, { '01': '11111111111', '02': '22222222222' });
+  });
+  test('contexto: una lista de marcas seguidas (cantidades de ejemplo) se distingue con las vecinas como comodines', () => {
+    const pub = "const qs = ['(X__SGM_DATO_01__)', '(X__SGM_DATO_02__)', '(X__SGM_DATO_03__)', '(X__SGM_DATO_04__)'];\nfin();";
+    const m = { '01': ['js-comilla-simple'], '02': ['js-comilla-simple'], '03': ['js-comilla-simple'], '04': ['js-comilla-simple'] };
+    const v = { '01': '9 UND', '02': '8,5 UND', '03': '7,25 UND', '04': '6 UND' };
+    const orig = restaurarPrograma(pub, v, m).replace('fin();', 'fin(); // otro cambio');
+    const r = extraerDatosPrograma(orig, pub, { marcas: m });
+    assert.equal(r.metodo, 'contexto');
+    assert.deepEqual(r.extra, v);
+  });
+  test('99 §240: un archivo armado para que la comparación exacta retroceda sin fin termina RÁPIDO (con su tope)', () => {
+    // Marcas seguidas cuyo tramo siguiente cabe entero en su clase; cada valor se rellena con copias de ese tramo (muchos
+    // cortes posibles) y un cambio al final obliga a probarlos todos. Sin tope, crecía como n^marcas.
+    const n = 12;
+    const pub = '// inicio ' + Array.from({ length: n }, (_, i) => `__SGM_DATO_${String(i + 1).padStart(2, '0')}__ y`).join(' ') + ' fin\nconst z = 1;';
+    const m = Object.fromEntries(Array.from({ length: n }, (_, i) => [String(i + 1).padStart(2, '0'), ['js-comentario-linea']]));
+    const valor = ('x y ').repeat(10) + 'x';
+    const orig = pub.replace(/__SGM_DATO_\d+__/g, valor) + '\n// cambio al final';
+    for (const op of [{ soloExacto: true }, {}]) {
+      const t0 = performance.now();
+      const r = extraerDatosPrograma(orig, pub, { marcas: m, ...op });
+      assert.ok(performance.now() - t0 < TOPE_MS, 'menos de 8 s ' + JSON.stringify(op));
+      assert.equal(r.igual, false);
+    }
+  });
+  test('programa y estilos comparten las claves (un mismo valor en los dos)', () => {
+    const est = '/* nota para __SGM_DATO_01__ */ a{}';
+    const tabla = tablaDe(PUB, est, MARCAS, { '01': ['css-comentario'] });
+    const r = extraerDatosGenerador({ programa: ORIG, estilos: ['/* nota para Persona Ficticia de Prueba */ a{}'] }, { programa: PUB, estilos: est, tabla });
+    assert.deepEqual(r.extra, VALORES);
+    assert.equal(r.programa.igual, true);
+    assert.equal(r.estilos.igual, true);
+    const otro = extraerDatosGenerador({ programa: ORIG, estilos: ['/* nota para Otra Persona */ a{}'] }, { programa: PUB, estilos: est, tabla });
+    assert.deepEqual(otro.choques, ['01']);
+  });
+});
+
+describe('99 §240: publicar un programa corregido (scripts/facturacion-programa.mjs, paso 1)', () => {
+  // Lo publicado (inventado): la marca 01 aparece UNA vez, en la clave con que el programa busca en la plantilla Word.
+  const pub = {
+    programa: "const clave = `<w:t>Ciudad Ficticia, __SGM_DATO_01__.</w:t>`;\nconst firma = '__SGM_DATO_02__';\n// nota con __SGM_DATO_02__",
+    estilos: 'a{b:c}'
+  };
+  const tablaPub = { programa: { marcas: { '01': ['js-plantilla'], '02': ['js-comentario-linea', 'js-comilla-simple'] } }, estilos: { marcas: {} } };
+  const v = { '01': '9 de Ficticio de 1999', '02': 'Persona Ficticia' };
+  const anterior = { programa: restaurarPrograma(pub.programa, v, tablaPub.programa.marcas), estilos: 'a{b:c}' };
+  const tipos = { '01': 'acta', '02': 'privado' };
+  test('sin cambios junto a las marcas: los valores salen del original nuevo', () => {
+    const textos = { programa: anterior.programa + '\nconst otra = 1;', estilos: 'a{b:c}' };
+    const r = valoresPublicados({ textos, pub, tablaPub, tiposPublicados: tipos });
+    assert.equal(r.error, null);
+    assert.deepEqual(r.valores, v);
+    assert.deepEqual(r.tipos, tipos);
+  });
+  test('el Ingeniero cambió el texto JUSTO al lado de una marca de aparición única: sin --anterior dice qué hacer; con él, conserva la marca', () => {
+    const textos = { programa: anterior.programa.replace('Ciudad Ficticia, ', 'Ciudad Ficticia de Indias, '), estilos: 'a{b:c}' };
+    const sin = valoresPublicados({ textos, pub, tablaPub, tiposPublicados: tipos });
+    assert.match(sin.error, /marcas 01/);
+    assert.match(sin.error, /--anterior/);
+    assert.ok(!sin.error.includes(v['01']), 'el mensaje no trae el valor');
+    const con = valoresPublicados({ textos, pub, tablaPub, tiposPublicados: tipos, anterior });
+    assert.equal(con.error, null);
+    assert.deepEqual(con.valores, v, 'la marca 01 conserva su número y su valor (sale del anterior)');
+    assert.deepEqual(con.tipos, tipos);
+    assert.ok(con.avisos.some((a) => /marca 01/.test(a)) && con.avisos.every((a) => !a.includes(v['01'])));
+  });
+  test('si el valor ya no está en el original nuevo, la marca se retira (y se avisa, sin el valor)', () => {
+    const textos = { programa: anterior.programa.replace('<w:t>Ciudad Ficticia, 9 de Ficticio de 1999.</w:t>', '<w:t>Otra clave</w:t>'), estilos: 'a{b:c}' };
+    const r = valoresPublicados({ textos, pub, tablaPub, tiposPublicados: tipos, anterior });
+    assert.equal(r.error, null);
+    assert.deepEqual(r.valores, { '02': v['02'] });
+    assert.ok(r.avisos.some((a) => /marca 01.*se retira/.test(a)));
+  });
+  test('un --anterior que no es el publicado se niega', () => {
+    const textos = { programa: anterior.programa.replace('Ciudad Ficticia, ', 'Ciudad Ficticia de Indias, '), estilos: 'a{b:c}' };
+    const r = valoresPublicados({ textos, pub, tablaPub, tiposPublicados: tipos, anterior: { ...anterior, programa: anterior.programa + '\nconst x = 2;' } });
+    assert.match(r.error, /--anterior no es el original que se publicó/);
+  });
+  test('99 §240 r3: el número de una marca RETIRADA no se vuelve a usar (marcas.json guarda la «ultima»)', () => {
+    // Publicación 2 (--anterior): el Ingeniero cambió la línea de la marca 02 (la MÁS ALTA) y su valor ya no está: se retira.
+    const textos2 = { programa: anterior.programa.replace("const firma = 'Persona Ficticia';\n// nota con Persona Ficticia", 'const firma = quien();\n// nota sin nombre'), estilos: 'a{b:c}' };
+    const r2 = valoresPublicados({ textos: textos2, pub, tablaPub, tiposPublicados: tipos, anterior });
+    assert.equal(r2.error, null);
+    assert.deepEqual(r2.valores, { '01': v['01'] });
+    assert.ok(r2.avisos.some((a) => /marca 02.*se retira/.test(a)));
+    const p2 = numerarNuevos({ valores: r2.valores, tipos: r2.tipos, lista: [], textos: textos2, usadas: ['01', '02'], ultima: null });
+    assert.equal(p2.ultima, '02', 'marcas.json de la publicación 2 queda con la última usada: la 02');
+    // Publicación 3 (--literales): un dato NUEVO. Lo publicado ya no trae la 02 y marcas.json ya no la nombra en «tipos».
+    const textos3 = { programa: textos2.programa.replace('// nota sin nombre', '// nota de Otra Persona Ficticia'), estilos: 'a{b:c}' };
+    const p3 = numerarNuevos({ valores: r2.valores, tipos: r2.tipos, lista: [{ valor: 'Otra Persona Ficticia', tipo: 'privado' }], textos: textos3, usadas: ['01'], ultima: p2.ultima });
+    assert.deepEqual(p3.valores, { '01': v['01'], '03': 'Otra Persona Ficticia' }, 'el dato nuevo es la 03, NO la 02 retirada');
+    assert.deepEqual(p3.tipos, { '01': 'acta', '03': 'privado' });
+    assert.equal(p3.ultima, '03');
+    // Sin «ultima» (antes de r3) habría salido la 02: con los datos viejos de Firestore (02 = el valor retirado), ese valor
+    // iría a parar al lugar del dato nuevo.
+    assert.ok('02' in numerarNuevos({ valores: r2.valores, tipos: r2.tipos, lista: ['Otra Persona Ficticia'], textos: textos3, usadas: ['01'] }).valores);
+    // Una «ultima» que no es un número de marca se niega; los errores nunca traen el valor.
+    assert.throws(() => numerarNuevos({ valores: {}, lista: [], textos: textos3, ultima: 'x' }), /ultima/);
+    assert.throws(() => numerarNuevos({ valores: {}, lista: ['Valor Que No Está'], textos: textos3 }), (e) => !e.message.includes('Valor Que No Está'));
+  });
+  test('99 §240 r3: si el valor de una marca solo queda DENTRO de otro valor más largo, se retira (no queda sin lugar)', () => {
+    const pubB = { programa: "const cargo = '__SGM_DATO_01__';\n// firma: __SGM_DATO_02__\nconst z = 1;", estilos: 'a{}' };
+    const tablaB = { programa: { marcas: { '01': ['js-comilla-simple'], '02': ['js-comentario-linea'] } }, estilos: { marcas: {} } };
+    const vB = { '01': 'Ing. Persona Ficticia', '02': 'Persona Ficticia' };
+    const anteriorB = { programa: restaurarPrograma(pubB.programa, vB, tablaB.programa.marcas), estilos: 'a{}' };
+    const textosB = { programa: anteriorB.programa.replace('// firma: Persona Ficticia\n', '// sin firma todavía\n'), estilos: 'a{}' };
+    const r = valoresPublicados({ textos: textosB, pub: pubB, tablaPub: tablaB, tiposPublicados: { '01': 'privado', '02': 'privado' }, anterior: anteriorB });
+    assert.equal(r.error, null);
+    assert.deepEqual(r.valores, { '01': vB['01'] }, 'la 02 solo seguía dentro de la 01: se retira');
+    assert.ok(r.avisos.some((a) => /marca 02.*se retira/.test(a)));
+  });
+});
+
+describe('99 §240 r3: Babel 7.25.0 se descarga con reintentos y un error claro (scripts/facturacion-babel.mjs)', () => {
+  test('sin red: 3 intentos y un mensaje que dice cuántos y por qué (no se salta)', async () => {
+    let llamadas = 0;
+    const falla = async () => { llamadas++; throw new Error('sin conexión (inventado)'); };
+    await assert.rejects(descargarBabel({ fetch: falla, esperas: [0, 0] }), (e) => {
+      assert.match(e.message, /tras 3 intentos/);
+      assert.match(e.message, /intento 1: sin conexión.*intento 2: sin conexión.*intento 3: sin conexión/);
+      assert.match(e.message, /cdnjs\.cloudflare\.com/);
+      return true;
+    });
+    assert.equal(llamadas, INTENTOS_DESCARGA);
+    assert.equal(INTENTOS_DESCARGA, 3);
+  });
+  test('un archivo con otra huella NUNCA se usa (ni una respuesta de error del servidor)', async () => {
+    const otro = async () => ({ ok: true, status: 200, arrayBuffer: async () => new TextEncoder().encode('var Babel = {};').buffer });
+    await assert.rejects(descargarBabel({ fetch: otro, esperas: [0, 0] }), /huella SRI esperada/);
+    const caido = async () => ({ ok: false, status: 503, arrayBuffer: async () => new ArrayBuffer(0) });
+    await assert.rejects(descargarBabel({ fetch: caido, esperas: [0, 0] }), /respuesta 503/);
+  });
+  test('se recupera si el segundo intento sí trae el archivo con su huella', { skip: existsSync(COPIA_BABEL) ? false : 'sin una copia comprobada de Babel en esta máquina' }, async () => {
+    const bytes = readFileSync(COPIA_BABEL);
+    let n = 0;
+    const segunda = async () => { n++; if (n === 1) throw new Error('corte pasajero (inventado)'); return { ok: true, status: 200, arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length) }; };
+    assert.equal((await descargarBabel({ fetch: segunda, esperas: [0, 0] })).length, bytes.length);
+    assert.equal(n, 2);
+  });
+});
+
+// ── Un generador INVENTADO con la firma de cdm-g1 ──────────────────────────────────────────────────────────────────
+const CDM = generadorPorId('cdm-g1');
+const PROGRAMA_PUB = [
+  'const { useState } = React;',
+  `// ${CDM.firma[0]}`,
+  'const NIT = `<w:t>__SGM_DATO_01__</w:t>`;',
+  'const OT = "__SGM_DATO_02__"; // valor de la plantilla: __SGM_DATO_02__',
+  'function App() { return <div>Pedido __SGM_DATO_03__</div>; }',
+  "ReactDOM.createRoot(document.getElementById('root')).render(<App/>);"
+].join('\n');
+const ESTILOS_PUB = 'body{margin:0}\n.x{color:#123456}';
+const VALORES = { '01': '999.888.777-1', '02': '12345678901', '03': '5555555555' };
+const MARCAS_PUB = { '01': ['js-plantilla'], '02': ['js-comilla-doble', 'js-comentario-linea'], '03': ['jsx-texto'] };
+const TABLA_PUB = tablaDe(PROGRAMA_PUB, ESTILOS_PUB, MARCAS_PUB);
+const programaOriginal = () => restaurarPrograma(PROGRAMA_PUB, VALORES, MARCAS_PUB);
+function htmlDe({ programa = programaOriginal(), datos, estilos = ['body{margin:0}', '.x{color:#123456}'] } = {}) {
+  const d = datos ?? `// comentario del original
+window.APP_DATA = {
+  catalogo: [{"id": 1, "desc": "Ítem ficticio", "unidad": "Lts", "precio": 10.5}],
+  ots: [{"matricula": "TX-FICTICIO", "ot": 1, "sn": "SN-0", "mva": 2.0}],
+  subestacionesCatalogo: [{"subestacion": "S/E FICTICIA", "codigo": 1}],
+  templateB64: "QUJDRA==",
+};`;
+  return `<!DOCTYPE html><html><head><title>x</title>${estilos.map((s) => `<style>${s}</style>`).join('')}</head><body><div id="root"></div>
+<script id="app-data">${d}</script>
+<script type="text/babel" id="app-code">${programa}</script></body></html>`;
+}
+const enBytes = (s) => new TextEncoder().encode(s);
+const cargaDe = (html, extra = {}) => prepararCarga({
+  html, nombre: 'Generador_Ficticio.html', bytes: enBytes(html), idElegido: 'cdm-g1',
+  publicado: { programa: PROGRAMA_PUB, estilos: ESTILOS_PUB, tabla: TABLA_PUB }, ...extra
+});
+
+describe('prepararCarga (generador inventado)', () => {
+  test('arma el JSON con __extra, su huella, el archivo y «programa igual»', async () => {
+    const html = htmlDe();
+    const c = await cargaDe(html);
+    assert.equal(c.id, 'cdm-g1');
+    assert.equal(c.reconocidoPor, 'programa');
+    const datos = JSON.parse(c.datosTexto);
+    assert.deepEqual(Object.keys(datos), ['catalogo', 'ots', 'subestacionesCatalogo', 'templateB64', '__extra']);
+    assert.deepEqual(datos.__extra, VALORES);
+    assert.equal(c.huella, sha(c.datosTexto));
+    assert.equal(c.bytes, Buffer.byteLength(c.datosTexto));
+    assert.deepEqual(c.archivo, { nombre: 'Generador_Ficticio.html', bytes: enBytes(html).length, sha256: sha(html) });
+    assert.deepEqual(c.programa, { sha256: sha(programaOriginal()), igual: true, estilosIguales: true });
+    assert.deepEqual(c.avisos, []);
+    assert.equal(c.nExtra, 3);
+    assert.equal(c.resumen.find((r) => r.clave === '__extra').detalle, '3 datos');
+  });
+  test('el programa del archivo cambió lejos de las marcas: se puede guardar, con el aviso «DISTINTO»', async () => {
+    const c = await cargaDe(htmlDe({ programa: programaOriginal() + '\n// corrección nueva' }));
+    assert.equal(c.reconocidoPor, 'firma');
+    assert.equal(c.programa.igual, false);
+    assert.match(c.avisos[0], /DISTINTO del publicado/);
+    assert.deepEqual(JSON.parse(c.datosTexto).__extra, VALORES);
+  });
+  test('estilos distintos: lo dice', async () => {
+    const c = await cargaDe(htmlDe({ estilos: ['body{margin:1px}'] }));
+    assert.equal(c.programa.estilosIguales, false);
+    assert.ok(c.avisos.some((a) => /estilos/.test(a)));
+  });
+  test('NIEGA un archivo de OTRO generador (y dice cuál es)', async () => {
+    const moto = generadorPorId('moto');
+    const html = htmlDe({ programa: `// ${moto.firma[0]}\nconst a = 1;` });
+    await assert.rejects(cargaDe(html), (e) => e instanceof ErrorCarga && /MOTOTRANSPORTAMOS/.test(e.message) && /no el de CDM/.test(e.message));
+  });
+  test('NIEGA un archivo que no es de ninguno', async () => {
+    await assert.rejects(cargaDe(htmlDe({ programa: 'const a = 1;' })), /No se reconoce/);
+    await assert.rejects(cargaDe('<html><body>nada</body></html>'), /no parece un generador/);
+  });
+  test('NIEGA datos sin una clave obligatoria, con __extra propia o ejecutables', async () => {
+    await assert.rejects(cargaDe(htmlDe({ datos: 'window.APP_DATA = { catalogo: [], ots: [], subestacionesCatalogo: [] };' })), /le faltan datos.*Plantilla Word del acta/);
+    await assert.rejects(cargaDe(htmlDe({ datos: 'window.APP_DATA = { catalogo: [], ots: [], subestacionesCatalogo: [], templateB64: "", __extra: {} };' })), /campo reservado/);
+    await assert.rejects(cargaDe(htmlDe({ datos: 'window.APP_DATA = { catalogo: fetch("x"), ots: [], subestacionesCatalogo: [], templateB64: "" };' })), ErrorCarga);
+  });
+  test('NIEGA si el programa cambió justo donde está un dato privado', async () => {
+    const html = htmlDe({ programa: programaOriginal().replace('<div>Pedido 5555555555</div>', '<p>Pedido nuevo 5555555555</p>') + '\n' });
+    await assert.rejects(cargaDe(html), /cambió justo donde van 1 dato/);
+  });
+  test('NIEGA un archivo con un valor hostil donde va un dato (no lo acepta como «programa igual»)', async () => {
+    const html = htmlDe({ programa: programaOriginal().replace('<div>Pedido 5555555555</div>', '<div>Pedido 1/,x(),/x</div>') });
+    await assert.rejects(cargaDe(html), ErrorCarga);
+    // Propio de cada lugar: en texto JSX, unas llaves; en la plantilla, un «`»; en la cadena, su comilla.
+    for (const [de, a] of [['<div>Pedido 5555555555</div>', '<div>Pedido {alert(1)}</div>'], ['`<w:t>999.888.777-1</w:t>`', '`<w:t>a`+alert(1)+`</w:t>`'],
+      ['"12345678901"; // valor de la plantilla: 12345678901', '"x" + alert(1) + ""; // valor de la plantilla: x" + alert(1) + "']]) {
+      await assert.rejects(cargaDe(htmlDe({ programa: programaOriginal().replace(de, a) })), ErrorCarga, a);
+    }
+  });
+  test('NIEGA si la tabla de marcas publicada no es la de ese programa (sitio publicado a medias)', async () => {
+    const otra = tablaDe(PROGRAMA_PUB + '\n', ESTILOS_PUB, MARCAS_PUB);
+    await assert.rejects(cargaDe(htmlDe(), { publicado: { programa: PROGRAMA_PUB, estilos: ESTILOS_PUB, tabla: otra } }), /tabla de marcas no coinciden/);
+    await assert.rejects(cargaDe(htmlDe(), { publicado: { programa: PROGRAMA_PUB, estilos: ESTILOS_PUB } }), /No se pudo leer el programa publicado/);
+    assert.equal(await tablaCorresponde(TABLA_PUB, PROGRAMA_PUB, ESTILOS_PUB), true);
+    assert.equal(await tablaCorresponde(otra, PROGRAMA_PUB, ESTILOS_PUB), false);
+  });
+  test('NIEGA datos de más de 1 MB y un archivo vacío', async () => {
+    const grande = `window.APP_DATA = { catalogo: [], ots: [], subestacionesCatalogo: [], templateB64: "${'A'.repeat(TOPE_DATOS_BYTES)}" };`;
+    await assert.rejects(cargaDe(htmlDe({ datos: grande })), /máximo/);
+    await assert.rejects(prepararCarga({ html: '', nombre: 'x.html', bytes: new Uint8Array(0), idElegido: 'cdm-g1', publicado: { programa: PROGRAMA_PUB, estilos: ESTILOS_PUB, tabla: TABLA_PUB } }), /vacío/);
+  });
+  test('la huella es SHA-256 en hexadecimal (texto UTF-8 y bytes)', async () => {
+    assert.equal(await huellaSha256('Ñandú – ok'), sha('Ñandú – ok'));
+    assert.equal(await huellaSha256(enBytes('abc')), sha('abc'));
+  });
+  test('resumen en palabras', () => {
+    const r = resumenDatos({ catalogo: [1, 2], templateB64: 'x'.repeat(4096), contrato: { a: 1 }, otra: 3 });
+    assert.deepEqual(r.map((x) => [x.etiqueta, x.detalle]), [
+      ['Catálogo de ítems y precios', '2 registros'], ['Plantilla Word del acta', '4 KB'], ['Datos del contrato', '1 dato'], ['otra', '3']
+    ]);
+  });
+});
+
+describe('revisión por forma (lo que no puede quedar en un archivo público)', () => {
+  test('encuentra NIT, números con puntos de miles, números largos, cédula escrita, base64 y APP_DATA', () => {
+    const b64 = 'UEsDB' + 'A'.repeat(30);
+    const t = ['nit 999.888.777-1', 'valor $ 12.345.678,00', 'ot 12345678901', 'CC: 1', `b64 "${b64}"`, 'window.APP_DATA = {'].join('\n');
+    const tipos = literalesPorForma(t).map((x) => x.tipo);
+    for (const tipo of ['NIT', 'número con puntos de miles', 'número largo', 'cédula escrita', 'plantilla o imagen en base64', 'datos del generador escritos en el programa']) {
+      assert.ok(tipos.includes(tipo), tipo);
+    }
+    assert.ok(literalesPorForma(t).every((x) => !/\d/.test(x.muestra)), 'la muestra no lleva cifras');
+  });
+  test('no confunde números técnicos, colores CSS, decimales cortos ni marcas', () => {
+    const t = ['const DIA = 86400000;', 'color: #000000; background:#123456;', '"1.500" o "1.000"', marca('07'), ...NUMEROS_TECNICOS].join('\n');
+    assert.deepEqual(literalesPorForma(t), []);
+  });
+  test('99 §240: encuentra matrículas, fechas, periodos y cantidades de filas de ejemplo (inventadas), con la muestra tapada', () => {
+    const t = ['placeholder="Ej. T9-Z/Z-QQQ, T9A-Z/Q-WWW"', '`<w:t> 09/09/1999 – 10/10/99</w:t>`', '// Cartagena, 9 de septiembre 1999.',
+      '`ACTA DE SEPTIEMBRE DE 1999`', '// del acta modelo (oct-1999)', "'Ítem ficticio. (X9900 Lts)'", "'(X9,5 UND)'"].join('\n');
+    const r = literalesPorForma(t);
+    const tipos = r.map((x) => x.tipo);
+    assert.equal(tipos.filter((x) => x === 'matrícula de transformador').length, 2);
+    assert.equal(tipos.filter((x) => x === 'fecha').length, 3);
+    assert.equal(tipos.filter((x) => x === 'periodo').length, 3);
+    assert.equal(tipos.filter((x) => x === 'cantidad de una fila de ejemplo').length, 2);
+    assert.ok(r.every((x) => !/\d/.test(x.muestra)), 'sin cifras');
+    assert.ok(r.filter((x) => x.tipo === 'matrícula de transformador').every((x) => !/[A-Z]/.test(x.muestra)), 'la matrícula sale tapada entera');
+  });
+  test('99 §240: no confunde columnas CSS, versiones, tensiones, fechas de las notas de SGM ni meses sueltos', () => {
+    const t = ['.x{grid-column:2/3}', 'react/18.3.1/umd', 'TENSION 230/115/69/34.5/13.2 KV', '(2026-11-30)', 'márgenes 0/70',
+      "const MESES = ['Enero','Febrero','Marzo'];", 'fmt(fsi.getMonth())', 'el mes de ${mesLower} del ${yyyy}', 'T1-${x}', 'dd/mm/aaaa',
+      'offset-2020', 'const MESES_LOWER = MESES.map(m => m.toLowerCase());', '`${yyyy}-${mm}-${dd}`', 'jszip/3.10.1/jszip.min.js',
+      'TR_${matricula}', 'T1-${a}/${b}'].join('\n');
+    assert.deepEqual(literalesPorForma(t), []);
+    assert.deepEqual(FECHAS_DE_NOTAS, ['2026-11-30'], 'solo la fecha de las notas del módulo');
+  });
+  test('99 §240 r3: ve matrículas pegadas a «_», en minúsculas, con un guion de más o sin guion tras el número; fechas aaaa-mm-dd, dd-mm-aaaa y dd.mm.aaaa; y periodos con guion, «/», «_» o punto (todo inventado)', () => {
+    const casos = [
+      ['`<w:t>TR_T9-Q/Q-ZZZ</w:t>`', 'matrícula de transformador'],
+      ["'t9-q/q-zzz'", 'matrícula de transformador'],
+      ['// T9-Q-Q/Q-ZZZZ', 'matrícula de transformador'],
+      ['"T9Q/Q-ZZZ"', 'matrícula de transformador'],
+      ["useState('1999-09-09')", 'fecha'],
+      ['// 09-09-1999', 'fecha'],
+      ['`09.09.1999`', 'fecha'],
+      ['ACTA Septiembre-1999', 'periodo'],
+      ['// septiembre/1999', 'periodo'],
+      ["'marzo-1999'", 'periodo'],
+      ['Liquidacion_abril_1999', 'periodo'],
+      ['corte sep.1999', 'periodo']
+    ];
+    for (const [t, tipo] of casos) {
+      const r = literalesPorForma(t);
+      assert.deepEqual(r.map((x) => x.tipo), [tipo], t);
+      assert.ok(!/\d/.test(r[0].muestra), 'sin cifras: ' + t);
+      if (tipo.startsWith('matrícula')) assert.ok(!/[A-Za-z]/.test(r[0].muestra), 'la matrícula sale tapada entera: ' + t);
+    }
+  });
+});
+
+describe('el programa que corre HOY frente al del archivo cargado', () => {
+  const vigenteDe = async (programaDelArchivo, extra = VALORES) => ({
+    version: 2, datos: JSON.stringify({ catalogo: [], __extra: extra }),
+    programa: { sha256: await huellaSha256(programaDelArchivo), igual: true, estilosIguales: true }
+  });
+  test('igual: el publicado con los datos privados de la versión ES el programa del archivo', async () => {
+    const r = await estadoProgramaVigente(PROGRAMA_PUB, await vigenteDe(programaOriginal()), MARCAS_PUB);
+    assert.equal(r.estado, 'igual');
+    assert.equal(r.programa, programaOriginal());
+  });
+  test('distinto: el archivo traía una corrección aún no publicada (y deja de serlo cuando se publica)', async () => {
+    const corregido = programaOriginal() + '\n// corrección del Ingeniero';
+    const v = await vigenteDe(corregido);
+    assert.equal((await estadoProgramaVigente(PROGRAMA_PUB, v, MARCAS_PUB)).estado, 'distinto');
+    assert.equal((await estadoProgramaVigente(PROGRAMA_PUB + '\n// corrección del Ingeniero', v, MARCAS_PUB)).estado, 'igual', 'publicado el programa nuevo, el aviso se va solo');
+  });
+  test('distinto: se publicó OTRO programa después de cargar (con un dato privado distinto también)', async () => {
+    const v = await vigenteDe(programaOriginal());
+    assert.equal((await estadoProgramaVigente(PROGRAMA_PUB.replace('Pedido', 'Pedido N.'), v, MARCAS_PUB)).estado, 'distinto');
+    assert.equal((await estadoProgramaVigente(PROGRAMA_PUB, await vigenteDe(programaOriginal(), { ...VALORES, '03': '4444444444' }), MARCAS_PUB)).estado, 'distinto');
+  });
+  test('faltan: el publicado trae una marca que la versión no tiene (o un valor hostil escrito directo en la base)', async () => {
+    const v = await vigenteDe(programaOriginal());
+    const r = await estadoProgramaVigente(PROGRAMA_PUB + '\n// __SGM_DATO_99__', v, MARCAS_PUB);
+    assert.equal(r.estado, 'faltan');
+    assert.match(r.mensaje, /vuelva a cargar/i);
+    for (const h of ['1/,x(),/x', '{alert(1)}', 'a<b>']) {
+      const hostil = await vigenteDe(programaOriginal(), { ...VALORES, '03': h });
+      assert.equal((await estadoProgramaVigente(PROGRAMA_PUB, hostil, MARCAS_PUB)).estado, 'faltan', h);
+    }
+    // Una marca sin lugar en la tabla tampoco se arma.
+    assert.equal((await estadoProgramaVigente(PROGRAMA_PUB, v, { '01': ['js-plantilla'] })).estado, 'faltan');
+  });
+});
+
+describe('textos de la pantalla', () => {
+  test('estado de un generador', () => {
+    assert.equal(estadoGenerador(null).tipo, 'vacio');
+    const e = estadoGenerador({ version: 3, cargadoPor: { nombre: 'Admin Ficticio' }, cargadoEnMs: Date.UTC(2026, 10, 30, 15, 15), programa: { igual: false } });
+    assert.equal(e.tipo, 'ok');
+    assert.match(e.texto, /versión 3 · 30\/11\/2026.*10:15 · por Admin Ficticio/);
+    assert.match(e.aviso, /Al cargar la versión 3.*cambios de programa/, 'sin comparar todavía: lo anotado al cargar, como algo de esa fecha');
+    assert.equal(estadoGenerador({ version: 1, programa: { igual: true } }).aviso, '');
+    // El nombre es el del perfil tal cual (99 §240): vacío o no texto → «un administrador».
+    for (const nombre of ['', '   ', 12345, null, { a: 1 }]) assert.match(estadoGenerador({ version: 2, cargadoPor: { nombre } }).texto, /por un administrador$/, String(nombre));
+  });
+  test('estado de un generador según el programa que corre HOY', () => {
+    const v = { version: 4, programa: { igual: false } };
+    assert.equal(estadoGenerador(v, 'igual').aviso, '', 'ya se publicó el programa del archivo: sin aviso (aunque al cargar era distinto)');
+    assert.match(estadoGenerador({ version: 4, programa: { igual: true } }, 'distinto').aviso, /no es el mismo del archivo de la versión 4/);
+    assert.match(estadoGenerador(v, 'faltan').aviso, /vuelva a cargar/);
+    // 99 §240: las marcas son de datos privados O de textos de actas anteriores: el aviso no dice solo «privados».
+    assert.match(estadoGenerador(v, 'faltan').aviso, /datos que esta versión no trae \(privados o de actas anteriores\)/);
+  });
+  test('sin poder leer la lista NO dice «sin datos»', () => {
+    const e = estadoGenerador(null, undefined, { sinLectura: true });
+    assert.equal(e.tipo, 'desconocido');
+    assert.doesNotMatch(e.texto, /Sin datos/);
+    assert.match(e.texto, /No se pudo leer si este generador tiene datos/);
+    // 99 §240: sin culpar a la conexión (la lectura también se niega si el perfil no está activo).
+    assert.doesNotMatch(e.texto, /conexi/);
+  });
+  test('el nombre de la tarjeta es el mismo de los mensajes', () => {
+    for (const g of GENERADORES) assert.ok(nombreGenerador(g).startsWith(tituloGenerador(g) + ' · contrato'), g.id);
+  });
+  test('tamaños y fechas', () => {
+    assert.equal(tamano(261 * 1024), '261 KB');
+    assert.equal(tamano(10), '1 KB');
+    assert.equal(tamano(1.5 * 1024 * 1024), '1,5 MB');
+    assert.equal(fechaHora(null), '');
+  });
+});

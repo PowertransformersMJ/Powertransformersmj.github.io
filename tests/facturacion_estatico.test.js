@@ -1,0 +1,252 @@
+// Facturación (99 §240): lo que el sitio PUBLICA del módulo, leído como texto. Los 7 programas, sus estilos y sus tablas
+// de marcas (marcas.json: el CONTEXTO de cada marca, que aquí se VUELVE A DERIVAR con un analizador real —Babel 7.25.0,
+// el de los originales, para el programa; tokensCss para los estilos— y debe coincidir), las dos páginas, la entrada del
+// menú (solo administradores), el bloque de reglas y la lista de lo que publica Pages.
+//   · Cada marca de cada programa y de sus estilos, con un valor HOSTIL propio de cada lugar donde va: no abre
+//     (restaurarPrograma lo niega), la carga lo niega (prepararCarga con un archivo inventado que lo trae en todas sus
+//     apariciones) y, por si la tabla estuviera mal, la defensa por tokens tampoco lo deja pasar (mismaFormaJs/Css).
+//   · Babel se obtiene con scripts/facturacion-babel.mjs (copia comprobada con su huella SRI o descarga de cdnjs). Sin
+//     él, fuera de CI, las partes que lo usan se saltan con un aviso; en CI (variable CI) fallan.
+import { test, describe, before } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, existsSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { dirname, resolve, join } from 'node:path';
+import {
+  GENERADORES, rutasPublicadas, clavesDeMarcas, literalesPorForma, CDN_GENERADOR, restaurarPrograma, ErrorPrograma, RE_MARCA
+} from '../assets/js/domain/facturacion_generadores.js';
+import { generadoresPorFirma, prepararCarga, ErrorCarga } from '../assets/js/domain/facturacion_carga.js';
+import { leerTablaMarcas, contextosJs, contextosCss, mismaFormaJs, mismaFormaCss, CONTEXTOS, TIPOS_MARCA, ErrorContexto } from '../assets/js/domain/facturacion_marcas.js';
+import { cargarBabel } from '../scripts/facturacion-babel.mjs';
+
+const RAIZ = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const leer = (...p) => readFileSync(join(RAIZ, ...p), 'utf8');
+const sha = (t) => createHash('sha256').update(t, 'utf8').digest('hex');
+const FUENTES = 'https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600;9..144,700&family=Manrope:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap';
+
+/** Un valor hostil por contexto (cierra su lugar o lo vuelve programa) y uno que, si pasara, cambiaría los tokens. */
+const HOSTIL = {
+  'js-comilla-simple': "x' + alert(1) + '",
+  'js-comilla-doble': 'x" + alert(1) + "',
+  'js-plantilla': 'a${alert(1)}b',
+  'jsx-texto': '{alert(1)}',
+  'jsx-atributo': 'x" y="1',
+  'js-comentario-bloque': '*/alert(1)/*',
+  'js-comentario-linea': 'a\nalert(1)',
+  'js-regex': '1/,alert(1),/x',
+  'js-nombre': 'a;alert(1);b',
+  'css-comentario': '*/ body{display:none} /*'
+};
+/** Un valor inventado que cabe en todos los lugares (en una clave, sin espacios). */
+const ficticio = (k, lugares) => (lugares.includes('js-nombre') ? 'ValorFicticio' + k : 'Valor Ficticio ' + k);
+/** El texto con cada marca cambiada por `valor(k)`, SIN validar (lo que traería un archivo trucado). */
+const poner = (texto, valor) => String(texto).replace(RE_MARCA, (_, k) => valor(k));
+
+let babel = null;
+let sinBabel = '';
+before(async () => {
+  try { babel = await cargarBabel(); } catch (e) { sinBabel = e.message; }
+});
+const conBabel = (t) => {
+  if (babel) return true;
+  if (process.env.CI) assert.fail('En CI hace falta Babel 7.25.0 para derivar los contextos: ' + sinBabel);
+  t.skip('sin Babel 7.25.0 (' + sinBabel + '): fuera de CI se salta');
+  return false;
+};
+
+describe('los 7 programas publicados (assets/facturacion/<id>/)', () => {
+  test('cada contexto tiene su valor hostil', () => assert.deepEqual(Object.keys(HOSTIL).sort(), Object.keys(CONTEXTOS).sort()));
+  for (const g of GENERADORES) {
+    const r = rutasPublicadas(g.id);
+    const datos = () => {
+      const p = leer(r.programa);
+      const e = leer(r.estilos);
+      const tabla = leerTablaMarcas(leer(r.marcas), g.id);
+      const lugares = (k) => [...new Set([...(tabla.programa.marcas[k] || []), ...(tabla.estilos.marcas[k] || [])])];
+      return { p, e, tabla, lugares };
+    };
+    test(g.id + ': app.jsx, estilos.css y marcas.json, con marcas, su firma y sin nada con forma de dato', () => {
+      assert.ok(existsSync(join(RAIZ, r.programa)) && existsSync(join(RAIZ, r.estilos)) && existsSync(join(RAIZ, r.marcas)), 'faltan los archivos de ' + g.id);
+      const { p, e, tabla } = datos();
+      assert.ok(clavesDeMarcas(p).length >= 3, 'el programa de ' + g.id + ' debe traer sus datos como marcas');
+      assert.deepEqual(generadoresPorFirma(p), [g.id], 'el programa publicado se reconoce por su firma');
+      assert.match(p, /ReactDOM\.createRoot\(document\.getElementById\('root'\)\)\.render\(<App\/>\);\s*$/, 'termina montando la app');
+      assert.doesNotMatch(p, /window\.APP_DATA\s*=/, 'los DATOS no van en el programa');
+      assert.doesNotMatch(p, /<\/script/i, 'un «</script» cortaría el bloque');
+      const forma = [...literalesPorForma(p), ...literalesPorForma(e), ...literalesPorForma(leer(r.marcas))];
+      assert.deepEqual(forma, [], `${g.id}: textos con forma de dato:\n` + forma.map((x) => `  ${x.linea}:${x.columna} ${x.tipo} «${x.muestra}»`).join('\n'));
+      assert.doesNotMatch(e, /<\/?style/i, 'estilos.css lleva solo el CSS');
+      // La tabla es la de ESTOS archivos y nombra exactamente sus marcas; cada marca con su tipo.
+      assert.equal(tabla.programa.sha256, sha(p), 'marcas.json no es la del app.jsx publicado: vuelva a correr scripts/facturacion-programa.mjs');
+      assert.equal(tabla.estilos.sha256, sha(e), 'marcas.json no es la del estilos.css publicado');
+      assert.deepEqual(Object.keys(tabla.programa.marcas).sort(), clavesDeMarcas(p).sort());
+      assert.deepEqual(Object.keys(tabla.estilos.marcas).sort(), clavesDeMarcas(e).sort());
+      const todas = [...new Set([...clavesDeMarcas(p), ...clavesDeMarcas(e)])].sort();
+      assert.deepEqual(Object.keys(tabla.tipos).sort(), todas, 'cada marca con su tipo');
+      // 99 §240 r3: marcas.json guarda el último número usado; el script nunca vuelve a dar uno igual o menor.
+      const ultima = JSON.parse(leer(r.marcas)).ultima;
+      assert.match(String(ultima), /^\d{2,3}$/, 'marcas.json guarda la «ultima» marca usada');
+      assert.ok(todas.every((k) => Number(k) <= Number(ultima)), 'ninguna marca pasa de la «ultima»');
+      assert.ok(Object.values(tabla.tipos).every((t) => TIPOS_MARCA.includes(t)));
+      assert.ok(Object.values(tabla.tipos).includes('acta'), g.id + ': los textos de actas anteriores también van como marcas');
+    });
+    test(g.id + ': el contexto de cada marca, VUELTO A DERIVAR, es el de marcas.json (estilos: tokensCss; programa: Babel 7.25.0)', (t) => {
+      const { p, e, tabla } = datos();
+      assert.deepEqual(contextosCss(e), tabla.estilos.marcas);
+      if (!conBabel(t)) return;
+      assert.deepEqual(contextosJs(p, babel.parsear(p)), tabla.programa.marcas);
+    });
+    test(g.id + ': cada marca, con un valor hostil de CADA lugar donde va, no abre y la carga lo niega', async () => {
+      const { p, e, tabla, lugares } = datos();
+      const claves = [...new Set([...clavesDeMarcas(p), ...clavesDeMarcas(e)])];
+      const fic = Object.fromEntries(claves.map((k) => [k, ficticio(k, lugares(k))]));
+      assert.doesNotThrow(() => { restaurarPrograma(p, fic, tabla.programa.marcas); restaurarPrograma(e, fic, tabla.estilos.marcas); }, 'control: con valores inventados se arma');
+      const html = (prog, est) => `<!DOCTYPE html><html><head><style>${est}</style></head><body><div id="root"></div>`
+        + `<script id="app-data">window.APP_DATA = { ${g.claves.map((c) => c + ': []').join(', ')} };</script>`
+        + `<script type="text/babel" id="app-code">${prog}</script></body></html>`;
+      const cargar = (h) => prepararCarga({ html: h, nombre: 'Generador_Ficticio.html', bytes: new TextEncoder().encode(h), idElegido: g.id, publicado: { programa: p, estilos: e, tabla } });
+      const bien = await cargar(html(poner(p, (k) => fic[k]), poner(e, (k) => fic[k])));
+      assert.equal(bien.programa.igual, true, 'control: el archivo inventado se carga como «igual»');
+      for (const k of claves) {
+        for (const c of lugares(k)) {
+          const h = HOSTIL[c];
+          assert.throws(() => { restaurarPrograma(p, { ...fic, [k]: h }, tabla.programa.marcas); restaurarPrograma(e, { ...fic, [k]: h }, tabla.estilos.marcas); }, ErrorPrograma, `${g.id} marca ${k} (${c}) abre`);
+          const valor = (kk) => (kk === k ? h : fic[kk]);
+          await assert.rejects(cargar(html(poner(p, valor), poner(e, valor))), ErrorCarga, `${g.id} marca ${k} (${c}): la carga lo acepta`);
+        }
+      }
+    });
+    test(g.id + ': defensa por tokens: con valores inventados, igual forma; con uno hostil por lugar, distinta', (t) => {
+      const { p, e, tabla, lugares } = datos();
+      const claves = [...new Set([...clavesDeMarcas(p), ...clavesDeMarcas(e)])];
+      const fic = Object.fromEntries(claves.map((k) => [k, ficticio(k, lugares(k))]));
+      for (const k of clavesDeMarcas(e)) assert.equal(mismaFormaCss(e, poner(e, (kk) => (kk === k ? HOSTIL['css-comentario'] : fic[kk]))), false, `${g.id} estilos marca ${k}`);
+      assert.equal(mismaFormaCss(e, poner(e, (k) => fic[k])), true);
+      if (!conBabel(t)) return;
+      const memo = new Map();
+      const parsear = (c) => { if (!memo.has(c)) memo.set(c, babel.parsear(c)); return memo.get(c); };
+      assert.equal(mismaFormaJs(parsear, p, poner(p, (k) => fic[k])), true, 'control');
+      // Por cada lugar presente en el programa, la primera marca que va ahí (y la comilla real si es un atributo JSX).
+      const vistos = new Set();
+      for (const k of clavesDeMarcas(p)) {
+        for (const c of tabla.programa.marcas[k]) {
+          if (vistos.has(c)) continue;
+          vistos.add(c);
+          let h = HOSTIL[c];
+          if (c === 'jsx-atributo' && new RegExp(`='[^']*__SGM_DATO_${k}__`).test(p)) h = "x' y='1";
+          assert.equal(mismaFormaJs(parsear, p, poner(p, (kk) => (kk === k ? h : fic[kk]))), false, `${g.id} marca ${k} (${c})`);
+        }
+      }
+    });
+  }
+});
+
+describe('99 §240: dónde puede ir una marca en un programa (contextosJs con Babel 7.25.0)', () => {
+  const ctx = (codigo) => contextosJs(codigo, babel.parsear(codigo));
+  test('un nombre solo como clave o propiedad SIN corchetes de un objeto; nunca una variable, una función ni algo calculado', (t) => {
+    if (!conBabel(t)) return;
+    assert.deepEqual(ctx('const o = { __SGM_DATO_01__: 1 };\nconst a = o.__SGM_DATO_01__ + o?.__SGM_DATO_01__;'), { '01': ['js-nombre'] });
+    for (const malo of [
+      'const __SGM_DATO_01__ = 1;',
+      'f(__SGM_DATO_01__);',
+      'const o = { __SGM_DATO_01__ };',
+      'const a = o[__SGM_DATO_01__];',
+      'function __SGM_DATO_01__() {}',
+      'const o = { [__SGM_DATO_01__]: 1 };',
+      'const a = <__SGM_DATO_01__ />;'
+    ]) assert.throws(() => ctx(malo), ErrorContexto, malo);
+  });
+  test('cadenas, plantillas, texto y atributos JSX, comentarios y expresiones regulares, cada uno con su contexto', (t) => {
+    if (!conBabel(t)) return;
+    const c = ctx("const a = '__SGM_DATO_01__' + \"__SGM_DATO_02__\" + `x __SGM_DATO_03__ ${a}`;\n// __SGM_DATO_04__\n/* __SGM_DATO_05__ */\n"
+      + 'const r = /__SGM_DATO_06__/;\nconst j = <p title="__SGM_DATO_07__">__SGM_DATO_08__</p>;');
+    assert.deepEqual(c, {
+      '01': ['js-comilla-simple'], '02': ['js-comilla-doble'], '03': ['js-plantilla'], '04': ['js-comentario-linea'],
+      '05': ['js-comentario-bloque'], '06': ['js-regex'], '07': ['jsx-atributo'], '08': ['jsx-texto']
+    });
+  });
+});
+
+describe('pages/facturacion.html (la lista, con el marco de SGM)', () => {
+  const html = leer('pages', 'facturacion.html');
+  test('guardián de sesión, piel AQUA, su CSS y el módulo por import()', () => {
+    assert.match(html, /<script type="module" src="\.\.\/assets\/js\/auth\/page-guard\.js"><\/script>/);
+    assert.match(html, /aqua-shell\.js/);
+    assert.match(html, /\.\.\/assets\/css\/facturacion\.css/);
+    assert.match(html, /await import\('\.\.\/assets\/js\/ui\/facturacion\/app\.js'\)/);
+    assert.match(html, /Ejecución \/ Facturación/);
+  });
+  test('la pantalla bloquea a quien no es administrador ANTES de leer la base', () => {
+    const app = leer('assets', 'js', 'ui', 'facturacion', 'app.js');
+    const bloqueo = app.indexOf("rol !== 'admin'");
+    const repo = app.indexOf('crearRepositorioFacturacion()');
+    assert.ok(bloqueo > 0 && repo > bloqueo, 'el aviso al no admin va antes de crear el repositorio');
+    assert.doesNotMatch(app, /innerHTML/, 'nada de la base ni del archivo se pinta como HTML');
+  });
+});
+
+describe('pages/facturacion-generador.html (la página de UN generador)', () => {
+  const html = leer('pages', 'facturacion-generador.html');
+  test('sin el marco de SGM (ni AQUA ni el guardián en línea): solo las fuentes del original, #root y su módulo', () => {
+    assert.doesNotMatch(html, /aqua|page-guard|admin-guard/);
+    assert.ok(html.includes(`<link href="${FUENTES.replace(/&/g, '&amp;')}" rel="stylesheet">`) || html.includes(`<link href="${FUENTES}" rel="stylesheet">`), 'las mismas fuentes del original');
+    assert.match(html, /<div id="root"><\/div>/);
+    assert.match(html, /<script type="module" src="\.\.\/assets\/js\/ui\/facturacion\/generador\.js"><\/script>/);
+    assert.equal((html.match(/<script/g) || []).length, 1, 'ninguna librería se carga antes de comprobar la sesión');
+  });
+  test('el módulo exige administrador, comprueba la huella y monta con las librerías del original', () => {
+    const js = leer('assets', 'js', 'ui', 'facturacion', 'generador.js');
+    assert.match(js, /ensureSession\(\{ requireAdmin: true \}\)/);
+    assert.ok(js.indexOf('ensureSession({') < js.indexOf('generadorPorId(id)'), 'primero la sesión (muestra la página), después el id');
+    assert.match(js, /huellaSha256\(vigente\.datos\) !== vigente\.huella/);
+    assert.match(js, /estadoProgramaVigente\(programa, vigente, tabla\.programa\.marcas\)/, 'arma el programa (con la clase de cada marca) y lo compara con el del archivo cargado');
+    assert.match(js, /leerTablaMarcas\(marcas, gen\.id\)/, 'lee la tabla de marcas de ESE generador');
+    assert.match(js, /tablaCorresponde\(tabla, programa, estilos\)/, 'y comprueba que sea la de ese programa y esos estilos');
+    assert.match(js, /mismaFormaCss\(estilos, original\.estilos\)/, 'defensa por tokens de los estilos');
+    assert.match(js, /montarGenerador\(\{[^}]*publicado: programa \}\)/, 'pasa el publicado para la defensa por tokens del programa');
+    assert.match(js, /estado\.estado === 'distinto'[\s\S]{0,40}avisar\(/, 'avisa si el programa que corre no es el del archivo');
+    assert.match(js, /restaurarPrograma\(estilos, extra, tabla\.estilos\.marcas\)/);
+    assert.match(js, /delete datos\.__extra/);
+    assert.match(js, /borrarAlmacenLocal\(almacen\(\), gen\.id\);\s*window\.addEventListener\('pagehide'/, 'borra el localStorage del programa al abrir y al cerrar');
+    assert.ok(js.indexOf('borrarAlmacenLocal(almacen(), gen.id)') < js.indexOf('await montarGenerador('), 'antes de montar');
+    const m = leer('assets', 'js', 'ui', 'facturacion', 'montaje.js');
+    assert.match(m, /for \(const src of CDN_GENERADOR\) await cargarScript\(src, doc, SRI_GENERADOR\[src\]\)/);
+    assert.match(m, /s\.integrity = integridad; s\.crossOrigin = 'anonymous';/, 'cada librería con su huella SRI');
+    assert.match(m, /s\.type = 'text\/babel';\s*s\.id = 'app-code';/);
+    assert.match(m, /win\.Babel\.transformScriptTags\(\);/);
+    assert.ok(m.indexOf('win.APP_DATA = appData') < m.indexOf('for (const src of CDN_GENERADOR)'), 'APP_DATA antes de las librerías');
+    const forma = m.indexOf('mismaFormaJs(parsearConBabel(win.Babel), publicado, programa)');
+    assert.ok(forma > m.indexOf('for (const src of CDN_GENERADOR)') && forma < m.indexOf('win.Babel.transformScriptTags();'), 'la defensa por tokens, con el Babel de la página, ANTES de compilar');
+  });
+  test('las librerías son las de los originales (mismas versiones y orden)', () => {
+    assert.deepEqual(CDN_GENERADOR.map((u) => u.split('/libs/')[1].split('/').slice(0, 2).join('@')), [
+      'react@18.3.1', 'react-dom@18.3.1', 'babel-standalone@7.25.0', 'jszip@3.10.1', 'xlsx@0.18.5'
+    ]);
+  });
+});
+
+describe('menú, reglas y publicación', () => {
+  test('«Facturación» en Ejecución, solo para administradores (sb-admin), con su comentario 99 §240', () => {
+    const shell = leer('assets', 'js', 'aqua-shell.js');
+    const ejec = shell.slice(shell.indexOf('<div class="sb-group-title">Ejecución</div>'), shell.indexOf('<div class="sb-group-title">Análisis</div>'));
+    assert.match(ejec, /<a href="\$\{u\('pages\/facturacion\.html'\)\}" class="sb-item sb-admin" data-key="facturacion">/);
+    assert.match(ejec, /99 §240/);
+  });
+  test('firestore.rules: bloque propio, solo admin con perfil, nada se borra, versiones inmutables', () => {
+    const r = leer('firestore.rules');
+    const i = r.indexOf('match /facturacion_generadores/{id}');
+    assert.ok(i > 0);
+    const bloque = r.slice(r.lastIndexOf('// Facturación · generadores', i), r.indexOf('// ── Rastro de actividad del visitante', i));
+    assert.match(bloque, /99 §240/);
+    assert.match(bloque, /function facAdmin\(\) \{ return hasProfile\(\) && isAdmin\(\); \}/);
+    assert.match(bloque, /hashing\.sha256\(d\.datos\)\.toHexString\(\)\.lower\(\) == d\.huella/);
+    assert.equal((bloque.match(/allow delete: if false;/g) || []).length, 1);
+    assert.match(bloque, /allow update, delete: if false;/);
+    assert.doesNotMatch(bloque, /allow (read|write)/, 'cada operación con su regla');
+  });
+  test('Pages publica pages/ y assets/ enteros (no hace falta tocar pages.yml)', () => {
+    const y = leer('.github', 'workflows', 'pages.yml');
+    assert.match(y, /cp -R index\.html home\.html pages admin assets /);
+  });
+});
