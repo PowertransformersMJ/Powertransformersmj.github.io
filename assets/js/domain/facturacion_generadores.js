@@ -23,7 +23,8 @@
 //     programa) y su clase de caracteres: ver domain/facturacion_marcas.js y assets/facturacion/<id>/marcas.json.
 //   · Los DATOS (window.APP_DATA: catálogo y precios, transformadores y OT, plantillas Word…) y los valores de las
 //     marcas (en APP_DATA.__extra, clave NN → texto) viven SOLO en Firestore: facturacion_generadores/{id}, que solo
-//     leen y escriben administradores con perfil (firestore.rules, bloque «Facturación»).
+//     leen y escriben administradores con perfil (firestore.rules, bloque «Facturación»). Excepción decidida por el
+//     Ingeniero: los datos del contrato que Aceite recuerda en el navegador del administrador (99 §240.10).
 //   · Al abrir un generador, la página pone las marcas de vuelta con los datos de Firestore ANTES de compilar: el
 //     programa que corre es, letra por letra, el del archivo original (fidelidad del acta).
 //   · Lo que SÍ queda escrito en los archivos publicados, a propósito (99 §240; la misma lista está en la cabecera de
@@ -72,14 +73,15 @@ export const SRI_GENERADOR = Object.freeze({
   [CDN_GENERADOR[4]]: 'sha512-r22gChDnGvBylk90+2e/ycr3RVrDi8DIOkIGNhJlKfuyQM4tIRAI062MaV8sfjQKYVGjOBaZBOA87z+IhZE9DA=='
 });
 
-const g = (o) => Object.freeze({ ...o, firma: Object.freeze(o.firma), claves: Object.freeze(o.claves), almacenLocal: Object.freeze(o.almacenLocal || []), nota: o.nota || '' });
+const g = (o) => Object.freeze({ ...o, firma: Object.freeze(o.firma), claves: Object.freeze(o.claves), almacenLocal: Object.freeze(o.almacenLocal || []), recuerda: o.recuerda === true, nota: o.nota || '' });
 
 /**
  * Los 7 generadores. `firma`: textos (públicos: número de contrato y contratista) que el programa del archivo
  * original debe traer TODOS para reconocerlo. `claves`: lo que su APP_DATA debe traer. `archivo`: su nombre en el
  * repo de origen (solo orientativo: se reconoce por el contenido, no por el nombre). `almacenLocal`: las claves que su
- * programa escribe en el localStorage del navegador (SGM las borra al abrirlo y al cerrarlo: ver
- * `borrarAlmacenLocal`). `nota`: lo que la pantalla le dice al administrador sobre ese generador.
+ * programa escribe en el localStorage del navegador; con esa clave propia, SGM las borra al abrirlo y al cerrarlo
+ * (`borrarAlmacenLocal`). `recuerda`: si SGM le deja recordar eso de una vez a otra, atado a los datos del contrato y
+ * al programa (`domain/facturacion_recuerdo.js`, 99 §240.10). `nota`: lo que la pantalla le dice al administrador sobre ese generador.
  */
 export const GENERADORES = Object.freeze([
   g({
@@ -123,18 +125,23 @@ export const GENERADORES = Object.freeze([
     servicio: 'Toma de muestras y ensayos de aceite', archivo: 'Generador_Acta_Analisis_Aceite_AFINIA.html',
     firma: ["contrato: '4125000086'", 'Toma de muestras y ensayos de aceites dieléctricos'],
     claves: ['catalogo', 'ots', 'tpts', 'subestacionesCatalogo', 'templateB64'],
-    // Su programa «recuerda» los datos del contrato (NIT, pedido, firmante y su cédula…) en el navegador. En SGM eso
-    // sería una copia de datos privados fuera de Firestore: se borra al abrir y al cerrar el generador.
+    // Su programa «recuerda» en el navegador los datos del contrato del paso 3 (NIT, pedido, firmante y su cédula…):
+    // los escribe TODOS apenas se abre, los cambie o no. Antes SGM los borraba al abrir y al cerrar (99 §240.4); el
+    // Ingeniero decidió que los recuerde (99 §240.10). SGM los ata a los datos del contrato y al programa: un original
+    // con otros datos del contrato arranca con los del archivo; uno que solo trae OT nuevas, no.
     almacenLocal: ['actaAnalisisAceite.contrato.v2'],
-    nota: 'Los datos del contrato que cambie en el paso 3 valen solo mientras el generador está abierto: al cerrarlo se olvidan y la próxima vez salen los de los datos cargados. Para cambiarlos de forma permanente, corríjalos en su archivo original y vuelva a cargarlo.'
+    recuerda: true,
+    nota: 'Los datos del contrato del paso 3 quedan guardados en este navegador desde que abre el generador (aunque no los cambie, y también después de cerrar sesión) y salen así en la próxima acta. Si carga en Facturación un original con otros datos del contrato u otros textos fijos del acta, o si cambia el programa del generador, arranca con los del archivo; si el original solo trae transformadores u OT nuevas, lo recordado se mantiene. Un dato que deje vacío vuelve a salir con el del archivo.'
   })
 ]);
 
 export const IDS_GENERADORES = Object.freeze(GENERADORES.map((x) => x.id));
 
 /**
- * Borra de `almacen` (el localStorage del navegador) lo que el programa de un generador guarda ahí (o lo de los 7, sin
- * `id`). Nunca lanza: un navegador sin almacén o que lo niega no debe impedir abrir ni cerrar nada.
+ * Borra de `almacen` (el localStorage del navegador) lo que el programa de un generador guarda ahí con su clave propia
+ * (o lo de los 7, sin `id`). Lo que Aceite recuerda (`domain/facturacion_recuerdo.js`, 99 §240.10) no se toca: va en
+ * otras claves. Nunca lanza: un navegador sin almacén o que lo niega no debe impedir abrir
+ * ni cerrar nada.
  */
 export function borrarAlmacenLocal(almacen, id) {
   const gens = id ? GENERADORES.filter((x) => x.id === id) : GENERADORES;

@@ -9,6 +9,8 @@ import {
   GENERADORES, generadorPorId, IDS_GENERADORES, restaurarPrograma, valorSeguro, clavesDeMarcas, literalesPorForma,
   NUMEROS_TECNICOS, FECHAS_DE_NOTAS, ErrorPrograma, marca, rutasPublicadas, CDN_GENERADOR, SRI_GENERADOR, borrarAlmacenLocal, nombreGenerador
 } from '../assets/js/domain/facturacion_generadores.js';
+import * as dominioGeneradores from '../assets/js/domain/facturacion_generadores.js';
+import { recordarPorDatos, huellaDelRecuerdo, olvidarNoRecordados, PREFIJO_RECUERDO, ORIGINAL } from '../assets/js/domain/facturacion_recuerdo.js';
 import {
   extraerBloques, leerBloqueDatos, extraerDatosPrograma, extraerDatosGenerador, reconocerGenerador, generadoresPorFirma,
   prepararCarga, huellaSha256, resumenDatos, unirEstilos, ErrorCarga, TOPE_DATOS_BYTES, estadoProgramaVigente, tablaCorresponde,
@@ -74,12 +76,202 @@ describe('catálogo de los 7 generadores', () => {
     assert.deepEqual(borradas, ['actaAnalisisAceite.contrato.v2', 'actaAnalisisAceite.contrato.v2']);
     borrarAlmacenLocal(null);
     borrarAlmacenLocal({ removeItem: () => { throw new Error('bloqueado'); } });
-    assert.ok(generadorPorId('aceite-cidet-cdm').nota.length > 20, 'la pantalla avisa que los datos del contrato no se recuerdan');
+    const nota = generadorPorId('aceite-cidet-cdm').nota;
+    assert.match(nota, /quedan guardados en este navegador desde que abre el generador/, 'dice que se guardan al abrir, aunque no se cambien');
+    assert.match(nota, /después de cerrar sesión/, 'y que siguen tras cerrar sesión');
+    assert.match(nota, /original con otros datos del contrato u otros textos fijos del acta, o si cambia el programa del generador, arranca con los del archivo/);
+    assert.match(nota, /solo trae transformadores u OT nuevas, lo recordado se mantiene/);
+    assert.match(nota, /dato que deje vacío vuelve a salir con el del archivo/);
   });
   test('cada firma reconoce a UNO solo (un programa con la firma de dos no se reconoce)', () => {
     for (const g of GENERADORES) assert.deepEqual(generadoresPorFirma('// ' + g.firma.join('\n// ')), [g.id]);
     const dos = GENERADORES[0].firma.join(' ') + GENERADORES[1].firma.join(' ');
     assert.equal(reconocerGenerador(dos), null);
+  });
+});
+
+// 99 §240.10: Aceite RECUERDA los datos del contrato del paso 3 (decisión del Ingeniero), atados a los datos del contrato
+// (las marcas) y al programa publicado.
+describe('lo que un generador recuerda en el navegador (99 §240.10)', () => {
+  const ACEITE = generadorPorId('aceite-cidet-cdm');
+  const APPLUS = generadorPorId('applus');
+  const CLAVE = 'actaAnalisisAceite.contrato.v2';
+  // Huellas NO periódicas (sus 16 primeras cifras no son las últimas): así queda fijado qué cifras van en la clave.
+  const h = (s) => createHash('sha256').update(s).digest('hex');
+  const H1 = h('datos 1');
+  const H2 = h('datos 2');
+  const H3 = h('datos 3');
+  const deDatos = (huella, id = ACEITE.id, clave = CLAVE) => `${PREFIJO_RECUERDO}${id}.${huella.slice(0, 16)}.${clave}`;
+  // Un «Storage» de mentira como el del navegador: TODOS sus métodos y `length` en el prototipo; en la instancia, solo
+  // el almacén. Dos páginas abiertas comparten el MISMO almacén (`mapa`), cada una con SU prototipo (cada ventana el suyo).
+  const nuevoProto = () => ({
+    getItem(k) { return this.mapa.has(String(k)) ? this.mapa.get(String(k)) : null; },
+    setItem(k, v) { this.mapa.set(String(k), String(v)); },
+    removeItem(k) { this.mapa.delete(String(k)); },
+    key(i) { return [...this.mapa.keys()][i] ?? null; },
+    get length() { return this.mapa.size; }
+  });
+  const nuevoAlmacen = (proto, mapa = new Map()) => Object.assign(Object.create(proto), { mapa });
+  /** Otra apertura del generador: página nueva (prototipo nuevo) sobre el MISMO almacén. */
+  const abrir = (mapa, huella, gen = ACEITE) => {
+    const proto = nuevoProto();
+    const almacen = nuevoAlmacen(proto, mapa);
+    return { almacen, proto, desviado: recordarPorDatos({ almacen, proto, gen, huella }) };
+  };
+
+  test('solo Aceite recuerda; en todos «recuerda» es booleano', () => {
+    assert.deepEqual(GENERADORES.filter((g) => g.recuerda === true).map((g) => g.id), [ACEITE.id]);
+    for (const g of GENERADORES) assert.equal(typeof g.recuerda, 'boolean', g.id);
+  });
+
+  test('G-006 (3): lo nuevo vive en un archivo NUEVO; el catálogo publicado no gana exportaciones', () => {
+    for (const n of ['recordarPorDatos', 'recordarPorVersion', 'huellaDelRecuerdo', 'olvidarNoRecordados', 'limpiarRecuerdo',
+      'PREFIJO_RECUERDO', 'clavesConPrefijo']) {
+      assert.equal(n in dominioGeneradores, false, n);
+    }
+  });
+
+  test('huellaDelRecuerdo depende de los valores de las marcas y del programa; no del orden de las claves', async () => {
+    const base = await huellaDelRecuerdo({ '01': 'uno', '02': 'dos' }, 'programa');
+    assert.match(base, /^[0-9a-f]{64}$/);
+    assert.equal(await huellaDelRecuerdo({ '02': 'dos', '01': 'uno' }, 'programa'), base, 'el orden de las claves no importa');
+    assert.notEqual(await huellaDelRecuerdo({ '01': 'uno', '02': 'otro' }, 'programa'), base, 'otro dato del contrato: otra huella');
+    assert.notEqual(await huellaDelRecuerdo({ '01': 'uno', '02': 'dos', '03': 'tres' }, 'programa'), base);
+    assert.notEqual(await huellaDelRecuerdo({ '01': 'uno', '02': 'dos' }, 'programa corregido'), base, 'otro programa: otra huella');
+    assert.notEqual(await huellaDelRecuerdo({ '01': 'uno', '02': 'dos"],["x' }, 'programa'),
+      await huellaDelRecuerdo({ '01': 'uno', '02': 'dos', x: '' }, 'programa'), 'sin choques por armar el texto');
+    assert.equal(await huellaDelRecuerdo(null, 'p'), await huellaDelRecuerdo({}, 'p'));
+  });
+
+  test('lo que el programa lee y escribe con su clave va a la de ESA huella; las demás claves y el sessionStorage, igual', () => {
+    const proto = nuevoProto();
+    const { removeItem } = proto;
+    const local = nuevoAlmacen(proto);
+    const sesion = nuevoAlmacen(proto);
+    local.mapa.set(CLAVE, '{"nit":"de antes"}');                    // la clave propia, si quedó de algo
+    local.mapa.set(deDatos(H1), '{"nit":"de otros datos"}');
+    local.mapa.set(deDatos(H2, ACEITE.id, 'actaAnalisisAceite.contrato.v1'), 'de una clave que el programa ya no usa');
+    local.mapa.set(deDatos(H1, 'applus', 'x'), 'de otro generador');
+    local.mapa.set('otra.clave', 'de otra página');
+    assert.equal(recordarPorDatos({ almacen: local, proto, gen: ACEITE, huella: H2 }), true);
+    assert.equal(proto.removeItem, removeItem, 'removeItem NO se desvía');
+    assert.equal(local.mapa.has(deDatos(H1)), false, 'lo de otra huella se borra');
+    assert.equal(local.mapa.has(deDatos(H2, ACEITE.id, 'actaAnalisisAceite.contrato.v1')), false, 'y lo de una clave que ya no se usa, aunque sea de esta huella');
+    assert.equal(local.mapa.get(deDatos(H1, 'applus', 'x')), 'de otro generador', 'lo de otro generador no se toca');
+    assert.equal(local.getItem(CLAVE), null, 'ni la clave propia ni otra huella se cuelan: arranca con los datos cargados');
+    local.setItem(CLAVE, '{"nit":"cambiado"}');
+    assert.equal(local.mapa.get(deDatos(H2)), '{"nit":"cambiado"}', 'con las 16 PRIMERAS cifras de la huella');
+    assert.equal(local.mapa.get(CLAVE), '{"nit":"de antes"}', 'la clave propia no se escribe');
+    assert.equal(local.getItem(CLAVE), '{"nit":"cambiado"}');
+    assert.equal(local.getItem('otra.clave'), 'de otra página');
+    local.setItem('otra.clave', 'x');
+    assert.equal(local.mapa.get('otra.clave'), 'x');
+    sesion.setItem(CLAVE, 'de la sesión');
+    assert.equal(sesion.mapa.get(CLAVE), 'de la sesión', 'otro almacén (sessionStorage) no se desvía');
+    assert.equal(sesion.getItem(CLAVE), 'de la sesión');
+    // Al cerrar, SGM borra la clave propia… y lo recordado se queda (por el removeItem DEL PROTOTIPO, como en el navegador).
+    borrarAlmacenLocal(local, ACEITE.id);
+    borrarAlmacenLocal(local);
+    assert.equal(local.mapa.has(CLAVE), false);
+    assert.equal(local.mapa.get(deDatos(H2)), '{"nit":"cambiado"}');
+  });
+
+  test('con la MISMA huella lo recuerda; con otra (otros datos del contrato u otro programa), arranca con los del archivo', () => {
+    const mapa = new Map();
+    abrir(mapa, H1).almacen.setItem(CLAVE, 'firmante cambiado');
+    assert.equal(abrir(mapa, H1).almacen.getItem(CLAVE), 'firmante cambiado', 'misma huella: lo recuerda');
+    assert.equal(abrir(mapa, H2).almacen.getItem(CLAVE), null, 'otra huella: arranca con los del archivo');
+    assert.equal(mapa.has(deDatos(H1)), false, 'y lo de la huella vieja se borra');
+  });
+
+  test('cargar un original que solo trae OT nuevas NO olvida (la huella no mira las listas)', async () => {
+    const extra = { '02': 'C.C. inventada', '03': 'Firmante inventado' };
+    const programa = 'const CONTRATO_DEFAULT = { firmanteCC: "__SGM_DATO_02__" };';
+    const mapa = new Map();
+    abrir(mapa, await huellaDelRecuerdo(extra, programa)).almacen.setItem(CLAVE, 'firmante cambiado');
+    // Un original con otras OT y otros transformadores: APP_DATA cambia (y su huella de datos), las marcas no.
+    assert.equal(abrir(mapa, await huellaDelRecuerdo({ ...extra }, programa)).almacen.getItem(CLAVE), 'firmante cambiado');
+    // Un original con OTRO firmante: arranca con el del archivo.
+    assert.equal(abrir(mapa, await huellaDelRecuerdo({ ...extra, '03': 'Otro firmante' }, programa)).almacen.getItem(CLAVE), null);
+  });
+
+  test('una pestaña que sigue abierta con los datos viejos no tapa lo de los nuevos', () => {
+    const mapa = new Map();
+    const vieja = abrir(mapa, H1).almacen;
+    const nueva = abrir(mapa, H2).almacen;
+    nueva.setItem(CLAVE, 'de los datos nuevos');
+    vieja.setItem(CLAVE, 'escrito después en la pestaña vieja');
+    assert.equal(nueva.getItem(CLAVE), 'de los datos nuevos');
+    assert.equal(abrir(mapa, H2).almacen.getItem(CLAVE), 'de los datos nuevos', 'la próxima apertura tampoco ve lo de la vieja');
+    assert.equal(mapa.has(deDatos(H1)), false, 'y lo de la vieja se borra al abrir');
+  });
+
+  test('desviar dos veces no desvía sobre lo desviado: guarda SIEMPRE la función original', () => {
+    const proto = nuevoProto();
+    const { getItem, setItem } = proto;
+    const local = nuevoAlmacen(proto);
+    recordarPorDatos({ almacen: local, proto, gen: ACEITE, huella: H1 });
+    recordarPorDatos({ almacen: local, proto, gen: ACEITE, huella: H2 });
+    assert.equal(proto.getItem[ORIGINAL], getItem, 'la de getItem es la original, no la primera envoltura');
+    assert.equal(proto.setItem[ORIGINAL], setItem);
+    local.setItem(CLAVE, 'x');
+    assert.deepEqual([...local.mapa.keys()], [deDatos(H2)]);
+  });
+
+  test('NO desvía (y olvida, como antes) si el generador no recuerda o viene de un catálogo viejo, sin almacén, con huella ilegible o si el navegador no deja; nunca lanza', () => {
+    const proto = nuevoProto();
+    const { getItem, setItem } = proto;
+    const local = nuevoAlmacen(proto);
+    assert.equal(recordarPorDatos({ almacen: local, proto, gen: APPLUS, huella: H1 }), false);
+    const { recuerda: _r, ...aceiteViejo } = ACEITE;               // el catálogo de antes, en la caché: sin «recuerda»
+    for (const gen of [aceiteViejo, { ...ACEITE, recuerda: 'sí' }, { ...ACEITE, recuerda: 1 }, { ...ACEITE, almacenLocal: [] }, null]) {
+      assert.equal(recordarPorDatos({ almacen: local, proto, gen, huella: H1 }), false, JSON.stringify(gen && gen.recuerda));
+    }
+    assert.equal(recordarPorDatos({ almacen: null, proto, gen: ACEITE, huella: H1 }), false);
+    assert.equal(recordarPorDatos({ almacen: local, proto: null, gen: ACEITE, huella: H1 }), false);
+    assert.equal(recordarPorDatos(), false);
+    for (const malo of ['abc', H1.toUpperCase(), H1 + '0', '', null, undefined, 123]) {
+      assert.equal(recordarPorDatos({ almacen: local, proto, gen: ACEITE, huella: malo }), false, String(malo));
+    }
+    assert.equal(proto.getItem, getItem);
+    assert.equal(proto.setItem, setItem);
+    // El navegador no deja cambiar el prototipo: no queda nada a medias.
+    const congelado = Object.freeze(nuevoProto());
+    assert.equal(recordarPorDatos({ almacen: nuevoAlmacen(congelado), proto: congelado, gen: ACEITE, huella: H1 }), false);
+    // Deja cambiar getItem pero no setItem: getItem vuelve a como estaba.
+    const medio = nuevoProto();
+    const getMedio = medio.getItem;
+    Object.defineProperty(medio, 'setItem', { value: medio.setItem, writable: false });
+    assert.equal(recordarPorDatos({ almacen: nuevoAlmacen(medio), proto: medio, gen: ACEITE, huella: H1 }), false);
+    assert.equal(medio.getItem, getMedio, 'no queda leyendo de una clave y escribiendo en otra');
+    // Un almacén que lanza al recorrerlo no impide desviar.
+    const raro = nuevoProto();
+    Object.defineProperty(raro, 'key', { value() { throw new Error('bloqueado'); } });
+    assert.equal(recordarPorDatos({ almacen: nuevoAlmacen(raro), proto: raro, gen: ACEITE, huella: H1 }), true);
+  });
+
+  test('si un generador deja de recordar (recuerda: false), olvida todo lo suyo: al abrirlo y al entrar a Facturación', () => {
+    const mapa = new Map([[deDatos(H1), 'recordado'], [deDatos(H2), 'otro'], [deDatos(H1, 'applus', 'x'), 'de applus'],
+      [deDatos(H1, 'applus-otro', 'x'), 'de un id que empieza igual'], ['otra.clave', 'ajena']]);
+    const { almacen, proto, desviado } = abrir(mapa, H1, { ...ACEITE, recuerda: false });
+    assert.equal(desviado, false);
+    assert.equal(almacen.getItem(CLAVE), null);
+    assert.equal(proto.getItem[ORIGINAL], undefined, 'sin desvío');
+    assert.equal(mapa.has(deDatos(H1)) || mapa.has(deDatos(H2)), false, 'al abrirlo: todo lo de Aceite se va');
+    olvidarNoRecordados(nuevoAlmacen(nuevoProto(), mapa), GENERADORES);
+    assert.deepEqual([...mapa.keys()].sort(), [deDatos(H1, 'applus-otro', 'x'), 'otra.clave'].sort(), 'al entrar: lo de applus (no recuerda) se va');
+    // Lo de un generador que recuerda, o de uno sin «recuerda» (catálogo viejo), no se toca. Nunca lanza.
+    mapa.set(deDatos(H3), 'recordado de Aceite');
+    mapa.set(deDatos(H3, 'moto', 'x'), 'de moto');
+    const { recuerda: _r, ...motoViejo } = generadorPorId('moto');
+    olvidarNoRecordados(nuevoAlmacen(nuevoProto(), mapa), [ACEITE, motoViejo]);
+    assert.equal(mapa.get(deDatos(H3)), 'recordado de Aceite');
+    assert.equal(mapa.get(deDatos(H3, 'moto', 'x')), 'de moto');
+    olvidarNoRecordados(null, GENERADORES);
+    olvidarNoRecordados(nuevoAlmacen(nuevoProto(), mapa), null);
+    const pRaro = nuevoProto();
+    Object.defineProperty(pRaro, 'length', { get() { throw new Error('bloqueado'); } });
+    olvidarNoRecordados(nuevoAlmacen(pRaro), GENERADORES);
   });
 });
 

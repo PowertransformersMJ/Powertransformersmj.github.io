@@ -48,7 +48,7 @@ function archivosDelModulo() {
   recorrer(join(RAIZ, 'assets', 'facturacion'));
   recorrer(join(RAIZ, 'assets', 'js', 'ui', 'facturacion'));
   for (const f of ['assets/js/domain/facturacion_generadores.js', 'assets/js/domain/facturacion_carga.js', 'assets/js/domain/facturacion_marcas.js',
-    'assets/js/data/facturacion_generadores.js', 'assets/css/facturacion.css', 'pages/facturacion.html', 'pages/facturacion-generador.html',
+    'assets/js/domain/facturacion_recuerdo.js', 'assets/js/data/facturacion_generadores.js', 'assets/css/facturacion.css', 'pages/facturacion.html', 'pages/facturacion-generador.html',
     'scripts/facturacion-programa.mjs', 'scripts/facturacion-babel.mjs']) out.push(join(RAIZ, f));
   return out;
 }

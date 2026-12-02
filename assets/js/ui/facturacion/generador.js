@@ -13,14 +13,17 @@
 //   4. window.APP_DATA y, recién entonces, React, ReactDOM, Babel, JSZip y SheetJS (las mismas del original, con su
 //      huella SRI); ANTES de compilar, el programa restaurado debe tener la misma secuencia de tokens que el publicado
 //      con las marcas (montaje.js, con ese mismo Babel); si no, no abre y lo dice.
-// Lo que el programa guarda en el localStorage del navegador (Aceite: los datos del contrato) se borra antes de montar
-// y al cerrar la página: los datos viven solo en Firestore.
+// Lo que el programa guarda en el localStorage del navegador con su clave propia se borra antes de montar y al cerrar
+// la página. Aceite RECUERDA los datos del contrato del paso 3 (decisión del Ingeniero, 99 §240.10): sus
+// lecturas y escrituras van a una clave atada a los datos del contrato (las marcas) y al programa publicado
+// (`recordarPorDatos`): un original con otros datos del contrato arranca con los del archivo; uno con solo OT nuevas, no.
 // La página no lleva el marco de SGM: es la del generador, como el archivo original (se abre dentro de Facturación
 // en un marco propio, o sola en otra pestaña). Archivo NUEVO (L-102).
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { ensureSession } from '../../auth/session-guard.js';
 import { generadorPorId, nombreGenerador, rutasPublicadas, restaurarPrograma, borrarAlmacenLocal, ErrorPrograma } from '../../domain/facturacion_generadores.js';
+import { recordarPorDatos, huellaDelRecuerdo } from '../../domain/facturacion_recuerdo.js';
 import { huellaSha256, estadoProgramaVigente, tablaCorresponde, MSG_TABLA_DISTINTA } from '../../domain/facturacion_carga.js';
 import { leerTablaMarcas, mismaFormaCss } from '../../domain/facturacion_marcas.js';
 import { crearRepositorioFacturacion, ErrorFacturacion, MSG_SOLO_ADMIN, MSG_SIN_PERFIL } from '../../data/facturacion_generadores.js';
@@ -104,9 +107,13 @@ async function principal() {
       + '(pídaselo a Claude); si ya se publicaron, vuelva a cargar el archivo en Facturación.');
   }
 
-  // El localStorage del navegador no guarda datos del generador: los de Firestore mandan (y nada queda al cerrar).
+  // La clave propia del programa en el localStorage se borra al abrir y al cerrar. Si el generador recuerda (Aceite,
+  // 99 §240.10) y se pudo desviar, el programa no la usa: lo que lee y escribe va a la clave de la huella de los datos
+  // del contrato y del programa (lo recordado con otros datos no los tapa). Si no se pudo (sin almacén, catálogo viejo
+  // en caché, o el navegador no deja desviar), la usa mientras está abierto y se borra al cerrar: olvida, como antes.
   borrarAlmacenLocal(almacen(), gen.id);
   window.addEventListener('pagehide', () => borrarAlmacenLocal(almacen(), gen.id));
+  recordarPorDatos({ almacen: almacen(), proto: window.Storage && window.Storage.prototype, gen, huella: await huellaDelRecuerdo(extra, programa) });
 
   decir('Abriendo el generador…');
   await montarGenerador({ appData: datos, programa: original.programa, estilos: original.estilos, publicado: programa });

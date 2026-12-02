@@ -2,7 +2,7 @@
 // SGM · TRANSPOWER — FACTURACIÓN · las MARCAS CON CONTEXTO de los programas publicados (99 §240)
 // ──────────────────────────────────────────────────────────────────────────────
 // Cada dato que el programa de un generador traía escrito se publica como una marca `__SGM_DATO_NN__` y su valor vive
-// solo en Firestore (APP_DATA.__extra). Al abrir el generador, la marca se cambia por su valor ANTES de compilar.
+// solo en Firestore (APP_DATA.__extra; salvo la copia que Aceite recuerda en el navegador, 99 §240.10). Al abrir el generador, la marca se cambia por su valor ANTES de compilar.
 // Un valor no puede salirse del lugar donde va: cada marca tiene su CONTEXTO (en qué parte del programa está: una
 // cadena entre comillas simples, una plantilla «`», un texto JSX, un comentario, una expresión regular…) y cada
 // contexto tiene su propia CLASE de caracteres permitidos: la base (letras, cifras, espacio, «.», «,», «·», «-») MÁS
