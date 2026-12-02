@@ -14,12 +14,14 @@
 //     Se puede guardar otra vez el mismo archivo si lo único que cambió es su programa (así queda anotado cuál es).
 //   · Si no se pudo leer la lista (sin conexión), no se pinta «sin datos»: se dice que no se sabe, se desactiva todo y
 //     se ofrece «Reintentar». Si guardar falla, la vista previa se conserva, la lista se relee y se ofrece reintentar.
-//   · Lo que el programa de un generador deja en el localStorage del navegador se borra al entrar, al cerrar el
-//     generador y al salir (los datos viven solo en Firestore).
+//   · Lo que el programa de un generador deja en el localStorage del navegador con su clave propia se borra al entrar,
+//     al cerrar el generador y al salir. Lo que Aceite recuerda (99 §240.10) se queda: lo que ya no sirve lo borra el
+//     generador al abrirse, nunca esta pantalla según la lista (sin conexión, la lista llega vacía sin error).
 // Todo el texto que viene de la base o del archivo se pinta con textContent (nunca como HTML). Archivo NUEVO (L-102).
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { GENERADORES, generadorPorId, nombreGenerador, rutasPublicadas, borrarAlmacenLocal } from '../../domain/facturacion_generadores.js';
+import { olvidarNoRecordados } from '../../domain/facturacion_recuerdo.js';
 import { prepararCarga, estadoProgramaVigente, tablaCorresponde, MSG_TABLA_DISTINTA, ErrorCarga } from '../../domain/facturacion_carga.js';
 import { leerTablaMarcas } from '../../domain/facturacion_marcas.js';
 import { crearRepositorioFacturacion, ErrorFacturacion, MSG_SOLO_ADMIN, MSG_SIN_PERFIL } from '../../data/facturacion_generadores.js';
@@ -136,9 +138,11 @@ const CONFIRMAR_CIERRE = '¿Cerrar el generador? Se pierde el acta que esté lle
  * @param {object} [opciones.repo]  repositorio (pruebas); por defecto el de Firestore
  */
 export async function montarFacturacion(raiz, opciones = {}) {
-  // Lo que un generador dejó en este navegador (p. ej. si se cerró a la fuerza) no se queda aquí, sea quien sea el que
-  // entre (borrar no lee nada).
+  // Lo que un generador dejó en este navegador con su clave propia (p. ej. si se cerró a la fuerza) no se queda aquí,
+  // sea quien sea el que entre. Lo que Aceite recuerda (99 §240.10) sí se queda; lo de un generador que deje de
+  // recordar (`recuerda: false`), no.
   borrarAlmacenLocal(almacen());
+  olvidarNoRecordados(almacen(), GENERADORES);
   window.addEventListener('pagehide', () => borrarAlmacenLocal(almacen()));
   const sesion = await esperarSesion();
   raiz.textContent = '';

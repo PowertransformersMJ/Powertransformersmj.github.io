@@ -9,10 +9,10 @@
 //     él, fuera de CI, las partes que lo usan se saltan con un aviso; en CI (variable CI) fallan.
 import { test, describe, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { dirname, resolve, join } from 'node:path';
+import { dirname, resolve, join, posix } from 'node:path';
 import {
   GENERADORES, rutasPublicadas, clavesDeMarcas, literalesPorForma, CDN_GENERADOR, restaurarPrograma, ErrorPrograma, RE_MARCA
 } from '../assets/js/domain/facturacion_generadores.js';
@@ -57,6 +57,36 @@ const conBabel = (t) => {
 };
 
 describe('los 7 programas publicados (assets/facturacion/<id>/)', () => {
+  // 99 §240.10: lo que SGM borra o recuerda depende de que `almacenLocal` sean EXACTAMENTE las claves que el programa
+  // usa. Si un programa publicado cambia su clave (o empieza a guardar algo), esta prueba lo frena.
+  test('cada programa usa el almacén del navegador solo con getItem/setItem/removeItem y con las claves de su almacenLocal', () => {
+    for (const g of GENERADORES) {
+      const p = leer(rutasPublicadas(g.id).programa);
+      assert.doesNotMatch(p, /\bsessionStorage\b|\bindexedDB\b|document\.cookie|\bcaches\b\s*\./, g.id + ': otro almacén');
+      assert.doesNotMatch(p, /localStorage\s*\[|localStorage\s*\.\s*(?!(?:getItem|setItem|removeItem)\s*\()/, g.id + ': localStorage por propiedad');
+      assert.doesNotMatch(p, /(?:window|globalThis|self)\s*\.\s*localStorage|(?:window|globalThis|self)\s*\[|\bStorage\b/, g.id + ': localStorage por otro camino');
+      // Cada mención de localStorage es una llamada directa (sin «?.», alias ni desestructurar): si no, la cuenta no da.
+      const menciones = (p.match(/\blocalStorage\b/g) || []).length;
+      const llamadas = (p.match(/\blocalStorage\s*\.\s*(?:getItem|setItem|removeItem)\s*\(/g) || []).length;
+      assert.equal(menciones, llamadas, g.id + ': localStorage solo en llamadas directas');
+      // Un generador que recuerda no puede borrar con removeItem: SGM no lo desvía, y no borraría lo recordado.
+      if (g.recuerda) assert.doesNotMatch(p, /localStorage\s*\.\s*removeItem\s*\(/, g.id + ': removeItem en un generador que recuerda');
+      const usadas = new Set();
+      for (const m of p.matchAll(/localStorage\s*\.\s*(?:getItem|setItem|removeItem)\s*\(\s*([^,)]+?)\s*[,)]/g)) {
+        const arg = m[1];
+        const lit = /^'([^'\\]*)'$|^"([^"\\]*)"$/.exec(arg);
+        let clave = lit ? (lit[1] ?? lit[2]) : null;
+        if (!clave && /^[A-Za-z_$][\w$]*$/.test(arg)) {
+          const defs = [...p.matchAll(new RegExp(`\\bconst\\s+${arg}\\s*=\\s*(?:'([^'\\\\]*)'|"([^"\\\\]*)")\\s*;`, 'g'))];
+          assert.equal(defs.length, 1, `${g.id}: la clave ${arg} debe ser UNA constante de texto`);
+          clave = defs[0][1] ?? defs[0][2];
+        }
+        assert.ok(clave, `${g.id}: clave de localStorage que no se puede leer: ${arg}`);
+        usadas.add(clave);
+      }
+      assert.deepEqual([...usadas].sort(), [...g.almacenLocal].sort(), g.id + ': las claves que usa = su almacenLocal');
+    }
+  });
   test('cada contexto tiene su valor hostil', () => assert.deepEqual(Object.keys(HOSTIL).sort(), Object.keys(CONTEXTOS).sort()));
   for (const g of GENERADORES) {
     const r = rutasPublicadas(g.id);
@@ -324,6 +354,47 @@ describe('pages/facturacion.html (la lista, con el marco de SGM)', () => {
     assert.ok(bloqueo > 0 && repo > bloqueo, 'el aviso al no admin va antes de crear el repositorio');
     assert.doesNotMatch(app, /innerHTML/, 'nada de la base ni del archivo se pinta como HTML');
   });
+  test('99 §240.10: Facturación NUNCA borra lo recordado según la lista (sin conexión llega vacía sin error); solo lo de quien no recuerda', () => {
+    const app = leer('assets', 'js', 'ui', 'facturacion', 'app.js');
+    assert.match(app, /import \{ olvidarNoRecordados \} from '\.\.\/\.\.\/domain\/facturacion_recuerdo\.js';/);
+    assert.match(app, /borrarAlmacenLocal\(almacen\(\)\);\s*olvidarNoRecordados\(almacen\(\), GENERADORES\);/, 'al entrar, sin mirar la lista');
+    assert.equal(app.match(/olvidarNoRecordados\(/g).length, 1, 'una sola vez');
+    assert.doesNotMatch(app, /limpiarRecuerdo|recordarPorDatos|PREFIJO_RECUERDO|sgm\.facturacion\.recuerdo/, 'nada más toca lo recordado');
+  });
+  test('G-006 (3) y (5): entre archivos ya publicados de Facturación solo se importa por nombre lo que ya exportaban', () => {
+    // Estos archivos se sirven sin versión en la URL (10 min de caché en Pages): un import nombrado de algo NUEVO en un
+    // archivo ya publicado no enlaza mientras el viejo siga en caché, y la página se queda en «Cargando…» (99 §240.10,
+    // 1.ª revisión). Lista CONGELADA de lo que cada uno exportaba y ya se importa por nombre. Si hace falta algo nuevo:
+    // va en un archivo NUEVO o se importa por espacio de nombres (`import * as`); no se agrega aquí sin pensarlo.
+    const YA_PUBLICADO = {
+      'assets/js/domain/facturacion_generadores.js': ['CDN_GENERADOR', 'COL_FACTURACION', 'ErrorPrograma', 'GENERADORES', 'RE_MARCA',
+        'SRI_GENERADOR', 'SUB_VERSIONES', 'TOPE_VALOR', 'borrarAlmacenLocal', 'generadorPorId', 'marca', 'nombreGenerador',
+        'restaurarPrograma', 'rutasPublicadas', 'valorSeguro'],
+      'assets/js/domain/facturacion_recuerdo.js': ['huellaDelRecuerdo', 'olvidarNoRecordados', 'recordarPorDatos'],
+      'assets/js/domain/facturacion_carga.js': ['ErrorCarga', 'MSG_TABLA_DISTINTA', 'estadoProgramaVigente', 'huellaSha256', 'prepararCarga',
+        'tablaCorresponde'],
+      'assets/js/domain/facturacion_marcas.js': ['CONTEXTOS', 'RE_MARCA', 'TOPE_VALOR', 'claseDe', 'leerTablaMarcas', 'marca', 'mismaFormaCss',
+        'mismaFormaJs', 'parsearConBabel', 'unidadEn', 'valorSeguro'],
+      'assets/js/data/facturacion_generadores.js': ['ErrorFacturacion', 'MSG_SIN_PERFIL', 'MSG_SOLO_ADMIN', 'crearRepositorioFacturacion'],
+      'assets/js/ui/facturacion/montaje.js': ['MSG_FORMA_PROGRAMA', 'montarGenerador']
+    };
+    const carpetas = { 'assets/js/ui/facturacion': () => true, 'assets/js/domain': (f) => f.startsWith('facturacion_'), 'assets/js/data': (f) => f.startsWith('facturacion_') };
+    const archivos = Object.entries(carpetas).flatMap(([d, ok]) => readdirSync(join(RAIZ, d)).filter((f) => f.endsWith('.js') && ok(f)).map((f) => `${d}/${f}`));
+    let revisados = 0;
+    for (const f of archivos) {
+      const js = leer(f);
+      for (const m of js.matchAll(/import\s*\{([^}]*)\}\s*from\s*'([^']+)'/g)) {
+        const destino = posix.normalize(posix.join(posix.dirname(f), m[2]));
+        if (!archivos.includes(destino)) continue;
+        assert.ok(YA_PUBLICADO[destino], `${f} importa por nombre de ${destino}, que no está en la lista: agréguela con lo que ya exportaba`);
+        for (const n of m[1].split(',').map((x) => x.trim().split(/\s+as\s+/)[0]).filter(Boolean)) {
+          assert.ok(YA_PUBLICADO[destino].includes(n), `${f}: «${n}» de ${destino} es nuevo (G-006: archivo nuevo o import * as)`);
+          revisados++;
+        }
+      }
+    }
+    assert.ok(revisados >= 40, 'la prueba de verdad revisó los imports (' + revisados + ')');
+  });
 });
 
 describe('pages/facturacion-generador.html (la página de UN generador)', () => {
@@ -350,6 +421,17 @@ describe('pages/facturacion-generador.html (la página de UN generador)', () => 
     assert.match(js, /delete datos\.__extra/);
     assert.match(js, /borrarAlmacenLocal\(almacen\(\), gen\.id\);\s*window\.addEventListener\('pagehide'/, 'borra el localStorage del programa al abrir y al cerrar');
     assert.ok(js.indexOf('borrarAlmacenLocal(almacen(), gen.id)') < js.indexOf('await montarGenerador('), 'antes de montar');
+    // 99 §240.10: lo que recuerda un generador que recuerda (Aceite) va a la clave de ESTOS datos, desviado ANTES de
+    // montar (el programa lee lo recordado al arrancar) y DESPUÉS de borrar su clave propia; desde el archivo NUEVO
+    // (G-006 (3): un import nombrado de algo nuevo en un archivo ya publicado se rompe con la versión vieja en caché).
+    assert.match(js, /import \{ recordarPorDatos, huellaDelRecuerdo \} from '\.\.\/\.\.\/domain\/facturacion_recuerdo\.js';/);
+    // La huella de lo recordado: los valores de las marcas (extra) y el programa PUBLICADO (no las listas de APP_DATA).
+    assert.match(js, /recordarPorDatos\(\{ almacen: almacen\(\), proto: window\.Storage && window\.Storage\.prototype, gen, huella: await huellaDelRecuerdo\(extra, programa\) \}\);/);
+    assert.match(js, /const extra = datos\.__extra \|\| \{\};/);
+    assert.match(js, /const \[programa, estilos, marcas\] = await Promise\.all\(\[texto\(rutas\.programa\)/);
+    assert.ok(js.indexOf('borrarAlmacenLocal(almacen(), gen.id)') < js.indexOf('recordarPorDatos({'), 'después de borrar la clave propia');
+    assert.ok(js.indexOf('recordarPorDatos({') < js.indexOf('await montarGenerador('), 'antes de montar');
+    assert.ok(js.indexOf('huellaSha256(vigente.datos) !== vigente.huella') < js.indexOf('recordarPorDatos({'), 'con la huella ya comprobada');
     const m = leer('assets', 'js', 'ui', 'facturacion', 'montaje.js');
     assert.match(m, /for \(const src of CDN_GENERADOR\) await cargarScript\(src, doc, SRI_GENERADOR\[src\]\)/);
     assert.match(m, /s\.integrity = integridad; s\.crossOrigin = 'anonymous';/, 'cada librería con su huella SRI');
