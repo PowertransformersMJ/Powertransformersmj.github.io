@@ -338,8 +338,24 @@ describe('99 §240 r5: publicar un programa corregido, paso 3 (scripts/facturaci
   });
 });
 
+/**
+ * Un import POR NOMBRE, con comillas simples o dobles y también con un valor por defecto delante: `import { A, B as C }
+ * from '…'`, `import { A } from "…"`, `import X, { A } from '…'`. m[1] = los nombres, m[3] = la ruta. Lo usan las dos
+ * pruebas G-006 (99 §244, 2.ª revisión: antes solo veían comillas simples y un nombre nuevo con comillas dobles pasaba).
+ */
+const RE_IMPORT_POR_NOMBRE = /import\s*(?:[\w$]+\s*,\s*)?\{([^}]*)\}\s*from\s*(['"])([^'"]+)\2/g;
+
 describe('pages/facturacion.html (la lista, con el marco de SGM)', () => {
   const html = leer('pages', 'facturacion.html');
+  test('G-006: la expresión de los imports por nombre ve comillas simples y dobles, e import X, { … } (2.ª revisión de 99 §244)', () => {
+    const ver = (t) => [...t.matchAll(RE_IMPORT_POR_NOMBRE)].map((m) => [m[1].trim(), m[3]]);
+    assert.deepEqual(ver(`import { A, B as C } from './a.js';`), [['A, B as C', './a.js']]);
+    assert.deepEqual(ver(`import { A } from "./b.js";`), [['A', './b.js']]);
+    assert.deepEqual(ver(`import X, { A } from '../c.js';\nimport Y,{B}from"../d.js"`), [['A', '../c.js'], ['B', '../d.js']]);
+    assert.deepEqual(ver(`import {\n  A,\n  B\n} from '../e.js';`).map(([n, r]) => [n.split(/\s*,\s*/), r]), [[['A', 'B'], '../e.js']]);
+    assert.deepEqual(ver(`import * as Z from './f.js'; import X from './g.js'; await import('./h.js');`), [], 'por espacio de nombres, por defecto o dinámico: no es por nombre');
+    assert.deepEqual(ver(`import { A } from './a.js";`), [], 'comillas que no cierran igual: no es un import');
+  });
   test('guardián de sesión, piel AQUA, su CSS y el módulo por import()', () => {
     assert.match(html, /<script type="module" src="\.\.\/assets\/js\/auth\/page-guard\.js"><\/script>/);
     assert.match(html, /aqua-shell\.js/);
@@ -376,15 +392,31 @@ describe('pages/facturacion.html (la lista, con el marco de SGM)', () => {
       'assets/js/domain/facturacion_marcas.js': ['CONTEXTOS', 'RE_MARCA', 'TOPE_VALOR', 'claseDe', 'leerTablaMarcas', 'marca', 'mismaFormaCss',
         'mismaFormaJs', 'parsearConBabel', 'unidadEn', 'valorSeguro'],
       'assets/js/data/facturacion_generadores.js': ['ErrorFacturacion', 'MSG_SIN_PERFIL', 'MSG_SOLO_ADMIN', 'crearRepositorioFacturacion'],
-      'assets/js/ui/facturacion/montaje.js': ['MSG_FORMA_PROGRAMA', 'montarGenerador']
+      'assets/js/ui/facturacion/montaje.js': ['MSG_FORMA_PROGRAMA', 'montarGenerador'],
+      // 99 §244 (A PROPÓSITO): los tres archivos NUEVOS de «Actas y pendientes · UT CIDET-CDM» se publican juntos por
+      // primera vez con la pantalla que los usa (ui/facturacion/actas_cidet.js), así que hoy no hay copia vieja en caché.
+      // Desde que se publiquen, esta es su lista CONGELADA: lo que exportaban el día de su primera publicación.
+      'assets/js/domain/facturacion_actas.js': ['COL_ACTAS', 'CONTRATO_ACTAS', 'ESTADOS_ACTA', 'ESTADOS_AL_REGISTRAR', 'ETIQUETA_ESTADO',
+        'ETIQUETA_TIPO', 'ErrorActa', 'GENERADOR_ACTAS', 'HOJA_ACTA', 'ITEMS_POR_TIPO', 'MIME_ACTA', 'SUB_PARTES_ACTA', 'TIPOS', 'TOPES_ACTA',
+        'VERSION_ACTA', 'agruparPorPeriodo', 'bytesDeEntrada', 'celdasDeHoja', 'codigo', 'crc32', 'desescaparXml', 'documentoActa',
+        'entradasZip', 'esIso', 'esPeriodo', 'esZip', 'extension', 'fechaDMA', 'fechaDeCelda', 'formatoCOP', 'huellaBytes', 'inflarConFlujos',
+        'leerActaXlsx', 'leerHojaActa', 'leerHojaXlsx', 'leerNombreActa', 'nombreBase', 'normalizar', 'partesDeArchivo', 'partesPara',
+        'prepararRegistro', 'revisarContraRegistro', 'seCruzan', 'sePuedeGuardar', 'servicioDeCelda', 'subtotalEquipo', 'textoPeriodo',
+        'unirPartesArchivo'],
+      // (2.ª revisión de 99 §244: + etiquetaDepartamento y etiquetaZona, antes de su primera publicación.)
+      'assets/js/domain/facturacion_pendientes.js': ['COMO', 'EMPRESA_UT', 'ESTADOS_EJECUTADA', 'ESTADO_SIN_EJECUTAR', 'ITEMS_ESTIMADO',
+        'ZONAS_UT', 'ZONA_SIN_UT', 'bloquesDe', 'calcularPendientes', 'corteTieneUt', 'elegirCorteUt', 'esEmpresaUt', 'esZonaUt',
+        'etiquetaDepartamento', 'etiquetaZona', 'indiceInventario', 'numeroTrafo', 'preciosDe', 'reconocerEquipo', 'revisarCorte',
+        'textoZonasUt', 'valorDeBloque', 'valorPorEquipo'],
+      'assets/js/data/facturacion_actas.js': ['MSG_ACTA_NO_ACEPTO', 'MSG_ACTA_REPETIDA', 'MSG_ARCHIVO_DANADO', 'crearRepositorioActas', 'idActaNuevo']
     };
     const carpetas = { 'assets/js/ui/facturacion': () => true, 'assets/js/domain': (f) => f.startsWith('facturacion_'), 'assets/js/data': (f) => f.startsWith('facturacion_') };
     const archivos = Object.entries(carpetas).flatMap(([d, ok]) => readdirSync(join(RAIZ, d)).filter((f) => f.endsWith('.js') && ok(f)).map((f) => `${d}/${f}`));
     let revisados = 0;
     for (const f of archivos) {
       const js = leer(f);
-      for (const m of js.matchAll(/import\s*\{([^}]*)\}\s*from\s*'([^']+)'/g)) {
-        const destino = posix.normalize(posix.join(posix.dirname(f), m[2]));
+      for (const m of js.matchAll(RE_IMPORT_POR_NOMBRE)) {
+        const destino = posix.normalize(posix.join(posix.dirname(f), m[3]));
         if (!archivos.includes(destino)) continue;
         assert.ok(YA_PUBLICADO[destino], `${f} importa por nombre de ${destino}, que no está en la lista: agréguela con lo que ya exportaba`);
         for (const n of m[1].split(',').map((x) => x.trim().split(/\s+as\s+/)[0]).filter(Boolean)) {
@@ -394,6 +426,45 @@ describe('pages/facturacion.html (la lista, con el marco de SGM)', () => {
       }
     }
     assert.ok(revisados >= 40, 'la prueba de verdad revisó los imports (' + revisados + ')');
+  });
+  test('G-006 ampliado (99 §244, 1.ª revisión): lo que Facturación importa por nombre de archivos YA publicados de OTROS módulos', () => {
+    // «Actas y pendientes» importa por nombre del esquema, de los indicadores de ODT y de sus cortes: archivos de otros
+    // módulos, ya publicados y servidos sin versión en la URL (10 min de caché). El mismo riesgo de arriba: un nombre NUEVO
+    // en uno de ellos no enlaza mientras siga en caché la copia vieja, y la pestaña se queda en «Cargando…». Lista
+    // CONGELADA de lo que cada uno YA exportaba en origin/main el 2026-12-02 (comprobado con git show) y Facturación ya
+    // importa. Cualquier import por nombre de un archivo de fuera de Facturación debe estar aquí: si hace falta algo que
+    // no está, va en un archivo NUEVO o con `import * as`; un nombre viejo se agrega solo comprobando que ya se publicó.
+    const YA_PUBLICADO_AJENO = {
+      'assets/js/domain/schema.js': ['DEPARTAMENTOS', 'ZONAS'],
+      'assets/js/domain/odt_afinia_ind_lectores.js': ['ultimoCorteDeTodos'],
+      'assets/js/domain/odt_afinia_cumplimiento.js': ['corteTraeEjecucion'],
+      'assets/js/domain/odt_afinia_indicadores.js': ['textoFechaDatos'],
+      'assets/js/data/odt_afinia_cortes.js': ['crearRepositorioCortes'],
+      // Ya estaba desde 99 §240 (ui/facturacion/generador.js): sin él la lista no cubriría todos los imports.
+      'assets/js/auth/session-guard.js': ['ensureSession']
+    };
+    // La lista no miente: cada nombre sigue exportado por su archivo.
+    for (const [f, nombres] of Object.entries(YA_PUBLICADO_AJENO)) {
+      const js = leer(f);
+      for (const n of nombres) assert.match(js, new RegExp(`export\\s+(?:async\\s+)?(?:const|let|function\\*?|class)\\s+${n}\\b`), `${f} ya no exporta ${n}`);
+    }
+    const carpetas = { 'assets/js/ui/facturacion': () => true, 'assets/js/domain': (f) => f.startsWith('facturacion_'), 'assets/js/data': (f) => f.startsWith('facturacion_') };
+    const archivos = Object.entries(carpetas).flatMap(([d, ok]) => readdirSync(join(RAIZ, d)).filter((f) => f.endsWith('.js') && ok(f)).map((f) => `${d}/${f}`));
+    const revisados = new Set();
+    for (const f of archivos) {
+      for (const m of leer(f).matchAll(RE_IMPORT_POR_NOMBRE)) {
+        if (!m[3].startsWith('.')) continue;
+        const destino = posix.normalize(posix.join(posix.dirname(f), m[3]));
+        if (archivos.includes(destino)) continue;   // de Facturación: lo revisa la prueba de arriba
+        assert.ok(YA_PUBLICADO_AJENO[destino], `${f} importa por nombre de ${destino} (de otro módulo), que no está en la lista congelada`);
+        for (const n of m[1].split(',').map((x) => x.trim().split(/\s+as\s+/)[0]).filter(Boolean)) {
+          assert.ok(YA_PUBLICADO_AJENO[destino].includes(n), `${f}: «${n}» de ${destino} no está en lo que ya se publicó (G-006: archivo nuevo o import * as)`);
+          revisados.add(destino + ':' + n);
+        }
+      }
+    }
+    // Hoy se importan los 7 nombres de la lista (si uno deja de usarse, se saca de la lista).
+    assert.deepEqual([...revisados].sort(), Object.entries(YA_PUBLICADO_AJENO).flatMap(([f, ns]) => ns.map((n) => f + ':' + n)).sort());
   });
 });
 

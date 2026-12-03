@@ -1728,6 +1728,103 @@ service cloud.firestore {
     }
 
     // ══════════════════════════════════════════════════════════════
+    // Facturación · Actas registradas de la UT CIDET-CDM (99 §244, pedido del Ingeniero del 2026-12-02; bloque ADITIVO)
+    // Las actas que arma el generador de Aceite (contrato 4125000086), con su Word y su Excel, para ver lo facturado y
+    // calcular lo que falta por facturar. Solo un administrador CON PERFIL las lee o las escribe (facAdmin, del bloque
+    // de los generadores, más abajo: una función de las reglas vale en todo su ámbito, sin importar el orden).
+    //   · facturacion_actas/{id} (id aleatorio de 20): la META del acta, forma exacta (20 campos) y versión de forma
+    //     v == 1. Los campos sueltos se revisan completos; de la lista de equipos, su tamaño y la forma del PRIMER
+    //     equipo y de su primer ítem: el resto lo revisa la página (domain/facturacion_actas.js), como en los cortes de
+    //     ODT, para no acercarse al tope de 1000 expresiones (prueba «presupuesto»). Nace en el MISMO lote que TODAS sus
+    //     partes (existsAfter de la última de cada archivo; cada parte exige la anterior) y con estado preparada,
+    //     enviada o aprobada.
+    //   · Nada se reescribe ni se borra: lo único que cambia es el estado (uno de los 4, distinto del que tenía, con la
+    //     hora del servidor y quién = su perfil). Anular es un estado: el acta deja de contar como facturada.
+    //   · facturacion_actas/{id}/partes/{docx-k | xlsx-k}: los bytes del Word y del Excel en partes de ≤ 900 KB (llenas
+    //     salvo la última, que cierra el tamaño anotado en la meta; la primera empieza con la firma ZIP «PK\x03\x04»).
+    //     Solo se crean en el lote que crea la meta (antes de él la meta no existe); nunca cambian ni se borran; se
+    //     leen de una en una (get), nunca listando. Storage no: en producción no entrega descargas al navegador (99 §100).
+    //   · Listar las metas: limit ≤ 200 (la página pide de a 200, del servidor).
+    // Pruebas: tests-rules/facturacion_actas.rules.test.js. Va ANTES del bloque de los generadores: la prueba estática de
+    // ese bloque lo lee desde su cabecera hasta el bloque que le sigue y exige ahí un solo «delete: if false».
+    function facActaRuta(id) { return /databases/$(database)/documents/facturacion_actas/$(id); }
+    function facActaParteRuta(id, p) { return /databases/$(database)/documents/facturacion_actas/$(id)/partes/$(p); }
+    function facActaFecha(v) { return v.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'); }
+    function facActaQuien(p) { return p == {'uid': request.auth.uid, 'nombre': profile().get('nombre', '')}; }
+    // PRESUPUESTO: los textos se revisan con matches('^.{min,max}$') (una sola línea, con su largo) y los mapas y listas
+    // por su size(): un valor de otro tipo no se puede revisar, la regla da error y NIEGA. Sale más barato que «is
+    // string && size() >= … && size() <= …» y deja el margen que exige la prueba «presupuesto».
+    function facActaArchivo(a) {
+      return a.size() == 3 && a.keys().hasOnly(['huella', 'bytes', 'partes'])
+        && facHex(a.huella) && a.partes in [1, 2, 3, 4]
+        && a.bytes > (a.partes - 1) * 900 * 1024 && a.bytes <= a.partes * 900 * 1024;
+    }
+    function facActaEquipo(e) {
+      return e.size() == 3 && e.keys().hasOnly(['matricula', 'ot', 'items'])
+        && e.matricula.matches('^.{1,200}$') && e.ot.matches('^.{0,40}$')
+        && e.items.size() >= 1 && e.items.size() <= 20
+        && e.items[0].size() == 3 && e.items[0].keys().hasOnly(['id', 'cantidad', 'precio'])
+        && e.items[0].id is int && e.items[0].cantidad is number && e.items[0].precio is number;
+    }
+    function facActaMeta(id) {
+      let d = request.resource.data;
+      return id.matches('^[A-Za-z0-9]{20}$')
+        && d.size() == 20
+        && d.keys().hasOnly(['v', 'generador', 'contrato', 'tipo', 'departamento', 'zona', 'periodo', 'servicioDesde',
+                             'servicioHasta', 'fechaActa', 'nombre', 'total', 'equipos', 'archivos', 'huellaXlsx', 'estado',
+                             'estadoEn', 'estadoPor', 'cargadoEn', 'cargadoPor'])
+        && d.v == 1 && d.generador == 'aceite-cidet-cdm' && d.contrato == '4125000086'
+        && d.tipo in ['CIDET', 'CDM']
+        && d.departamento.matches('^.{1,200}$') && d.zona.matches('^.{0,200}$') && d.nombre.matches('^.{1,200}$')
+        && d.periodo.matches('^[0-9]{4}-(0[1-9]|1[0-2])$')
+        && facActaFecha(d.servicioDesde) && facActaFecha(d.servicioHasta) && d.servicioDesde <= d.servicioHasta
+        && facActaFecha(d.fechaActa)
+        && d.total is int && d.total >= 0
+        && d.equipos.size() >= 1 && d.equipos.size() <= 150 && facActaEquipo(d.equipos[0])
+        && d.archivos.size() == 2 && d.archivos.keys().hasOnly(['docx', 'xlsx'])
+        && facActaArchivo(d.archivos.docx) && facActaArchivo(d.archivos.xlsx)
+        && d.huellaXlsx == d.archivos.xlsx.huella
+        && d.estado in ['preparada', 'enviada', 'aprobada']
+        && d.estadoEn == request.time && d.cargadoEn == request.time
+        && facActaQuien(d.estadoPor) && d.cargadoPor == d.estadoPor
+        && existsAfter(facActaParteRuta(id, 'docx-' + string(d.archivos.docx.partes - 1)))
+        && existsAfter(facActaParteRuta(id, 'xlsx-' + string(d.archivos.xlsx.partes - 1)));
+    }
+    function facActaParte(id, p) {
+      let d = request.resource.data;
+      let tipo = p[0:4];
+      let k = int(p[5:6]);
+      let arch = getAfter(facActaRuta(id)).data.archivos[tipo];
+      return p.matches('^(docx|xlsx)-[0-3]$')
+        && !exists(facActaRuta(id))
+        && d.size() == 3 && d.keys().hasOnly(['k', 'tipo', 'datos'])
+        && d.tipo == tipo && d.k == k && k < arch.partes
+        && d.datos is bytes
+        && d.datos.size() == (k == arch.partes - 1 ? arch.bytes - k * 900 * 1024 : 900 * 1024)
+        && (k != 0 || d.datos.toHexString()[0:8].upper() == '504B0304')
+        && (k == 0 || existsAfter(facActaParteRuta(id, tipo + '-' + string(k - 1))));
+    }
+    match /facturacion_actas/{id} {
+      allow get: if facAdmin();
+      allow list: if facAdmin() && request.query.limit <= 200;
+      allow create: if facAdmin() && facActaMeta(id);
+      // Solo el estado: uno de los 4, distinto del que tenía, con la hora del servidor y quién (su perfil).
+      allow update: if facAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['estado', 'estadoEn', 'estadoPor'])
+        && request.resource.data.estado in ['preparada', 'enviada', 'aprobada', 'anulada']
+        && request.resource.data.estado != resource.data.estado
+        && request.resource.data.estadoEn == request.time
+        && facActaQuien(request.resource.data.estadoPor);
+      allow delete: if false;
+
+      match /partes/{p} {
+        allow get: if facAdmin();
+        allow create: if facAdmin() && facActaParte(id, p);
+        allow list, update, delete: if false;
+      }
+    }
+
+    // ══════════════════════════════════════════════════════════════
     // Facturación · generadores de actas de conciliación (99 §240, pedido del Ingeniero del 2026-11-30; bloque ADITIVO)
     // Los DATOS de cada generador (catálogo y precios, transformadores y OT, plantillas Word, datos privados que su
     // programa trae escritos) NO van al repo público: viven aquí y solo los leen y escriben administradores con perfil.

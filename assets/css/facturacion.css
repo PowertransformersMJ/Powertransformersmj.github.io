@@ -115,6 +115,100 @@
   background: #ffffff;
 }
 
+/* ── 99 §244: pestañas de la página y «Actas y pendientes · UT CIDET-CDM» ───────────────────────────────────────
+   Las pestañas usan .tabs/.tab de AQUA (aqua-components.css); aquí solo se les deja partir línea en pantallas angostas,
+   el alto mínimo táctil y el foco visible. Las tablas se desplazan dentro de su caja (la página nunca de lado).
+   LEGIBILIDAD (1.ª revisión de 99 §244): la página real pinta debajo la foto de AQUA (.aqua-power-scene, aqua-shell.js),
+   y el texto suelto de la pestaña nueva medía de 1,7:1 a 3:1 sobre ella (AA pide 4,5:1). Por eso la barra de pestañas
+   lleva fondo SÓLIDO (la de AQUA es blanca al 55 %) y cada sección de la pestaña nueva es una SUPERFICIE como
+   .fac-previa: todo su texto queda sobre blanco. «Generadores» no usa .fac-seccion: no cambia. */
+.fac-pestanas .tabs { display: flex; flex-wrap: wrap; max-width: 100%; margin: 0 0 14px; border-radius: 18px; background: #ffffff; border-color: rgba(0, 40, 90, .14); box-shadow: var(--sh-md, 0 6px 18px rgba(0, 40, 90, .10)); }
+.fac-pestanas .tabs[hidden] { display: none; }
+.fac-pestanas .tab { min-height: 40px; font: inherit; font-size: .875rem; font-weight: 600; text-align: left; overflow-wrap: anywhere; }
+.fac-pestanas .tab:focus-visible { outline: 3px solid var(--brand, #007aff); outline-offset: 2px; }
+.fac-pestanas .fac-pestana-panel:focus-visible { outline: 3px solid var(--brand, #007aff); outline-offset: 4px; border-radius: 8px; }
+.fac-pestanas .fac-pestana-panel[hidden] { display: none; }
+
+.fac-raiz .fac-seccion {
+  background: var(--fac-sup);
+  border: 1px solid var(--fac-linea);
+  border-radius: var(--fac-r);
+  box-shadow: var(--fac-sombra);
+  padding: 16px;
+  margin: 0 0 24px;
+  min-width: 0;
+}
+.fac-raiz .fac-seccion .fac-acta,
+.fac-raiz .fac-seccion .fac-previa { box-shadow: none; }
+.fac-raiz .fac-seccion-titulo { margin: 0 0 6px; font-size: 1.15rem; font-weight: 700; color: var(--fac-tinta); overflow-wrap: anywhere; scroll-margin-top: 80px; }
+.fac-raiz .fac-seccion-titulo:focus-visible { outline: 3px solid var(--brand, #007aff); outline-offset: 2px; }
+.fac-raiz .fac-seccion > .fac-acciones { margin: 0 0 12px; }
+.fac-raiz .fac-carga:empty { display: none; }
+.fac-raiz .fac-grupo { margin: 16px 0 0; }
+.fac-raiz .fac-grupo-cabeza { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; margin: 0 0 8px; }
+.fac-raiz .fac-grupo-titulo { margin: 18px 0 8px; font-size: 1rem; font-weight: 700; color: var(--fac-tinta); }
+.fac-raiz .fac-grupo-cabeza .fac-grupo-titulo { margin: 0; }
+.fac-raiz .fac-grupo-total { margin: 0; font-size: .88rem; font-weight: 600; color: var(--fac-tinta-2); }
+.fac-raiz .fac-actas { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 12px; }
+.fac-raiz .fac-acta {
+  background: var(--fac-sup);
+  border: 1px solid var(--fac-linea);
+  border-radius: var(--fac-r);
+  box-shadow: var(--fac-sombra);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  margin: 0 0 10px;
+}
+.fac-raiz .fac-actas .fac-acta { margin: 0; }
+.fac-raiz .fac-acta--anulada { background: var(--fac-sup-suave); }
+.fac-raiz .fac-acta--anulada .fac-acta-titulo { text-decoration: line-through; color: var(--fac-tenue); }
+.fac-raiz .fac-acta--bloqueada { border-color: var(--fac-mal); }
+.fac-raiz .fac-acta-cabeza { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 6px 10px; }
+.fac-raiz .fac-acta-titulo { margin: 0; font-size: .95rem; font-weight: 700; color: var(--fac-tinta); line-height: 1.35; overflow-wrap: anywhere; min-width: 0; }
+.fac-raiz .fac-chip { margin: 0; padding: 2px 10px; border-radius: 999px; font-size: .78rem; font-weight: 700; white-space: nowrap; background: var(--fac-sup-suave); color: var(--fac-tinta-2); }
+.fac-raiz .fac-chip--preparada { background: var(--fac-info-fondo); color: var(--fac-info); }
+.fac-raiz .fac-chip--enviada { background: var(--fac-aviso-fondo); color: var(--fac-aviso); }
+.fac-raiz .fac-chip--aprobada { background: var(--fac-ok-fondo); color: var(--fac-ok); }
+.fac-raiz .fac-chip--anulada { background: var(--fac-mal-fondo); color: var(--fac-mal); }
+.fac-raiz .fac-acta .fac-acciones { margin-top: 4px; }
+.fac-raiz .fac-acta-equipos { min-width: 0; }
+.fac-raiz .fac-cambio { border-top: 1px solid var(--fac-linea); padding-top: 8px; }
+.fac-raiz .fac-campo { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 10px 0 4px; }
+.fac-raiz .fac-campo label { font-size: .85rem; font-weight: 600; color: var(--fac-tinta); }
+.fac-raiz .fac-select { min-height: 40px; max-width: 100%; padding: 6px 10px; border: 1px solid var(--fac-linea); border-radius: 8px; background: var(--fac-sup); color: var(--fac-tinta); font: inherit; font-size: .9rem; }
+.fac-raiz .fac-select:focus-visible { outline: 3px solid var(--brand, #007aff); outline-offset: 2px; }
+.fac-raiz .fac-fuentes { margin: 0 0 10px; padding: 8px 10px; border-radius: 8px; background: var(--fac-info-fondo); color: var(--fac-info); font-size: .85rem; line-height: 1.45; overflow-wrap: anywhere; }
+.fac-raiz .fac-problemas { margin: 0 0 8px; padding-left: 20px; font-size: .88rem; color: var(--fac-mal); }
+.fac-raiz .fac-motivo { color: var(--fac-tenue); min-width: 0; overflow-wrap: anywhere; }
+.fac-raiz .fac-cifras { list-style: none; margin: 8px 0 10px; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr)); gap: 10px; }
+.fac-raiz .fac-cifra { background: var(--fac-sup); border: 1px solid var(--fac-linea); border-radius: var(--fac-r); padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.fac-raiz .fac-cifra-n { font-size: 1.5rem; font-weight: 800; color: var(--fac-tinta); line-height: 1.1; }
+.fac-raiz .fac-cifra-que { font-size: .85rem; font-weight: 600; color: var(--fac-tinta-2); }
+.fac-raiz .fac-cifra-extra { font-size: .8rem; color: var(--fac-tenue); overflow-wrap: anywhere; }
+.fac-raiz .fac-cifra--mal { border-left: 4px solid var(--fac-mal); }
+.fac-raiz .fac-cifra--aviso { border-left: 4px solid var(--fac-aviso); }
+.fac-raiz .fac-cifra--ok { border-left: 4px solid var(--fac-ok); }
+.fac-raiz .fac-tabla-caja { overflow-x: auto; max-width: 100%; margin: 4px 0 12px; border: 1px solid var(--fac-linea); border-radius: 8px; background: var(--fac-sup); }
+.fac-raiz .fac-tabla-caja:focus-visible { outline: 3px solid var(--brand, #007aff); outline-offset: 2px; }
+.fac-raiz .fac-tabla { width: 100%; border-collapse: collapse; font-size: .84rem; }
+.fac-raiz .fac-tabla td.fac-nota-col { min-width: 16rem; }   /* 99 §244: la nota no queda en 108 px a 320 px (la caja se desplaza por dentro) */
+.fac-raiz .fac-tabla th,
+.fac-raiz .fac-tabla td { padding: 6px 8px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--fac-linea); }
+.fac-raiz .fac-tabla thead th { background: var(--fac-sup-suave); color: var(--fac-tinta); font-weight: 700; white-space: nowrap; }
+.fac-raiz .fac-tabla tbody th { font-weight: 600; color: var(--fac-tinta); white-space: nowrap; }
+.fac-raiz .fac-tabla tbody tr:last-child th,
+.fac-raiz .fac-tabla tbody tr:last-child td { border-bottom: 0; }
+/* 99 §244 (2.ª revisión): la matrícula no parte línea (partida en un guion, un trozo arriba y otro abajo, se leía como
+   dos datos). La tabla ya se desplaza dentro de su caja: la página no se va de lado. */
+.fac-raiz .fac-tabla .fac-matricula { white-space: nowrap; }
+.fac-raiz .fac-items { margin: 0; padding-left: 16px; }
+.fac-raiz .fac-detalles { margin: 14px 0 0; }
+.fac-raiz .fac-detalles > summary { cursor: pointer; min-height: 40px; display: flex; align-items: center; font-weight: 700; color: var(--fac-tinta); }
+.fac-raiz .fac-detalles > summary:focus-visible { outline: 3px solid var(--brand, #007aff); outline-offset: 2px; }
+
 @media (min-width: 720px) {
   .fac-raiz .fac-dl { grid-template-columns: max-content minmax(0, 1fr); align-items: baseline; }
   .fac-raiz .fac-dl dt { margin-top: 6px; }
