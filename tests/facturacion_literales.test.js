@@ -51,7 +51,9 @@ function archivosDelModulo() {
     'assets/js/domain/facturacion_recuerdo.js', 'assets/js/data/facturacion_generadores.js', 'assets/css/facturacion.css', 'pages/facturacion.html', 'pages/facturacion-generador.html',
     'scripts/facturacion-programa.mjs', 'scripts/facturacion-babel.mjs',
     // 99 §244: «Actas y pendientes · UT CIDET-CDM» (lo de ui/facturacion/ ya entra arriba).
-    'assets/js/domain/facturacion_actas.js', 'assets/js/domain/facturacion_pendientes.js', 'assets/js/data/facturacion_actas.js']) out.push(join(RAIZ, f));
+    'assets/js/domain/facturacion_actas.js', 'assets/js/domain/facturacion_pendientes.js', 'assets/js/data/facturacion_actas.js',
+    // 99 §244.8: «Descargar Excel» (la pantalla, ui/facturacion/actas_excel.js, ya entra arriba).
+    'assets/js/domain/facturacion_actas_excel.js']) out.push(join(RAIZ, f));
   return out;
 }
 

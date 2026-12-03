@@ -17,6 +17,10 @@
 //      Facturada = un acta CIDET y un acta CDM; con una sola, «Facturadas a medias» (a la vista, con lo que falta); las
 //      facturadas por su fecha prevista también van a la vista (1.ª revisión de 99 §244). Los TPT sin facturar de trafos
 //      ya facturados van en su propio grupo, a la vista (2.ª revisión).
+//   «Descargar Excel» (99 §244.8): un libro con lo que la pestaña está mostrando (qué se facturó en cada mes y qué está
+//      pendiente). Se activa cuando las actas se leyeron y los pendientes se calcularon CON ESA MISMA lista; arma el libro
+//      con una foto de ese momento. El módulo nuevo (ui/facturacion/actas_excel.js) se carga con import() solo al
+//      pulsarlo: si no carga, la pestaña sigue igual y lo dice.
 // Departamentos y zonas se muestran con la etiqueta del esquema de SGM (mayúscula inicial y tilde); lo guardado no
 // cambia. La matrícula no parte línea en las tablas (2.ª revisión de 99 §244).
 // Todo va sobre superficies (.fac-seccion): la página real pinta debajo la foto de AQUA y el texto suelto no se leía.
@@ -153,9 +157,10 @@ export async function montarActasCidet(raiz, opciones = {}) {
   const st = {
     actas: null, leyendoActas: true, errorActas: '', actasLeidasEn: null,
     fuentes: { leyendo: true, inventario: null, version: null, errorInventario: '', corte: null, leido: null, sinCorte: false, motivoCorte: '', errorCorte: '' },
-    calculo: null,
+    calculo: null, calculoDe: null,
     abiertas: new Set(), cambio: null, trabajando: '', errores: {}, hecho: '',
-    carga: null
+    carga: null,
+    excel: { trabajando: false, mensaje: '', error: false }
   };
 
   // ── Esqueleto ──
@@ -164,11 +169,17 @@ export async function montarActasCidet(raiz, opciones = {}) {
   secA.appendChild(el('h2', 'fac-seccion-titulo', 'Actas generadas · UT CIDET-CDM', { id: 'faTituloActas', tabindex: '-1' }));
   secA.appendChild(el('p', 'fac-nota', 'Las actas que arma el generador de Aceite (contrato 4125000086), registradas en la plataforma con su Word y su Excel. Solo las ven los administradores. Registre el .zip que descarga el generador, o el Word y el Excel de cada acta.'));
   const accA = el('div', 'fac-acciones');
+  // «Descargar Excel» (99 §244.8): nace desactivado; pintarExcel() lo activa cuando hay actas y pendientes de esa lista.
+  const btnExcel = el('button', 'btn btn--ghost btn--sm', 'Descargar Excel', { type: 'button', 'data-fa': 'excel', disabled: true, 'aria-describedby': 'faExcelNota' });
   accA.append(
     el('button', 'btn btn--primary btn--sm', 'Registrar actas', { type: 'button', 'data-fa': 'registrar' }),
-    el('button', 'btn btn--ghost btn--sm', 'Volver a leer', { type: 'button', 'data-fa': 'releer' })
+    el('button', 'btn btn--ghost btn--sm', 'Volver a leer', { type: 'button', 'data-fa': 'releer' }),
+    btnExcel
   );
   secA.appendChild(accA);
+  const excelNota = el('p', 'fac-nota', '', { id: 'faExcelNota' });
+  const excelEstado = el('div');
+  secA.append(excelNota, excelEstado);
   const entrada = el('input', 'fac-archivo', null, { type: 'file', multiple: true, accept: '.zip,.docx,.xlsx', 'aria-label': 'Archivos de las actas (.zip, .docx o .xlsx)', hidden: true });
   const panelCarga = el('div', 'fac-carga');
   const panelLista = el('div', 'fac-actas-lista');
@@ -266,6 +277,7 @@ export async function montarActasCidet(raiz, opciones = {}) {
   }
 
   function pintarLista() {
+    pintarExcel();
     panelLista.textContent = '';
     if (st.hecho) panelLista.appendChild(mensaje('ok', st.hecho, 'status'));
     if (st.leyendoActas) { panelLista.appendChild(mensaje('', 'Leyendo las actas registradas…', 'status')); return; }
@@ -298,6 +310,7 @@ export async function montarActasCidet(raiz, opciones = {}) {
 
   // ── A. Registrar actas (vista previa) ──
   function pintarCarga() {
+    pintarExcel();
     panelCarga.textContent = '';
     const c = st.carga;
     if (!c) return;
@@ -423,6 +436,7 @@ export async function montarActasCidet(raiz, opciones = {}) {
     }
     c.guardando = false; c.confirmar = false; c.progreso = '';
     c.base = c.base.filter((x) => !hechas.includes(x.clave));
+    limpiarExcel();     // cambiaron las actas: el «Listo: se descargó…» de antes ya no describe lo que se ve
     await recargarActas();
     if (!fallas.length) {
       st.carga = null;
@@ -481,11 +495,13 @@ export async function montarActasCidet(raiz, opciones = {}) {
       await recargarActas();
       recalcular();
     }
+    limpiarExcel();     // cambió (o pudo cambiar) un acta: el mensaje del Excel de antes ya no aplica
     enfocar(buscar(`[data-fa="estado"][data-id="${a.id}"]`));
   }
 
   // ── B. Pendientes ──
   function pintarPendientes() {
+    pintarExcel();
     panelPend.textContent = '';
     const f = st.fuentes;
     panelPend.appendChild(el('p', 'fac-nota', 'La UT CIDET-CDM se factura solo en ' + textoZonasUt() + '. Cada servicio se cobra en dos actas: la CIDET (análisis) y la CDM (toma de muestras). Una ODT cuenta como facturada si su equipo está en un acta CIDET y en un acta CDM registradas, no anuladas, cuyo servicio contiene la fecha de la ODT (la de ejecución; si no la trae, la prevista); si está en una sola de las dos, sale en «Facturadas a medias». Se calcula al abrir esta pestaña; no se guarda.'));
@@ -613,11 +629,78 @@ export async function montarActasCidet(raiz, opciones = {}) {
 
   function recalcular() {
     const f = st.fuentes;
-    st.calculo = null;
+    st.calculo = null; st.calculoDe = null;
     if (!f.leyendo && !st.leyendoActas && !st.errorActas && !f.errorInventario && !f.errorCorte && f.inventario && f.leido && !f.motivoCorte) {
       st.calculo = calcularPendientes({ odts: f.leido.odts, inventario: f.inventario, actas: st.actas });
+      st.calculoDe = st.actas;     // el Excel solo sale si los pendientes son de ESTA lista de actas
     }
     pintarPendientes();
+  }
+
+  // ── A. Descargar Excel (99 §244.8) ──
+  /** Por qué el botón no está activo ('' si lo está). */
+  function motivoExcel() {
+    const f = st.fuentes;
+    if (st.leyendoActas || f.leyendo) return 'El botón «Descargar Excel» se activa cuando terminen de leerse las actas y los datos de los pendientes.';
+    if (st.errorActas || !Array.isArray(st.actas)) return 'No se puede descargar el Excel mientras no se lean las actas registradas (vea el aviso de abajo).';
+    if (!st.calculo || st.calculoDe !== st.actas) return 'No se puede descargar el Excel mientras no se calculen los pendientes (vea el aviso en «Equipos pendientes por facturar»).';
+    if ((st.carga && st.carga.guardando) || (st.cambio && st.cambio.guardando)) return 'El botón «Descargar Excel» se activa cuando termine de guardarse.';
+    return '';
+  }
+  let excelPintado = '';
+  function pintarExcel() {
+    const motivo = motivoExcel();
+    btnExcel.disabled = !!motivo || st.excel.trabajando;
+    btnExcel.textContent = st.excel.trabajando ? 'Preparando el Excel…' : 'Descargar Excel';
+    excelNota.textContent = motivo || 'Descargar Excel: qué se facturó en cada mes (actas y equipos) y qué está pendiente por facturar, con los mismos datos de esta pestaña.';
+    // El mensaje se vuelve a pintar solo si cambió (un aviso con role=alert repintado se volvería a leer en voz alta).
+    const clave = (st.excel.error ? 'e:' : 'o:') + st.excel.mensaje;
+    if (clave === excelPintado) return;
+    excelPintado = clave;
+    excelEstado.textContent = '';
+    if (st.excel.mensaje) excelEstado.appendChild(st.excel.error ? mensaje('error', st.excel.mensaje, 'alert') : mensaje('ok', st.excel.mensaje, 'status'));
+  }
+  /** Las fuentes como las dice la pantalla (fuentesTexto), para la hoja «Resumen». */
+  const fuentesExcel = () => {
+    const f = st.fuentes;
+    const c = f.corte || null;
+    return {
+      datosOdt: c ? textoFechaDatos(c) : '', corteGuardadoEnMs: c ? c.creadoEnMs : null, corteGuardadoPor: c && c.creadoPor ? c.creadoPor.nombre : '',
+      actasLeidasEnMs: st.actasLeidasEn, versionInventario: f.version
+    };
+  };
+  async function descargarExcel() {
+    if (st.excel.trabajando || motivoExcel()) return;
+    // Una foto de lo que muestra la pestaña AHORA (si alguien pulsa «Volver a leer» mientras tanto, no se mezcla).
+    const foto = { actas: st.actas, calculo: st.calculo, inventario: st.fuentes.inventario, fuentes: fuentesExcel() };
+    st.excel = { trabajando: true, mensaje: '', error: false };
+    pintarExcel();
+    anunciar('Preparando el Excel…');
+    let modulo = null;
+    try {
+      modulo = await import('./actas_excel.js');
+      if (typeof modulo.descargarExcelActas !== 'function') throw new Error('incompleto');
+    } catch (_) {
+      modulo = null;
+      st.excel = { trabajando: false, mensaje: 'No se pudo cargar lo necesario para armar el Excel y no se descargó nada. Recargue la página y vuelva a intentarlo.', error: true };
+    }
+    if (modulo) {
+      try {
+        const r = await modulo.descargarExcelActas(foto);
+        st.excel = { trabajando: false, mensaje: r.mensaje, error: false };
+      } catch (e) {
+        st.excel = { trabajando: false, mensaje: modulo.mensajeDeError(e), error: true };
+      }
+    }
+    pintarExcel();
+    anunciar(st.excel.error ? 'No se pudo descargar el Excel.' : st.excel.mensaje);
+    // Si la pestaña está releyendo, el botón quedó desactivado: el foco va al título de la sección (tabindex -1).
+    enfocar(btnExcel.disabled ? buscar('#faTituloActas') : btnExcel);
+  }
+  /** Quita el mensaje del último Excel (cambiaron los datos de la pestaña); no toca una descarga en curso. */
+  function limpiarExcel() {
+    st.excel = { ...st.excel, mensaje: '', error: false };
+    pintarExcel();
   }
 
   // ── Lecturas ──
@@ -667,6 +750,7 @@ export async function montarActasCidet(raiz, opciones = {}) {
 
   async function recargarTodo() {
     st.hecho = ''; st.errores = {};
+    limpiarExcel();
     await Promise.all([recargarActas(), leerFuentes()]);
     recalcular();
   }
@@ -679,6 +763,7 @@ export async function montarActasCidet(raiz, opciones = {}) {
     const a = b.dataset.id ? actaPorId(b.dataset.id) : null;
     if (que === 'registrar') { entrada.value = ''; return entrada.click(); }
     if (que === 'releer') return recargarTodo();
+    if (que === 'excel') return descargarExcel();
     if (que === 'ver' && a) {
       if (st.abiertas.has(a.id)) st.abiertas.delete(a.id); else st.abiertas.add(a.id);
       pintarLista();

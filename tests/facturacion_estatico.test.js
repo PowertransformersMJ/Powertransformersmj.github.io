@@ -408,7 +408,16 @@ describe('pages/facturacion.html (la lista, con el marco de SGM)', () => {
         'ZONAS_UT', 'ZONA_SIN_UT', 'bloquesDe', 'calcularPendientes', 'corteTieneUt', 'elegirCorteUt', 'esEmpresaUt', 'esZonaUt',
         'etiquetaDepartamento', 'etiquetaZona', 'indiceInventario', 'numeroTrafo', 'preciosDe', 'reconocerEquipo', 'revisarCorte',
         'textoZonasUt', 'valorDeBloque', 'valorPorEquipo'],
-      'assets/js/data/facturacion_actas.js': ['MSG_ACTA_NO_ACEPTO', 'MSG_ACTA_REPETIDA', 'MSG_ARCHIVO_DANADO', 'crearRepositorioActas', 'idActaNuevo']
+      'assets/js/data/facturacion_actas.js': ['MSG_ACTA_NO_ACEPTO', 'MSG_ACTA_REPETIDA', 'MSG_ARCHIVO_DANADO', 'crearRepositorioActas', 'idActaNuevo'],
+      // 99 §244.8 (A PROPÓSITO): «Descargar Excel» de «Actas y pendientes». Dos archivos NUEVOS que se publican juntos por
+      // primera vez (hoy no hay copia vieja en caché); la pestaña carga el de la pantalla con import() al pulsar el botón.
+      // Desde que se publiquen, esta es su lista CONGELADA: lo que exportaban el día de su primera publicación.
+      'assets/js/domain/facturacion_actas_excel.js': ['COLUMNAS_ACTAS', 'COLUMNAS_EQUIPOS', 'COLUMNAS_PENDIENTES', 'COLUMNAS_RESUMEN',
+        'FORMATO_FECHA', 'FORMATO_FECHA_HORA', 'FORMATO_PESOS', 'GRUPOS_PENDIENTES', 'NOMBRE_HOJA_ACTAS', 'NOTA_ESTIMADO', 'NOTA_SIN_CATALOGO',
+        'NOTA_TRANSPORTE', 'ZONA_HORARIA_ACTAS', 'armarHojasActas', 'filasActas', 'filasEquipos', 'filasPendientes', 'filasPorPeriodo',
+        'nombreArchivoActas', 'serialDeIso', 'serialDeMs', 'textoItems', 'valoresPorFila'],
+      'assets/js/ui/facturacion/actas_excel.js': ['SHEETJS_SRI', 'SHEETJS_URL', 'TEXTOS_EXCEL_ACTAS', 'armarLibro', 'cargarSheetJS',
+        'descargarExcelActas', 'entregarLibro', 'mensajeDeError']
     };
     const carpetas = { 'assets/js/ui/facturacion': () => true, 'assets/js/domain': (f) => f.startsWith('facturacion_'), 'assets/js/data': (f) => f.startsWith('facturacion_') };
     const archivos = Object.entries(carpetas).flatMap(([d, ok]) => readdirSync(join(RAIZ, d)).filter((f) => f.endsWith('.js') && ok(f)).map((f) => `${d}/${f}`));
