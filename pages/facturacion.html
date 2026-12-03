@@ -13,7 +13,10 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="../assets/css/aqua-tokens.css"/>
   <link rel="stylesheet" href="../assets/css/aqua-components.css"/>
-  <link rel="stylesheet" href="../assets/css/facturacion.css"/>
+  <!-- 99 §244: el CSS va con versión en la URL. Pages lo guarda 10 minutos en la caché del navegador (F5 no lo renueva):
+       sin versión, esta página nueva (pestañas, superficies) se pintaría con el CSS viejo y el texto quedaría sobre la
+       foto de AQUA. Con ?v= el HTML nuevo siempre trae su CSS nuevo. Si el CSS cambia junto con la página, se sube el número. -->
+  <link rel="stylesheet" href="../assets/css/facturacion.css?v=244"/>
 </head>
 <body class="aqua">
 <main class="app-main page-container">
@@ -22,18 +25,67 @@
     <div class="breadcrumb">Ejecución / Facturación</div>
     <h1 class="page-title"><em>Facturación</em></h1>
     <p class="page-subtitle">
-      Generadores de las actas de conciliación de los contratos con AFINIA. Solo para administradores. Los datos de
-      cada contrato (precios, transformadores, plantillas Word) se cargan desde el archivo original del generador y
-      quedan guardados en la plataforma; cada carga es una versión nueva y la anterior queda archivada.
+      Generadores de las actas de conciliación de los contratos con AFINIA y, para la UT CIDET-CDM, las actas
+      registradas y los equipos pendientes por facturar. Solo para administradores. Los datos de cada contrato (precios,
+      transformadores, plantillas Word) se cargan desde el archivo original del generador y quedan guardados en la
+      plataforma; cada carga es una versión nueva y la anterior queda archivada.
     </p>
   </div>
 
-  <!-- El módulo se monta aquí: todo su marcado vive bajo el prefijo .fac- -->
-  <div id="facApp" class="fac-raiz"><p class="fac-mensaje">Cargando Facturación…</p></div>
+  <!-- 99 §244: dos pestañas. «Generadores» es la pantalla de siempre (#facApp, ui/facturacion/app.js): al cambiar de
+       pestaña solo se oculta, así que el generador abierto en su marco no se pierde. «Actas y pendientes · UT CIDET-CDM»
+       (#facActas) se monta la PRIMERA vez que se abre (ui/facturacion/actas_cidet.js). La barra de pestañas aparece
+       solo si tabs.js cargó: si no, la página queda como antes (solo Generadores). Todo el marcado vive bajo .fac- -->
+  <div id="facPestanas" class="fac-pestanas">
+    <div role="tablist" class="tabs" aria-label="Secciones de Facturación" hidden>
+      <button type="button" role="tab" class="tab" data-tab="generadores" id="facTabGeneradores">Generadores</button>
+      <button type="button" role="tab" class="tab" data-tab="actas-cidet" id="facTabActas">Actas y pendientes · UT CIDET-CDM</button>
+    </div>
+    <div role="tabpanel" data-tab-panel="generadores" id="facPanelGeneradores" class="fac-pestana-panel">
+      <!-- El módulo se monta aquí: todo su marcado vive bajo el prefijo .fac- -->
+      <div id="facApp" class="fac-raiz"><p class="fac-mensaje">Cargando Facturación…</p></div>
+    </div>
+    <div role="tabpanel" data-tab-panel="actas-cidet" id="facPanelActas" class="fac-pestana-panel" hidden>
+      <div id="facActas" class="fac-raiz"><p class="fac-mensaje">Cargando las actas y los pendientes…</p></div>
+    </div>
+  </div>
 
 </main>
 
 <script type="module">
+  // ── Pestañas (99 §244). tabs.js y el módulo de actas van por import(), cada uno en su try/catch: si fallan,
+  // «Generadores» sigue igual. El módulo de actas se carga y lee Firestore solo cuando se abre su pestaña. ──
+  const pestanas = document.getElementById('facPestanas');
+  const raizActas = document.getElementById('facActas');
+  let actasMontadas = false;
+  async function montarActas() {
+    if (actasMontadas) return;
+    actasMontadas = true;
+    try {
+      const { montarActasCidet } = await import('../assets/js/ui/facturacion/actas_cidet.js');
+      await montarActasCidet(raizActas);
+    } catch (err) {
+      console.error('[facturacion] no se pudo cargar «Actas y pendientes»:', err);
+      // En una caja con fondo propio (.fac-mensaje): suelto quedaría sobre la foto de AQUA y no se leería.
+      const aviso = document.createElement('p');
+      aviso.className = 'fac-mensaje fac-mensaje--error';
+      aviso.setAttribute('role', 'alert');
+      aviso.textContent = 'No se pudo cargar «Actas y pendientes». Recargue la página; si sigue igual, cierre esta pestaña, '
+        + 'vuelva a entrar a la plataforma y abra Facturación de nuevo.';
+      raizActas.replaceChildren(aviso);
+    }
+  }
+  // Sin esperarlas: «Generadores» se monta en paralelo, como antes.
+  (async () => {
+    try {
+      const { initTabs } = await import('../assets/js/ui/tabs.js');
+      initTabs(pestanas, { defaultTab: 'generadores', onShow: (clave) => { if (clave === 'actas-cidet') montarActas(); } });
+      pestanas.querySelector('[role="tablist"]').hidden = false;
+    } catch (err) {
+      console.error('[facturacion] no se pudieron armar las pestañas:', err);
+    }
+  })();
+
   // ── Módulo (L-102: archivo nuevo por import(); un fallo no tumba la página) ──
   // La sesión la confirma el guard (page-guard.js); app.js espera `sgm:session-ready` y solo sigue con un administrador.
   const raiz = document.getElementById('facApp');

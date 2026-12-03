@@ -49,7 +49,9 @@ function archivosDelModulo() {
   recorrer(join(RAIZ, 'assets', 'js', 'ui', 'facturacion'));
   for (const f of ['assets/js/domain/facturacion_generadores.js', 'assets/js/domain/facturacion_carga.js', 'assets/js/domain/facturacion_marcas.js',
     'assets/js/domain/facturacion_recuerdo.js', 'assets/js/data/facturacion_generadores.js', 'assets/css/facturacion.css', 'pages/facturacion.html', 'pages/facturacion-generador.html',
-    'scripts/facturacion-programa.mjs', 'scripts/facturacion-babel.mjs']) out.push(join(RAIZ, f));
+    'scripts/facturacion-programa.mjs', 'scripts/facturacion-babel.mjs',
+    // 99 §244: «Actas y pendientes · UT CIDET-CDM» (lo de ui/facturacion/ ya entra arriba).
+    'assets/js/domain/facturacion_actas.js', 'assets/js/domain/facturacion_pendientes.js', 'assets/js/data/facturacion_actas.js']) out.push(join(RAIZ, f));
   return out;
 }
 
