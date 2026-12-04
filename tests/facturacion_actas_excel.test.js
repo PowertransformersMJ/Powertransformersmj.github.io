@@ -387,13 +387,11 @@ describe('revisión estática (lo que una prueba de ejecución no ve)', () => {
   const dominio = leer('assets', 'js', 'domain', 'facturacion_actas_excel.js');
   const pantalla = leer('assets', 'js', 'ui', 'facturacion', 'actas_excel.js');
   const pestana = leer('assets', 'js', 'ui', 'facturacion', 'actas_cidet.js');
-  test('99 §244.9: la pestaña muestra la explicación solo si el cálculo trae la lista, con el MISMO texto que el Excel', () => {
-    assert.match(pestana, /Array\.isArray\(s\.fueraPorInventario\)/, 'cuida la lista que falta (dominio viejo en caché)');
-    assert.match(pestana, /if \(porInventario\.length\) panelPend\.appendChild\(el\('p', 'fac-nota', textoFueraPorInventario\(porInventario, s\.fueraDeZona\)\)\)/);
-    const fn = (js) => { const i = js.indexOf('const textoFueraPorInventario'); return js.slice(i, js.indexOf('\n};\n', i) + 3); };
-    const dominio = leer('assets', 'js', 'domain', 'facturacion_actas_excel.js');
-    assert.ok(fn(pestana).length > 200, 'la función está en la pestaña');
-    assert.equal(fn(pestana), fn(dominio), 'la misma frase en la pantalla y en el Excel');
+  test('99 §244.9 → 99 §244.10: la explicación de las ODT que salen por el inventario queda en este Excel (de ODT); la pestaña ya no habla de ODT', () => {
+    const fn = (js) => { const i = js.indexOf('const textoFueraPorInventario'); return i < 0 ? '' : js.slice(i, js.indexOf('\n};\n', i) + 3); };
+    assert.ok(fn(dominio).length > 200, 'la función sigue en el dominio de este Excel (se conserva: nada se borra)');
+    assert.equal(fn(pestana), '', '99 §244.10: la pestaña no usa nada del módulo de ODT');
+    assert.doesNotMatch(pestana, /fueraPorInventario|calcularPendientes\(/);
   });
   test('archivos NUEVOS a propósito; el dominio es PURO (sin DOM, sin red, sin SheetJS, sin Firebase)', () => {
     for (const t of [dominio, pantalla]) assert.match(t, /Archivo NUEVO a propósito \(L-102 \/ G-006\)/);
@@ -409,17 +407,19 @@ describe('revisión estática (lo que una prueba de ejecución no ve)', () => {
     assert.match(c, /reloj = setTimeout\(fallar, esperaMs\);/);
     for (const t of [c, sinComentarios(dominio)]) assert.doesNotMatch(t, /innerHTML|insertAdjacentHTML|outerHTML|createObjectURL|new Blob/);
   });
+  // 99 §244.10: la pestaña carga el Excel NUEVO (ui/facturacion/actas_excel_inventario.js, que usa armarLibro y la carga de
+  // SheetJS de este archivo); lo de abajo sigue valiendo para el botón, con ese módulo.
   test('la pestaña: botón «Descargar Excel» propio; el módulo por import() al pulsar, en su try/catch; nunca por nombre', () => {
     assert.match(pestana, /el\('button', 'btn btn--ghost btn--sm', 'Descargar Excel', \{ type: 'button', 'data-fa': 'excel', disabled: true, 'aria-describedby': 'faExcelNota' \}\)/);
     assert.match(pestana, /if \(que === 'excel'\) return descargarExcel\(\);/);
-    assert.match(pestana, /try \{\s*modulo = await import\('\.\/actas_excel\.js'\);/);
-    assert.doesNotMatch(pestana, /from '\.\/actas_excel\.js'/, 'sin import estático: si no carga, la pestaña sigue igual');
+    assert.match(pestana, /try \{\s*(?:\/\/[^\n]*\n\s*)?modulo = await import\('\.\/actas_excel_inventario\.js'\);/);
+    assert.doesNotMatch(pestana, /from '\.\/actas_excel(?:_inventario)?\.js'/, 'sin import estático: si no carga, la pestaña sigue igual');
     assert.doesNotMatch(sinComentarios(pestana), /innerHTML|insertAdjacentHTML|outerHTML/);
   });
   test('la pestaña: el Excel sale de una FOTO de lo que muestra, solo con pendientes calculados con esa misma lista de actas', () => {
     const f = pestana.slice(pestana.indexOf('async function descargarExcel('));
-    assert.ok(f.indexOf('const foto = {') > 0 && f.indexOf('const foto = {') < f.indexOf("await import('./actas_excel.js')"), 'la foto antes de esperar nada');
-    assert.match(f, /modulo\.descargarExcelActas\(foto\)/);
+    assert.ok(f.indexOf('const foto = {') > 0 && f.indexOf('const foto = {') < f.indexOf("await import('./actas_excel_inventario.js')"), 'la foto antes de esperar nada');
+    assert.match(f, /modulo\.descargarExcelInventario\(foto\)/);
     assert.match(pestana, /st\.calculoDe = st\.actas;/);
     assert.match(pestana, /if \(!st\.calculo \|\| st\.calculoDe !== st\.actas\) return /);
     for (const fn of ['pintarLista', 'pintarCarga', 'pintarPendientes']) assert.match(pestana, new RegExp(`function ${fn}\\(\\) \\{\\s*pintarExcel\\(\\);`), fn);

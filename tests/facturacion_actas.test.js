@@ -336,7 +336,8 @@ describe('la pantalla nueva y la página', () => {
   test('la pantalla: bloquea a quien no es administrador ANTES de crear los repositorios; nada como HTML; sin confirm() nativo ni escuchas en vivo', () => {
     const bloqueo = ui.indexOf("rol !== 'admin'");
     const legacy = ui.indexOf('sesion.profile.legacy');
-    for (const r of ['crearRepositorioActas()', 'crearRepositorioFacturacion()', 'crearRepositorioCortes()']) assert.ok(bloqueo > 0 && legacy > bloqueo && ui.indexOf(r) > legacy, r);
+    for (const r of ['crearRepositorioActas()', 'crearRepositorioFacturacion()']) assert.ok(bloqueo > 0 && legacy > bloqueo && ui.indexOf(r) > legacy, r);
+    assert.doesNotMatch(ui, /crearRepositorioCortes/, '99 §244.10: la pestaña ya no lee cortes de ODT');
     // Sin comentarios (los comentarios explican por qué NO se usa Storage ni getDownloadURL).
     for (const t of [ui, data].map((x) => x.replace(/^\s*(\/\/|\*|\/\*).*$/gm, ''))) {
       assert.doesNotMatch(t, /innerHTML|insertAdjacentHTML|outerHTML/);
@@ -351,9 +352,10 @@ describe('la pantalla nueva y la página', () => {
     const cambio = ui.slice(ui.indexOf('async function cambiarEstado('), ui.indexOf('// ── B. Pendientes'));
     assert.ok(cambio.length > 200, 'encontré cambiarEstado');
     assert.match(cambio.slice(cambio.indexOf('} catch')), /await recargarActas\(\);\s*recalcular\(\);/);
-    // 2.ª revisión: la matrícula no parte línea en las tablas (clase propia con nowrap) y las 5 tablas de ODT la marcan.
+    // 2.ª revisión: la matrícula no parte línea en las tablas (clase propia con nowrap). 99 §244.10: las 5 tablas de equipos
+    // de los pendientes (sin acta, a medias, en acta preparada, en actas fuera y facturados) y la de equipos del acta la marcan.
     assert.match(leer('assets', 'css', 'facturacion.css'), /\.fac-raiz \.fac-tabla \.fac-matricula \{ white-space: nowrap; \}/);
-    assert.equal((ui.match(/COL_MATRICULA\)\)/g) || []).length, 5);
+    assert.equal((ui.match(/\{ 0: 'fac-matricula'/g) || []).length, 6);
     assert.match(ui, /data-fa/);
     assert.doesNotMatch(ui, /data-(reintentar|abrir|cargar|cerrar|guardar)\b/, 'nombres distintos de los de app.js');
   });
