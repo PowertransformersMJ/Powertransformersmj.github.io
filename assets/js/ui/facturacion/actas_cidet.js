@@ -70,6 +70,19 @@ export function porQuien(p, ms) {
 const plural = (n, uno, varios) => n + ' ' + (n === 1 ? uno : varios);
 /** «Le falta…» → «le falta…» (tras dos puntos va minúscula); una sigla al comienzo («CIDET…», «TPT…») queda igual. */
 const minusculaInicial = (t) => (/^\p{Lu}\p{Ll}/u.test(String(t || '')) ? t.charAt(0).toLowerCase() + t.slice(1) : String(t || ''));
+/**
+ * Las ODT que salen porque el inventario del generador de Aceite tiene su equipo en una zona sin UT (99 §244.9), en una
+ * frase que dice que son PARTE de «en otras zonas». La misma función, copiada, en la pantalla y en el Excel (G-006).
+ */
+const textoFueraPorInventario = (xs, enOtras) => {
+  const uno = xs.length === 1;
+  const n = Math.max(Number(enOtras) || 0, xs.length);
+  const inicio = n === xs.length ? (uno ? 'La ODT en otras zonas sale' : `Las ${n} ODT en otras zonas salen`)
+    : `De las ${n} ODT en otras zonas, ${uno ? '1 sale' : xs.length + ' salen'}`;
+  return inicio + ' por el inventario del generador de Aceite: ' +
+    xs.map((x) => `ODT ${x.nro} · ${x.subestacion || 'sin subestación'} · ${x.matricula} (informe: Zona ${etiquetaZona(x.zonaOdt)}; inventario: Zona ${etiquetaZona(x.zonaInventario)})`).join('; ') +
+    `. El informe de Afinia ${uno ? 'la pone' : 'las pone'} en una zona de la UT, pero el inventario tiene ${uno ? 'su equipo' : 'sus equipos'} en otra zona, donde la UT no factura; por eso no ${uno ? 'cuenta como pendiente' : 'cuentan como pendientes'}.`;
+};
 /** «<Departamento> · Zona <Zona>»: el departamento y la zona del acta con su etiqueta del esquema (solo presentación). */
 const lugarActa = (departamento, zona) => etiquetaDepartamento(departamento) + (zona ? ' · Zona ' + etiquetaZona(zona) : '');
 
@@ -552,6 +565,8 @@ export async function montarActasCidet(raiz, opciones = {}) {
     if (s.tptsSinFacturar) notas.push(`${plural(s.tptsSinFacturar, 'TPT asociado', 'TPT asociados')} sin facturar en las ejecutadas`);
     if (s.tptsDeFacturadas) notas.push(`${plural(s.tptsDeFacturadas, 'TPT sin facturar', 'TPT sin facturar')} de trafos ya facturados (abajo)`);
     panelPend.appendChild(el('p', 'fac-nota', notas.join(' · ') + '.'));
+    const porInventario = Array.isArray(s.fueraPorInventario) ? s.fueraPorInventario : [];
+    if (porInventario.length) panelPend.appendChild(el('p', 'fac-nota', textoFueraPorInventario(porInventario, s.fueraDeZona)));
     if (s.sinCatalogo) panelPend.appendChild(mensaje('aviso', 'El catálogo del generador no trae todos los ítems del valor estimado (1, 2, 9, 10, 11 y 13): no se muestra el valor.', 'status'));
     else panelPend.appendChild(el('p', 'fac-nota', 'Valor ESTIMADO con el catálogo del contrato: por equipo, los ítems 1 y 2 (laboratorio), el 13 y dos veces el 9 y el 10 (por muestra), y el 11 una vez por subestación, departamento y mes. El valor real es el del acta.'));
 

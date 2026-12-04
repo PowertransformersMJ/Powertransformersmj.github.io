@@ -12,6 +12,11 @@
 //     domain/schema.js salvo ZONA_SIN_UT; la prueba fija el conjunto exacto). Los nombres de zonas y departamentos
 //     salen del esquema de SGM y no se escriben aquí: la revisión de literales del módulo los tomaría por lugares de
 //     un acta (los generadores traen lugares de ejemplo);
+//   · la zona del equipo en el inventario del contrato manda sobre la del informe de Afinia, en UN sentido (99 §244.9):
+//     si la ODT se reconoce con un equipo que el inventario tiene en una zona del esquema donde la UT no factura, la ODT
+//     sale de los pendientes aunque el informe diga una zona de la UT (cuenta en «otras zonas» y se lista aparte). Una
+//     ODT que el informe pone fuera de las zonas de la UT sigue fuera, diga lo que diga el inventario. Un equipo sin
+//     zona, o con una que el esquema no conoce, sigue la de la ODT. Ningún lugar se escribe aquí: lo dice el dato;
 //   · cada servicio se cobra en DOS actas: la CIDET (análisis) y la CDM (toma de muestras). Un acta CUBRE una ODT si
 //     está registrada, no anulada, trae su equipo y su servicio (desde–hasta) contiene la fecha de la ODT (la de
 //     ejecución; si no la trae, la prevista). Es por SERVICIO, no por equipo: un equipo con dos ODT (en dos meses
@@ -91,6 +96,8 @@ const texto = (v) => (v == null ? '' : String(v).trim());
 /** ¿Es la UT CIDET-CDM? (sin depender de tildes, guiones ni espacios). */
 export const esEmpresaUt = (v) => codigo(v) === codigo(EMPRESA_UT);
 export const esZonaUt = (v) => ZONAS_UT.some((z) => codigo(z.value) === codigo(v));
+/** ¿Es una zona del esquema de SGM (por su valor o su etiqueta) donde la UT NO factura? Vacía o desconocida: no (99 §244.9). */
+const esZonaSinUt = (v) => !!codigo(v) && !esZonaUt(v) && ZONAS.some((z) => codigo(z.value) === codigo(v) || codigo(z.label) === codigo(v));
 
 // ── El corte de ODT ────────────────────────────────────────────────────────────────────────────────────────────
 /** ¿Tiene el corte ODT de la UT? (por su lista `porEmpresa`, sin leer sus partes). */
@@ -333,6 +340,8 @@ function notaDespues(despues, fecha) {
  *   bloquesSinEjecutar, resumen}}
  *   cada fila: {nro, fecha, deEjecucion, prevista, porPrevista, mes, estado, zona, subestacionOdt, equipoOdt, matricula,
  *   tipoEquipo, ot, departamento, subestacion, como, tpts, tptsAMedias, tptsConFila, actas, falta, despues, nota};
+ *   resumen.fueraPorInventario: las ODT que salen porque el inventario tiene su equipo en una zona sin UT (99 §244.9):
+ *   {nro, subestacion, matricula, zonaOdt, zonaInventario}.
  *   tptsDeFacturadas: los TPT sin facturar (en ese servicio) de trafos ya facturados: {nro, fecha, deEjecucion, mes,
  *   departamento, subestacion, ot, trafo, matricula, actasTrafo, actas, falta, nota}.
  */
@@ -345,11 +354,19 @@ export function calcularPendientes({ odts, inventario, actas }) {
   const ejecutadasSinFacturar = []; const aMedias = []; const sinEjecutar = []; const sinReconocer = []; const facturadas = [];
   const tptsDeFacturadas = [];
   const otros = new Map();
-  const resumen = { delUt: 0, fueraDeZona: 0, enZonas: 0, otrosEstados: [], actasVigentes: vigentes.length, reconocidas: { codigo: 0, serie: 0, subestacion: 0 } };
+  const resumen = { delUt: 0, fueraDeZona: 0, fueraPorInventario: [], enZonas: 0, otrosEstados: [], actasVigentes: vigentes.length, reconocidas: { codigo: 0, serie: 0, subestacion: 0 } };
   for (const o of odts || []) {
     if (!o || !esEmpresaUt(o.empresa)) continue;
     resumen.delUt++;
     if (!esZonaUt(o.zona)) { resumen.fueraDeZona++; continue; }
+    // El equipo se reconoce ANTES de mirar el estado (99 §244.9): si el inventario del contrato lo tiene en una zona donde
+    // la UT no factura, la ODT no es de la UT aunque el informe de Afinia diga una de sus zonas.
+    const r = reconocerEquipo(o, ind);
+    if (r && esZonaSinUt(r.equipo.zona)) {
+      resumen.fueraDeZona++;
+      resumen.fueraPorInventario.push({ nro: texto(o.nro), subestacion: r.equipo.subestacion || texto(o.subestacion), matricula: r.equipo.matricula, zonaOdt: texto(o.zona), zonaInventario: texto(r.equipo.zona) });
+      continue;
+    }
     resumen.enZonas++;
     const estado = normalizar(o.estado);
     const ejecutada = ESTADOS_EJECUTADA.includes(estado);
@@ -358,7 +375,6 @@ export function calcularPendientes({ odts, inventario, actas }) {
     const prevista = esIso(o.prevista) ? o.prevista : '';
     const fecha = deEjecucion ? o.ejecucion : prevista;
     const cuando = { fecha, deEjecucion, prevista };
-    const r = reconocerEquipo(o, ind);
     const fila = {
       nro: texto(o.nro), fecha, deEjecucion, prevista, porPrevista: false, mes: fecha.slice(0, 7), estado, zona: texto(o.zona), subestacionOdt: texto(o.subestacion),
       equipoOdt: texto(o.equipo), matricula: r ? r.equipo.matricula : '', tipoEquipo: r ? r.equipo.tipo : '', ot: r ? r.equipo.ot : '',
@@ -444,6 +460,7 @@ export function calcularPendientes({ odts, inventario, actas }) {
   }
   const tptsSueltos = tptsDeFacturadas.filter((t) => !tieneFila(t.matricula, t.mes));
   for (const xs of [ejecutadasSinFacturar, aMedias, sinEjecutar, sinReconocer, facturadas, tptsSueltos]) xs.sort(ordenFilas);
+  resumen.fueraPorInventario.sort((a, b) => (a.nro < b.nro ? -1 : a.nro > b.nro ? 1 : 0));
   resumen.otrosEstados =[...otros.entries()].map(([estado, n]) => ({ estado, n })).sort((a, b) => b.n - a.n);
   const bloques = bloquesDe(ejecutadasSinFacturar, precios);
   const bloquesSinEjecutar = bloquesDe(sinEjecutar, precios);
