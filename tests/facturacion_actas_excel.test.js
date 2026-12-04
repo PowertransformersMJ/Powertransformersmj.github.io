@@ -79,6 +79,29 @@ const col = (h, titulo) => h.columnas.findIndex((c) => c.titulo === titulo);
 const objetos = (h) => h.filas.slice(1).map((f) => Object.fromEntries(h.columnas.map((c, i) => [c.titulo, valor(f[i])])));
 const fechaDe = (serial) => { const d = XLSX.SSF.parse_date_code(serial); return `${d.y}-${String(d.m).padStart(2, '0')}-${String(d.d).padStart(2, '0')}`; };
 
+describe('«Resumen» explica las ODT que salen por el inventario del generador de Aceite (99 §244.9)', () => {
+  const texto = (calculo) => E.armarHojasActas({ actas: ACTAS, calculo, inventario: INV, fuentes: FUENTES, ahoraMs: T0 + 120000 })
+    .hojas.find((h) => h.nombre === 'Resumen').filas.flat().map(valor).filter((v) => typeof v === 'string').join(' | ');
+  const con = (lista, fueraDeZona) => ({ ...CALCULO, resumen: { ...CALCULO.resumen, fueraDeZona, fueraPorInventario: lista } });
+  const X1 = { nro: '77777999', subestacion: 'OMICRON', matricula: 'T1-Q/Q-ZZO', zonaOdt: 'BOLIVAR', zonaInventario: 'ORIENTE' };
+  const X2 = { nro: '77777998', subestacion: 'LAMBDA', matricula: 'T1-Q/Q-ZZL', zonaOdt: 'OCCIDENTE', zonaInventario: 'ORIENTE' };
+  test('una ODT, parte de las de «otras zonas»: su número, subestación, equipo y las dos zonas, en singular', () => {
+    const t = texto(con([X1], 4));
+    assert.match(t, /De las 4 ODT en otras zonas, 1 sale por el inventario del generador de Aceite: ODT 77777999 · OMICRON · T1-Q\/Q-ZZO \(informe: Zona Bolívar; inventario: Zona Oriente\)\. El informe de Afinia la pone en una zona de la UT, pero el inventario tiene su equipo en otra zona, donde la UT no factura; por eso no cuenta como pendiente\./);
+  });
+  test('varias, en plural; si son todas las de «otras zonas», lo dice sin «De las…»', () => {
+    const t = texto(con([X1, X2], 2));
+    assert.match(t, /Las 2 ODT en otras zonas salen por el inventario del generador de Aceite: ODT 77777999 · OMICRON · T1-Q\/Q-ZZO \(informe: Zona Bolívar; inventario: Zona Oriente\); ODT 77777998 · LAMBDA · T1-Q\/Q-ZZL \(informe: Zona Occidente; inventario: Zona Oriente\)\. El informe de Afinia las pone en una zona de la UT, pero el inventario tiene sus equipos en otra zona, donde la UT no factura; por eso no cuentan como pendientes\./);
+    assert.match(texto(con([X1], 1)), /La ODT en otras zonas sale por el inventario del generador de Aceite: ODT 77777999/);
+  });
+  test('sin la lista (un cálculo viejo, por el caché de 10 minutos) no agrega texto ni rompe', () => {
+    const sinLista = { ...CALCULO, resumen: { ...CALCULO.resumen } };
+    delete sinLista.resumen.fueraPorInventario;
+    assert.doesNotMatch(texto(sinLista), /por el inventario del generador/);
+    assert.doesNotMatch(texto(con([], 1)), /por el inventario del generador/);
+  });
+});
+
 describe('las hojas (dominio puro)', () => {
   test('los datos de prueba ejercen todos los grupos de la pestaña', () => {
     const s = CALCULO.resumen;
@@ -364,6 +387,14 @@ describe('revisión estática (lo que una prueba de ejecución no ve)', () => {
   const dominio = leer('assets', 'js', 'domain', 'facturacion_actas_excel.js');
   const pantalla = leer('assets', 'js', 'ui', 'facturacion', 'actas_excel.js');
   const pestana = leer('assets', 'js', 'ui', 'facturacion', 'actas_cidet.js');
+  test('99 §244.9: la pestaña muestra la explicación solo si el cálculo trae la lista, con el MISMO texto que el Excel', () => {
+    assert.match(pestana, /Array\.isArray\(s\.fueraPorInventario\)/, 'cuida la lista que falta (dominio viejo en caché)');
+    assert.match(pestana, /if \(porInventario\.length\) panelPend\.appendChild\(el\('p', 'fac-nota', textoFueraPorInventario\(porInventario, s\.fueraDeZona\)\)\)/);
+    const fn = (js) => { const i = js.indexOf('const textoFueraPorInventario'); return js.slice(i, js.indexOf('\n};\n', i) + 3); };
+    const dominio = leer('assets', 'js', 'domain', 'facturacion_actas_excel.js');
+    assert.ok(fn(pestana).length > 200, 'la función está en la pestaña');
+    assert.equal(fn(pestana), fn(dominio), 'la misma frase en la pantalla y en el Excel');
+  });
   test('archivos NUEVOS a propósito; el dominio es PURO (sin DOM, sin red, sin SheetJS, sin Firebase)', () => {
     for (const t of [dominio, pantalla]) assert.match(t, /Archivo NUEVO a propósito \(L-102 \/ G-006\)/);
     assert.doesNotMatch(sinComentarios(dominio), /\b(document|window|fetch|XLSX|firebase|localStorage)\b|import\(/);

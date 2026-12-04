@@ -188,6 +188,19 @@ export function filasPorPeriodo(actas) {
   return { filas, total };
 }
 
+/**
+ * Las ODT que salen porque el inventario del generador de Aceite tiene su equipo en una zona sin UT (99 §244.9), en una
+ * frase que dice que son PARTE de «en otras zonas». La misma función, copiada, en la pantalla y en el Excel (G-006).
+ */
+const textoFueraPorInventario = (xs, enOtras) => {
+  const uno = xs.length === 1;
+  const n = Math.max(Number(enOtras) || 0, xs.length);
+  const inicio = n === xs.length ? (uno ? 'La ODT en otras zonas sale' : `Las ${n} ODT en otras zonas salen`)
+    : `De las ${n} ODT en otras zonas, ${uno ? '1 sale' : xs.length + ' salen'}`;
+  return inicio + ' por el inventario del generador de Aceite: ' +
+    xs.map((x) => `ODT ${x.nro} · ${x.subestacion || 'sin subestación'} · ${x.matricula} (informe: Zona ${etiquetaZona(x.zonaOdt)}; inventario: Zona ${etiquetaZona(x.zonaInventario)})`).join('; ') +
+    `. El informe de Afinia ${uno ? 'la pone' : 'las pone'} en una zona de la UT, pero el inventario tiene ${uno ? 'su equipo' : 'sus equipos'} en otra zona, donde la UT no factura; por eso no ${uno ? 'cuenta como pendiente' : 'cuentan como pendientes'}.`;
+};
 /** Las notas del corte, como las dice la pantalla (cuántas ODT de la UT, fuera de zona, en otros estados, TPT). */
 function notasDelCorte(s) {
   const segun = (n, uno, varios) => (n === 1 ? uno : varios);
@@ -195,7 +208,9 @@ function notasDelCorte(s) {
   if (s.fueraDeZona) notas.push(`${s.fueraDeZona} en otras zonas (${segun(s.fueraDeZona, 'no se factura', 'no se facturan')} con la UT)`);
   for (const o of s.otrosEstados || []) notas.push(`${o.n} en estado ${o.estado} (${segun(o.n, 'no se factura', 'no se facturan')})`);
   if (s.tptsSinFacturar) notas.push(`${plural(s.tptsSinFacturar, 'TPT asociado', 'TPT asociados')} sin facturar en las ejecutadas`);
-  return 'La UT CIDET-CDM se factura solo en ' + textoZonasUt() + '. Del corte: ' + notas.join(' · ') + '.';
+  const porInventario = Array.isArray(s.fueraPorInventario) ? s.fueraPorInventario : [];
+  return 'La UT CIDET-CDM se factura solo en ' + textoZonasUt() + '. Del corte: ' + notas.join(' · ') + '.' +
+    (porInventario.length ? ' ' + textoFueraPorInventario(porInventario, s.fueraDeZona) : '');
 }
 
 const tptsDe = (filas) => filas.reduce((n, f) => n + (Array.isArray(f.tpts) ? f.tpts.length : 0), 0);

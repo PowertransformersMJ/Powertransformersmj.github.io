@@ -290,6 +290,62 @@ describe('calcularPendientes', () => {
   });
 });
 
+describe('la zona la decide el inventario del contrato, en un solo sentido (99 §244.9)', () => {
+  // Inventario INVENTADO: equipos que el contrato tiene en la zona sin UT (por su valor y por su etiqueta), uno sin zona,
+  // uno con una zona que el esquema no conoce, y un TPT cuyo trafo está en la zona sin UT.
+  const INV2 = { ...INV,
+    ots: [...INV.ots,
+      { matricula: 'T1-Q/Q-ZZO', subestacion: 'OMICRON', departamento: 'DEP DOS', zona: P.ZONA_SIN_UT, ot: 9010, sn: 'SNX1010' },
+      { matricula: 'T1-Q/Q-ZZL', subestacion: 'LAMBDA', departamento: 'DEP DOS', zona: 'Oriente', ot: 9011, sn: 'SNX1011' },
+      { matricula: 'T1-Q/Q-ZZS', subestacion: 'SIGMA', departamento: 'DEP DOS', zona: '', ot: 9012, sn: 'SNX1012' },
+      { matricula: 'T1-Q/Q-ZZX', subestacion: 'XI', departamento: 'DEP DOS', zona: 'ZONA INVENTADA', ot: 9013, sn: 'SNX1013' }],
+    tpts: [...INV.tpts, { matricula: 'TPTZ1-ZZO', trafo: 'T1-Q/Q-ZZO', serie: 'SNTPT9', kva: 50 }] };
+  const q = {
+    ejecutada: odt({ zona: 'BOLIVAR', subestacion: 'OMICRON', equipo: 'TRANSFORMADOR T1Q/QZZO NS.SNX1010' }),
+    generada: odt({ zona: 'BOLIVAR', subestacion: 'OMICRON', equipo: 'T1Q/QZZO', estado: 'GENERADA', ejecucion: '' }),
+    noEjecutada: odt({ zona: 'OCCIDENTE', subestacion: 'OMICRON', equipo: 'T1Q/QZZO', estado: 'NO EJECUTADA' }),
+    tptPropio: odt({ zona: 'OCCIDENTE', subestacion: 'OMICRON', equipo: 'TPTZ1ZZO' }),
+    porEtiqueta: odt({ zona: 'BOLIVAR', subestacion: 'LAMBDA', equipo: 'T1Q/QZZL' }),
+    sinZona: odt({ zona: 'BOLIVAR', subestacion: 'SIGMA', equipo: 'T1Q/QZZS' }),
+    zonaRara: odt({ zona: 'BOLIVAR', subestacion: 'XI', equipo: 'T1Q/QZZX' }),
+    otraZonaUt: odt({ zona: 'BOLIVAR', equipo: 'T2Q/QZZA' }),
+    informeSinUt: odt({ zona: P.ZONA_SIN_UT, equipo: 'T1Q/QZZA' }),
+    sinReconocer: odt({ zona: 'BOLIVAR', subestacion: 'OMEGA', equipo: 'EQUIPO DESCONOCIDO' }),
+    // Creada de ÚLTIMA pero con el número más bajo (la lista va ordenada por número) y con la subestación escrita distinto
+    // en la ODT (la lista lleva la del inventario).
+    ultimaConNumeroBajo: odt({ nro: '10000000', zona: 'OCCIDENTE', subestacion: 'OMICRON (DEP DOS)', equipo: 'T1Q/QZZO' })
+  };
+  const r = P.calcularPendientes({ odts: Object.values(q), inventario: INV2, actas: [] });
+  const s = r.resumen;
+  const todas = [...r.ejecutadasSinFacturar, ...r.aMedias, ...r.sinEjecutar, ...r.sinReconocer, ...r.facturadas].map((f) => f.nro);
+  const fuera = [q.ejecutada, q.generada, q.noEjecutada, q.tptPropio, q.porEtiqueta, q.ultimaConNumeroBajo].map((x) => x.nro).sort();
+
+  test('el inventario la pone en la zona sin UT: sale de TODOS los grupos (también GENERADA, NO EJECUTADA y el TPT por su trafo)', () => {
+    assert.deepEqual(s.fueraPorInventario.map((x) => x.nro), fuera, 'en la lista nueva, ordenada por número');
+    for (const n of fuera) assert.ok(!todas.includes(n), `${n} no está en ningún grupo`);
+    assert.deepEqual(s.otrosEstados, [], 'la NO EJECUTADA de la zona sin UT no cuenta entre «otros estados»');
+    const x = s.fueraPorInventario.find((y) => y.nro === q.ejecutada.nro);
+    assert.deepEqual(x, { nro: q.ejecutada.nro, subestacion: 'OMICRON', matricula: 'T1-Q/Q-ZZO', zonaOdt: 'BOLIVAR', zonaInventario: P.ZONA_SIN_UT });
+    assert.equal(s.fueraPorInventario.find((y) => y.nro === q.tptPropio.nro).matricula, 'TPTZ1-ZZO');
+    assert.equal(s.fueraPorInventario[0].nro, '10000000', 'la creada de última va primero: ordenada por número');
+    assert.equal(s.fueraPorInventario[0].subestacion, 'OMICRON', 'la subestación del inventario, no la de la ODT');
+  });
+  test('un solo sentido: lo que el informe pone fuera sigue fuera (sin lista); sin zona, zona desconocida u otra zona de la UT: sigue la ODT', () => {
+    assert.ok(!s.fueraPorInventario.some((x) => x.nro === q.informeSinUt.nro));
+    assert.deepEqual(r.ejecutadasSinFacturar.map((f) => f.nro).sort(), [q.sinZona.nro, q.zonaRara.nro, q.otraZonaUt.nro].sort());
+    assert.deepEqual(r.sinReconocer.map((f) => f.nro), [q.sinReconocer.nro]);
+  });
+  test('las cuentas cierran: delUt = fueraDeZona + enZonas; enZonas = lo que queda en los grupos', () => {
+    assert.deepEqual([s.delUt, s.fueraDeZona, s.enZonas], [11, 7, 4]);
+    assert.equal(s.delUt, s.fueraDeZona + s.enZonas);
+    assert.equal(s.enZonas, todas.length);
+  });
+  test('sin equipos en la zona sin UT, el cálculo de siempre no cambia (la lista va vacía)', () => {
+    const base = P.calcularPendientes({ odts: [odt({}), odt({ zona: 'ORIENTE' })], inventario: INV, actas: [] }).resumen;
+    assert.deepEqual([base.delUt, base.fueraDeZona, base.enZonas, base.fueraPorInventario], [2, 1, 1, []]);
+  });
+});
+
 describe('el corte de ODT: el último con la UT, versión 3 y completo', () => {
   const c = (id, fechaDatos, creadoEnMs, empresas, version = 3) => ({ id, fechaDatos, creadoEnMs, version, porEmpresa: empresas.map((clave) => ({ clave, total: 1 })) });
   test('elige el de datos más recientes entre los que tienen ODT de la UT', () => {
