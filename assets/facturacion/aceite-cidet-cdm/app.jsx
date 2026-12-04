@@ -38,6 +38,8 @@ const TIPO_ALCANCE = 'Mantenimiento predictivo';
 // Por departamento salen dos actas, cada una solo con sus ítems:
 //  - CIDET (laboratorio): análisis de aceite, ítems 1-8 y 12.
 //  - CDM (toma de muestras): __SGM_DATO_61__.
+const LABORATORIO_CIDET = { departamento: '__SGM_DATO_66__', municipio: '__SGM_DATO_67__' };
+
 const TIPOS_ACTA = {
   CIDET: { items: [1, 2, 3, 4, 5, 6, 7, 8, 12], etiqueta: 'análisis de aceite' },
   CDM:   { items: [9, 10, 11, 13, 14],           etiqueta: 'toma de muestras' }
@@ -412,6 +414,7 @@ async function generateDocx(payload) {
   // Varios departamentos o zonas en la misma acta: se listan todos en el encabezado
   const zonaDisplay = valoresUnicos(trafosFact, 'zona');
   const departamentoDisplay = valoresUnicos(trafosFact, 'departamento');
+  const esCidet = String(payload.tipoActa || '').startsWith('CIDET');
 
   // ---- REEMPLAZOS DE CABECERA Y CAMPOS ÚNICOS ----
   const replacements = [
@@ -421,8 +424,12 @@ async function generateDocx(payload) {
     [`<w:t xml:space="preserve">__SGM_DATO_23__ SN. __SGM_DATO_18__ __SGM_DATO_24__ </w:t>`, `<w:t xml:space="preserve">${escapeXml(alcanceFinal)}</w:t>`, 1],
     [`<w:t>- __SGM_DATO_53__</w:t>`, `<w:t>- ${escapeXml(subestacionDisplay)}</w:t>`, 1],
     [`<w:t xml:space="preserve"> __SGM_DATO_25__ – __SGM_DATO_26__</w:t>`, `<w:t xml:space="preserve">${escapeXml(fechaServicioStrXml)}</w:t>`, 1],
-    [`<w:t>__SGM_DATO_55__</w:t>`, `<w:t>${escapeXml(zonaDisplay)}</w:t>`, 1],
-    [`<w:t>__SGM_DATO_56__</w:t>`, `<w:t>${escapeXml(departamentoDisplay)}</w:t>`, 1],
+    ...(esCidet ? [
+      [`<w:t xml:space="preserve">Departamento: </w:t>`, `<w:t xml:space="preserve">Municipio: </w:t>`, 1],
+      [`<w:t xml:space="preserve">Zona: </w:t>`, `<w:t xml:space="preserve">Departamento: </w:t>`, 1],
+    ] : []),
+    [`<w:t>__SGM_DATO_55__</w:t>`, `<w:t>${escapeXml(esCidet ? LABORATORIO_CIDET.departamento : zonaDisplay)}</w:t>`, 1],
+    [`<w:t>__SGM_DATO_56__</w:t>`, `<w:t>${escapeXml(esCidet ? LABORATORIO_CIDET.municipio : departamentoDisplay)}</w:t>`, 1],
     [`<w:t>__SGM_DATO_27__ - __SGM_DATO_28__</w:t>`, `<w:t>${escapeXml(periodoFactStr)}</w:t>`, 1],
     [`<w:t>Total facturado mes de __SGM_DATO_29__   $ __SGM_DATO_10__ SIN IVA</w:t>`, `<w:t>${escapeXml(totalLabel)}</w:t>`, 1],
     [`<w:t>$ __SGM_DATO_10__</w:t>`, `<w:t>$ ${totalFmt}</w:t>`, 1],

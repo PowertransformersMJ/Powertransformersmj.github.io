@@ -2,7 +2,7 @@
  "nota": "99 §240: el lugar (contexto) de cada marca __SGM_DATO_NN__ de app.jsx y estilos.css, derivado con Babel 7.25.0 (programa) y tokensCss (estilos) por scripts/facturacion-programa.mjs, y su tipo (privado o de un acta anterior/catálogo); «ultima»: el último número de marca usado (el de una marca retirada no se vuelve a usar). La clase de caracteres de cada contexto está en assets/js/domain/facturacion_marcas.js. No se edita a mano: lo escribe el script y lo revisa tests/facturacion_estatico.test.js.",
  "generador": "aceite-cidet-cdm",
  "programa": {
-  "sha256": "c5dae7cf3ee4d14bb6bf9807dec2385fd642142ee10d2c6a750546cc640d0532",
+  "sha256": "70ff88437b1aec401d5722b8fae853c84f910c79828b9e23fffb0edf00579525",
   "marcas": {
    "10": ["js-plantilla"],
    "11": ["js-plantilla"],
@@ -60,6 +60,8 @@
    "63": ["js-comentario-linea"],
    "64": ["js-comentario-linea"],
    "65": ["js-comentario-linea"],
+   "66": ["js-comilla-simple"],
+   "67": ["js-comilla-simple"],
    "01": ["js-comilla-simple"],
    "02": ["js-comilla-simple", "js-plantilla"],
    "03": ["js-comilla-simple"],
@@ -132,6 +134,8 @@
   "63": "acta",
   "64": "acta",
   "65": "acta",
+  "66": "acta",
+  "67": "acta",
   "01": "privado",
   "02": "privado",
   "03": "privado",
@@ -142,5 +146,5 @@
   "08": "privado",
   "09": "privado"
  },
- "ultima": "65"
+ "ultima": "67"
 }
