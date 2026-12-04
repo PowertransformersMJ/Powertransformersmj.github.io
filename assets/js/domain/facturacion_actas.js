@@ -443,8 +443,9 @@ export async function leerActaXlsx({ nombre, bytes }, { inflar } = {}) {
   if (!tipo && nom) tipo = nom.tipo;
   if (!tipo) bloqueos.push('No se sabe si el acta es CIDET o CDM: ni la fila «Tipo de acta» ni el nombre del archivo lo dicen.');
   else if (nom && nom.tipo !== tipo) avisos.push('El nombre del archivo dice ' + nom.tipo + ' pero la fila «Tipo de acta» dice ' + tipo + ': se registra como ' + tipo + '.');
-  // Departamento: el del NOMBRE, contrastado con la fila.
-  const deptosFila = listaUnica(deEtiqueta(etq, 'departamento'));
+  // Departamento: el del NOMBRE, contrastado con la fila. En la CIDET la fila «Departamento» es la del laboratorio, no la
+  // de los equipos (99 §244.11): manda el nombre y la fila no se contrasta ni sirve de respaldo.
+  const deptosFila = tipo === 'CIDET' ? [] : listaUnica(deEtiqueta(etq, 'departamento'));
   let departamento = nom ? nom.departamento : '';
   if (!nom) avisos.push('El nombre del archivo no tiene la forma de los del generador («ACTA DE CONCILIACIÓN …»): el departamento sale de la fila «Departamento».');
   if (!departamento && deptosFila.length === 1) departamento = deptosFila[0];
