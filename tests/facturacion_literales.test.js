@@ -53,7 +53,11 @@ function archivosDelModulo() {
     // 99 §244: «Actas y pendientes · UT CIDET-CDM» (lo de ui/facturacion/ ya entra arriba).
     'assets/js/domain/facturacion_actas.js', 'assets/js/domain/facturacion_pendientes.js', 'assets/js/data/facturacion_actas.js',
     // 99 §244.8: «Descargar Excel» (la pantalla, ui/facturacion/actas_excel.js, ya entra arriba).
-    'assets/js/domain/facturacion_actas_excel.js']) out.push(join(RAIZ, f));
+    'assets/js/domain/facturacion_actas_excel.js',
+    // 99 §244.10: los pendientes sin ODT, sus zonas y catálogo, y su Excel (la pantalla, ui/facturacion/actas_excel_inventario.js,
+    // ya entra arriba).
+    'assets/js/domain/facturacion_zonas_ut.js', 'assets/js/domain/facturacion_pendientes_inventario.js',
+    'assets/js/domain/facturacion_actas_excel_inventario.js']) out.push(join(RAIZ, f));
   return out;
 }
 

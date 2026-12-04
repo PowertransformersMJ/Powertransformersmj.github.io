@@ -5,22 +5,30 @@
 // UT CIDET-CDM (contrato 4125000086). Solo ADMINISTRADORES con perfil (la regla de Firestore lo vuelve a exigir): a
 // los demás, un aviso y NADA de datos (ni siquiera se consulta la base). La página la monta por import() la PRIMERA vez
 // que se abre la pestaña (Firestore se lee solo entonces); la pestaña «Generadores» (ui/facturacion/app.js) no cambia.
-//   A. Actas generadas: las registradas en facturacion_actas, por periodo (el más reciente primero) con el total del
-//      mes (sin las anuladas). Por acta: «Ver equipos», «Abrir Word» / «Abrir Excel» (los bytes guardados en Firestore,
+//   A. Actas generadas: las registradas en facturacion_actas, por periodo (el más reciente primero) con lo FACTURADO
+//      (enviadas o aprobadas) y lo PREPARADO sin enviar de cada mes (sin las anuladas; las mismas cifras del Excel:
+//      sumasPorEstado). Por acta: «Ver equipos», «Abrir Word» / «Abrir Excel» (los bytes guardados en Firestore,
 //      comprobados con su huella SHA-256: nunca Storage) y «Cambiar estado» (confirmación en la página, en dos pasos;
 //      anular dice que el acta deja de contar como facturada). «Registrar actas»: el .zip del generador o los pares
 //      Word + Excel → vista previa con avisos (repetida, sin gemelo, otro contrato: no se guardan; equipo en otra acta
 //      del mismo tipo con servicio que se cruza: aviso) → «Guardar N actas» → «Sí, guardar» (un lote por acta).
-//   B. Equipos pendientes por facturar: calculados en vivo (domain/facturacion_pendientes.js) con el ÚLTIMO corte de ODT
-//      que tenga ODT de la UT (versión 3, completo), el inventario y el catálogo del generador de Aceite y las actas no
-//      anuladas. La pantalla dice de cuándo es cada fuente; si una no se pudo leer, lo dice y no pinta «sin pendientes».
-//      Facturada = un acta CIDET y un acta CDM; con una sola, «Facturadas a medias» (a la vista, con lo que falta); las
-//      facturadas por su fecha prevista también van a la vista (1.ª revisión de 99 §244). Los TPT sin facturar de trafos
-//      ya facturados van en su propio grupo, a la vista (2.ª revisión).
-//   «Descargar Excel» (99 §244.8): un libro con lo que la pestaña está mostrando (qué se facturó en cada mes y qué está
-//      pendiente). Se activa cuando las actas se leyeron y los pendientes se calcularon CON ESA MISMA lista; arma el libro
-//      con una foto de ese momento. El módulo nuevo (ui/facturacion/actas_excel.js) se carga con import() solo al
-//      pulsarlo: si no carga, la pestaña sigue igual y lo dice.
+//   B. Equipos pendientes por facturar (99 §244.10: «no mezcles el modulo de ODT con la facturacion»): calculados en vivo
+//      (domain/facturacion_pendientes_inventario.js) SOLO con el inventario del generador de Aceite (trafos, TPT y
+//      catálogo) y las actas registradas. NO se lee nada del módulo de ODT (ni cortes, ni el informe de Afinia, ni
+//      fechas o números de ODT): una prueba estática lo fija. Los equipos del inventario en las zonas de la UT se cruzan
+//      con las actas no anuladas: facturado = en un acta CIDET y en un acta CDM, las dos enviadas o aprobadas; a medias
+//      (con el valor real de la parte sin enviar); en acta preparada (con su valor real); sin acta (con su valor
+//      estimado); y lo que está en actas pero no en ese inventario, aparte, para revisarlo. La pantalla dice de cuándo es
+//      cada fuente; si una no se pudo leer, o el inventario no tiene equipos en las zonas de la UT, lo dice y no pinta
+//      «sin pendientes». Las zonas, las etiquetas y el lugar salen de domain/facturacion_zonas_ut.js (no de
+//      facturacion_pendientes.js, que importa el módulo de ODT): siguiendo los imports de esta pestaña y de su Excel no se
+//      llega a ningún archivo de ODT (una prueba lo recorre).
+//   «Descargar Excel» (99 §244.8, coherente con 99 §244.10): un libro con lo que la pestaña está mostrando (qué se
+//      facturó en cada mes, qué está preparado sin enviar y qué equipos faltan). Se activa cuando las actas se leyeron y
+//      los pendientes se calcularon CON ESA MISMA lista; arma el libro con una foto de ese momento. El módulo NUEVO
+//      (ui/facturacion/actas_excel_inventario.js) se carga con import() solo al pulsarlo: si no carga, la pestaña sigue
+//      igual y lo dice. Es otro archivo (no actas_excel.js) para que, con el caché de 10 minutos, la pestaña nueva nunca
+//      use un Excel viejo que armaría en silencio las hojas de las ODT.
 // Departamentos y zonas se muestran con la etiqueta del esquema de SGM (mayúscula inicial y tilde); lo guardado no
 // cambia. La matrícula no parte línea en las tablas (2.ª revisión de 99 §244).
 // Todo va sobre superficies (.fac-seccion): la página real pinta debajo la foto de AQUA y el texto suelto no se leía.
@@ -32,12 +40,14 @@ import {
   prepararRegistro, revisarContraRegistro, sePuedeGuardar, agruparPorPeriodo, textoPeriodo, fechaDMA, formatoCOP,
   subtotalEquipo, inflarConFlujos
 } from '../../domain/facturacion_actas.js';
-import { calcularPendientes, elegirCorteUt, revisarCorte, textoZonasUt, etiquetaDepartamento, etiquetaZona } from '../../domain/facturacion_pendientes.js';
+// Las zonas y las etiquetas, del archivo NUEVO sin ODT (99 §244.10, revisión); el cálculo es el nuevo, sin ODT.
+import { textoZonasUt, etiquetaDepartamento, etiquetaZona, textoLugar } from '../../domain/facturacion_zonas_ut.js';
+import {
+  calcularPendientesInventario, sumasPorEstado, ESTADOS_FACTURADO, ETIQUETA_TIPO_EQUIPO, NOTA_VALORES, NOTA_SIN_CATALOGO_INVENTARIO, NOTA_UNIVERSO_VACIO
+} from '../../domain/facturacion_pendientes_inventario.js';
 import { crearRepositorioActas } from '../../data/facturacion_actas.js';
 import { crearRepositorioFacturacion, MSG_SOLO_ADMIN, MSG_SIN_PERFIL } from '../../data/facturacion_generadores.js';
 import { huellaSha256 } from '../../domain/facturacion_carga.js';
-import { crearRepositorioCortes } from '../../data/odt_afinia_cortes.js';
-import { textoFechaDatos } from '../../domain/odt_afinia_indicadores.js';
 
 // ── Ayudas puras ───────────────────────────────────────────────────────────────────────────────────────────────
 const FECHA = typeof Intl !== 'undefined'
@@ -70,21 +80,10 @@ export function porQuien(p, ms) {
 const plural = (n, uno, varios) => n + ' ' + (n === 1 ? uno : varios);
 /** «Le falta…» → «le falta…» (tras dos puntos va minúscula); una sigla al comienzo («CIDET…», «TPT…») queda igual. */
 const minusculaInicial = (t) => (/^\p{Lu}\p{Ll}/u.test(String(t || '')) ? t.charAt(0).toLowerCase() + t.slice(1) : String(t || ''));
-/**
- * Las ODT que salen porque el inventario del generador de Aceite tiene su equipo en una zona sin UT (99 §244.9), en una
- * frase que dice que son PARTE de «en otras zonas». La misma función, copiada, en la pantalla y en el Excel (G-006).
- */
-const textoFueraPorInventario = (xs, enOtras) => {
-  const uno = xs.length === 1;
-  const n = Math.max(Number(enOtras) || 0, xs.length);
-  const inicio = n === xs.length ? (uno ? 'La ODT en otras zonas sale' : `Las ${n} ODT en otras zonas salen`)
-    : `De las ${n} ODT en otras zonas, ${uno ? '1 sale' : xs.length + ' salen'}`;
-  return inicio + ' por el inventario del generador de Aceite: ' +
-    xs.map((x) => `ODT ${x.nro} · ${x.subestacion || 'sin subestación'} · ${x.matricula} (informe: Zona ${etiquetaZona(x.zonaOdt)}; inventario: Zona ${etiquetaZona(x.zonaInventario)})`).join('; ') +
-    `. El informe de Afinia ${uno ? 'la pone' : 'las pone'} en una zona de la UT, pero el inventario tiene ${uno ? 'su equipo' : 'sus equipos'} en otra zona, donde la UT no factura; por eso no ${uno ? 'cuenta como pendiente' : 'cuentan como pendientes'}.`;
-};
 /** «<Departamento> · Zona <Zona>»: el departamento y la zona del acta con su etiqueta del esquema (solo presentación). */
 const lugarActa = (departamento, zona) => etiquetaDepartamento(departamento) + (zona ? ' · Zona ' + etiquetaZona(zona) : '');
+/** Pesos con el signo pegado a la cifra (espacio que no parte línea): a 320 px el «$» no queda solo al final de una línea. */
+const pesos = (n) => formatoCOP(n).replace('$ ', '$\u00a0');
 
 // ── Pantalla ───────────────────────────────────────────────────────────────────────────────────────────────────
 function esperarSesion(ms = 30000) {
@@ -148,7 +147,7 @@ const mensaje = (clase, texto, rol) => el('p', 'fac-mensaje' + (clase ? ' fac-me
 /**
  * Monta la pestaña en `raiz`.
  * @param {HTMLElement} raiz
- * @param {object} [opciones]  repos inyectados (pruebas): {actas, generadores, cortes}
+ * @param {object} [opciones]  repos inyectados (pruebas): {actas, generadores}
  */
 export async function montarActasCidet(raiz, opciones = {}) {
   const sesion = await esperarSesion();
@@ -165,11 +164,10 @@ export async function montarActasCidet(raiz, opciones = {}) {
 
   const repoActas = opciones.actas || crearRepositorioActas();
   const repoGen = opciones.generadores || crearRepositorioFacturacion();
-  const repoCortes = opciones.cortes || crearRepositorioCortes();
 
   const st = {
     actas: null, leyendoActas: true, errorActas: '', actasLeidasEn: null,
-    fuentes: { leyendo: true, inventario: null, version: null, errorInventario: '', corte: null, leido: null, sinCorte: false, motivoCorte: '', errorCorte: '' },
+    fuentes: { leyendo: true, inventario: null, version: null, errorInventario: '' },
     calculo: null, calculoDe: null,
     abiertas: new Set(), cambio: null, trabajando: '', errores: {}, hecho: '',
     carga: null,
@@ -275,10 +273,16 @@ export async function montarActasCidet(raiz, opciones = {}) {
       return caja;
     }
     const anular = c.estado === 'anulada';
+    // Qué cambia en los pendientes (99 §244.10): solo Enviada y Aprobada cuentan como facturadas.
+    const cuenta = ESTADOS_FACTURADO.includes(c.estado);
+    const contaba = ESTADOS_FACTURADO.includes(a.estado);
     const texto = `¿Cambiar el estado de «${a.nombre}» de ${ETIQUETA_ESTADO[a.estado] || 'desconocido'} a ${ETIQUETA_ESTADO[c.estado]}? `
       + (anular
-        ? 'Al anularla, esta acta DEJA DE CONTAR COMO FACTURADA: sus equipos vuelven a salir como pendientes (o como «facturadas a medias», si su otra acta del mismo servicio, CIDET o CDM, sigue vigente) y su total no suma en el mes. Nada se borra; el estado se puede volver a cambiar.'
-        : (a.estado === 'anulada' ? 'El acta vuelve a contar como facturada. ' : '') + 'Nada se borra.');
+        ? 'Al anularla, esta acta DEJA DE CONTAR: cada equipo suyo queda en el estado que le dan las demás actas vigentes (puede seguir facturado si está en otra acta del mismo tipo enviada o aprobada; si no, queda a medias, en acta preparada o sin acta) y su total no suma en el mes. Nada se borra; el estado se puede volver a cambiar.'
+        : (a.estado === 'anulada' ? 'El acta vuelve a contar. ' : '')
+          + (cuenta && !contaba ? 'Con este estado cuenta como FACTURADA: cada equipo suyo queda facturado si también está en un acta del otro tipo (CIDET o CDM) enviada o aprobada. ' : '')
+          + (!cuenta && contaba ? 'Con este estado ya NO cuenta como facturada: sus equipos pueden pasar a «A medias» o a «En acta preparada», salvo los que estén en otra acta del mismo tipo enviada o aprobada (esos siguen como estaban). ' : '')
+          + 'Nada se borra.');
     caja.appendChild(el('p', 'fac-confirmar', texto, { id: 'fa-conf-' + a.id, tabindex: '-1' }));
     const acc = el('div', 'fac-acciones');
     acc.append(
@@ -287,6 +291,13 @@ export async function montarActasCidet(raiz, opciones = {}) {
     );
     caja.appendChild(acc);
     return caja;
+  }
+
+  /** «N actas · facturado (enviadas o aprobadas) $ X · preparado sin enviar $ Y»: las cifras del Excel (sumasPorEstado). */
+  function textoMes(g) {
+    const t = sumasPorEstado(g.actas);
+    return `${plural(g.actas.length - g.anuladas, 'acta', 'actas')} · facturado (enviadas o aprobadas) ${pesos(t.facturado)} · preparado sin enviar ${pesos(t.preparado)}`
+      + (g.anuladas ? ` · ${g.anuladas === 1 ? '1 anulada (no suma)' : g.anuladas + ' anuladas (no suman)'}` : '');
   }
 
   function pintarLista() {
@@ -311,7 +322,7 @@ export async function montarActasCidet(raiz, opciones = {}) {
       const cab = el('div', 'fac-grupo-cabeza');
       cab.append(
         el('h3', 'fac-grupo-titulo', titulo.charAt(0).toUpperCase() + titulo.slice(1), { id: 'fa-g-' + (g.periodo || 'sin') }),
-        el('p', 'fac-grupo-total', `${plural(g.actas.length - g.anuladas, 'acta', 'actas')} · total del mes ${formatoCOP(g.total)}` + (g.anuladas ? ` · ${g.anuladas === 1 ? '1 anulada (no suma)' : g.anuladas + ' anuladas (no suman)'}` : ''))
+        el('p', 'fac-grupo-total', textoMes(g))
       );
       sec.appendChild(cab);
       const cont = el('div', 'fac-actas');
@@ -494,7 +505,7 @@ export async function montarActasCidet(raiz, opciones = {}) {
     pintarLista();
     try {
       await repoActas.cambiarEstado(a, c.estado);
-      st.hecho = `Listo: «${a.nombre}» quedó ${ETIQUETA_ESTADO[c.estado]}.` + (c.estado === 'anulada' ? ' Ya no cuenta como facturada.' : '');
+      st.hecho = `Listo: «${a.nombre}» quedó ${ETIQUETA_ESTADO[c.estado]}.` + (c.estado === 'anulada' ? ' Ya no cuenta en los pendientes ni en lo facturado o preparado del mes.' : '');
       anunciar(st.hecho);
       st.cambio = null;
       await recargarActas();
@@ -512,17 +523,16 @@ export async function montarActasCidet(raiz, opciones = {}) {
     enfocar(buscar(`[data-fa="estado"][data-id="${a.id}"]`));
   }
 
-  // ── B. Pendientes ──
+  // ── B. Pendientes (99 §244.10: el inventario del generador de Aceite y las actas; nada del módulo de ODT) ──
   function pintarPendientes() {
     pintarExcel();
     panelPend.textContent = '';
     const f = st.fuentes;
-    panelPend.appendChild(el('p', 'fac-nota', 'La UT CIDET-CDM se factura solo en ' + textoZonasUt() + '. Cada servicio se cobra en dos actas: la CIDET (análisis) y la CDM (toma de muestras). Una ODT cuenta como facturada si su equipo está en un acta CIDET y en un acta CDM registradas, no anuladas, cuyo servicio contiene la fecha de la ODT (la de ejecución; si no la trae, la prevista); si está en una sola de las dos, sale en «Facturadas a medias». Se calcula al abrir esta pestaña; no se guarda.'));
-    if (f.leyendo || st.leyendoActas) { panelPend.appendChild(mensaje('', 'Leyendo el último corte de ODT, el inventario del generador de Aceite y las actas registradas…', 'status')); return; }
+    panelPend.appendChild(el('p', 'fac-nota', 'La UT CIDET-CDM se factura solo en ' + textoZonasUt() + '. Aquí se cruzan los equipos del inventario del generador de Aceite que están en esas zonas (trafos y TPT) con las actas registradas que no están anuladas. Cada equipo se cobra en dos actas: la CIDET (análisis) y la CDM (toma de muestras). Un equipo está facturado cuando está en un acta CIDET y en un acta CDM, las dos enviadas o aprobadas; si está en un acta preparada (sin enviar), sale en «En acta preparada». Se calcula al abrir esta pestaña; no se guarda.'));
+    if (f.leyendo || st.leyendoActas) { panelPend.appendChild(mensaje('', 'Leyendo el inventario del generador de Aceite y las actas registradas…', 'status')); return; }
     const problemas = [];
     if (st.errorActas) problemas.push('Las actas registradas: ' + st.errorActas);
     if (f.errorInventario) problemas.push('El inventario del generador de Aceite: ' + f.errorInventario);
-    if (f.errorCorte) problemas.push('El corte de ODT: ' + f.errorCorte);
     if (problemas.length) {
       panelPend.appendChild(mensaje('error', 'No se pueden calcular los pendientes porque no se pudo leer todo lo que hace falta. Mientras tanto no se sabe qué falta por facturar.', 'alert'));
       const ul = el('ul', 'fac-problemas');
@@ -534,129 +544,123 @@ export async function montarActasCidet(raiz, opciones = {}) {
       return;
     }
     if (!f.inventario) {
-      panelPend.appendChild(mensaje('aviso', 'Los datos del generador de Aceite (UT CIDET-CDM) todavía no están cargados en Facturación: cárguelos en la pestaña «Generadores» con el archivo original. Sin su inventario no se sabe qué equipo es cada ODT.', 'status'));
-      return;
-    }
-    if (f.sinCorte) {
-      panelPend.appendChild(mensaje('aviso', 'Todavía no hay un corte de ODT con ODT de la UT CIDET-CDM: guárdelo en Firma de ODT › Indicadores con el informe de Afinia y vuelva a esta pestaña.', 'status'));
-      return;
-    }
-    if (f.motivoCorte) {
-      panelPend.appendChild(fuentesTexto());
-      panelPend.appendChild(mensaje('aviso', f.motivoCorte, 'status'));
+      panelPend.appendChild(mensaje('aviso', 'Los datos del generador de Aceite (UT CIDET-CDM) todavía no están cargados en Facturación: cárguelos en la pestaña «Generadores» con el archivo original. Sin su inventario no se sabe qué equipos faltan por facturar.', 'status'));
       return;
     }
     const r = st.calculo;
     if (!r) return;
     panelPend.appendChild(fuentesTexto());
     const s = r.resumen;
-    const cifras = el('ul', 'fac-cifras', null, { 'aria-label': 'Resumen de los pendientes' });
-    const cifra = (n, que, extra, clase) => { const li = el('li', 'fac-cifra' + (clase ? ' fac-cifra--' + clase : '')); li.append(el('span', 'fac-cifra-n', String(n)), el('span', 'fac-cifra-que', que)); if (extra) li.appendChild(el('span', 'fac-cifra-extra', extra)); cifras.appendChild(li); };
     const segun = (n, uno, varios) => (n === 1 ? uno : varios);
-    cifra(s.ejecutadasSinFacturar, segun(s.ejecutadasSinFacturar, 'ejecutada sin facturar', 'ejecutadas sin facturar'), s.valorEjecutadas != null ? 'valor estimado ' + formatoCOP(s.valorEjecutadas) : '', 'mal');
-    cifra(s.aMedias, segun(s.aMedias, 'facturada a medias (le falta un acta)', 'facturadas a medias (les falta un acta)'), '', s.aMedias ? 'aviso' : '');
-    cifra(s.sinEjecutar, 'sin ejecutar (GENERADA)', s.valorSinEjecutar != null && s.sinEjecutar ? 'valor estimado ' + formatoCOP(s.valorSinEjecutar) : '', 'aviso');
-    cifra(s.sinReconocer, 'sin reconocer (revisar a mano)', '', s.sinReconocer ? 'aviso' : '');
-    cifra(s.facturadas, segun(s.facturadas, 'facturada', 'facturadas'), '', 'ok');
+    // Sin equipos de la UT en el inventario (p. ej. sin la columna de zona) no se sabe qué falta: nunca un «sin pendientes».
+    const sinUniverso = !s.universo.total;
+    if (sinUniverso) panelPend.appendChild(mensaje('aviso', NOTA_UNIVERSO_VACIO, 'alert'));
+    const cifras = el('ul', 'fac-cifras', null, { 'aria-label': 'Resumen de los equipos de la UT' });
+    const cifra = (n, que, extra, clase) => { const li = el('li', 'fac-cifra' + (clase ? ' fac-cifra--' + clase : '')); li.append(el('span', 'fac-cifra-n', String(n)), el('span', 'fac-cifra-que', que)); if (extra) li.appendChild(el('span', 'fac-cifra-extra', extra)); cifras.appendChild(li); };
+    const trafosTpt = (c) => `${plural(c.trafos, 'trafo', 'trafos')} · ${plural(c.tpts, 'TPT', 'TPT')}`;
+    cifra(s.facturados.total, segun(s.facturados.total, 'facturado (acta CIDET y acta CDM enviadas o aprobadas)', 'facturados (acta CIDET y acta CDM enviadas o aprobadas)'), trafosTpt(s.facturados), 'ok');
+    // A medias: el valor real de la parte que falta, si está en un acta sin enviar (el mismo del Excel).
+    cifra(s.aMedias.total, segun(s.aMedias.total, 'a medias (le falta un acta enviada)', 'a medias (les falta un acta enviada)'),
+      s.aMedias.total ? trafosTpt(s.aMedias) + (s.aMedias.valor ? ' · valor real sin enviar ' + pesos(s.aMedias.valor) : '') : '', s.aMedias.total ? 'aviso' : '');
+    cifra(s.preparada.total, 'en acta preparada (sin enviar)', `${trafosTpt(s.preparada)} · valor real ${pesos(s.preparada.valor)}`, s.preparada.total ? 'aviso' : '');
+    cifra(s.sinActa.total, 'sin acta', trafosTpt(s.sinActa) + (s.sinActa.valor != null ? ' · valor estimado ' + pesos(s.sinActa.valor) : ''), s.sinActa.total ? 'mal' : '');
+    cifra(s.enActasFuera.total, 'en actas, fuera del inventario de la UT (revisar a mano)', s.enActasFuera.total ? 'valor en las actas ' + pesos(s.enActasFuera.valor) : '', s.enActasFuera.total ? 'aviso' : '');
     panelPend.appendChild(cifras);
-    const notas = [`${plural(s.enZonas, 'ODT', 'ODT')} de la UT en esas zonas en el corte`];
-    if (s.fueraDeZona) notas.push(`${s.fueraDeZona} en otras zonas (${segun(s.fueraDeZona, 'no se factura', 'no se facturan')} con la UT)`);
-    for (const o of s.otrosEstados) notas.push(`${o.n} en estado ${o.estado} (${segun(o.n, 'no se factura', 'no se facturan')})`);
-    if (s.tptsSinFacturar) notas.push(`${plural(s.tptsSinFacturar, 'TPT asociado', 'TPT asociados')} sin facturar en las ejecutadas`);
-    if (s.tptsDeFacturadas) notas.push(`${plural(s.tptsDeFacturadas, 'TPT sin facturar', 'TPT sin facturar')} de trafos ya facturados (abajo)`);
+    const notas = [`${plural(s.universo.total, 'equipo', 'equipos')} de la UT en el inventario (${trafosTpt(s.universo)})`];
+    if (s.inventarioFuera.total) notas.push(`${s.inventarioFuera.total} fuera de las zonas de la UT en el inventario (sin zona o en una zona donde la UT no factura): no se ${segun(s.inventarioFuera.total, 'cuenta', 'cuentan')}`);
+    if (s.actasAnuladas) notas.push(`${plural(s.actasAnuladas, 'acta anulada', 'actas anuladas')} (no ${segun(s.actasAnuladas, 'cuenta', 'cuentan')})`);
     panelPend.appendChild(el('p', 'fac-nota', notas.join(' · ') + '.'));
-    const porInventario = Array.isArray(s.fueraPorInventario) ? s.fueraPorInventario : [];
-    if (porInventario.length) panelPend.appendChild(el('p', 'fac-nota', textoFueraPorInventario(porInventario, s.fueraDeZona)));
-    if (s.sinCatalogo) panelPend.appendChild(mensaje('aviso', 'El catálogo del generador no trae todos los ítems del valor estimado (1, 2, 9, 10, 11 y 13): no se muestra el valor.', 'status'));
-    else panelPend.appendChild(el('p', 'fac-nota', 'Valor ESTIMADO con el catálogo del contrato: por equipo, los ítems 1 y 2 (laboratorio), el 13 y dos veces el 9 y el 10 (por muestra), y el 11 una vez por subestación, departamento y mes. El valor real es el del acta.'));
+    // Un equipo en más de un acta del mismo tipo (también el facturado que está en un acta sin enviar): se cobraría dos veces.
+    const repetidos = s.enVariasActasDelMismoTipo;
+    if (repetidos) panelPend.appendChild(mensaje('aviso', `${repetidos === 1 ? '1 equipo de la UT está' : repetidos + ' equipos de la UT están'} en más de un acta del mismo tipo (CIDET o CDM): se cobraría dos veces. La nota de cada uno (en «Facturados», «A medias» o «En acta preparada», abajo) dice en cuáles; ${repetidos === 1 ? 'revíselo' : 'revíselos'} antes de enviar.`, 'status'));
+    if (s.repetidosInventario) panelPend.appendChild(mensaje('aviso', `El inventario del generador de Aceite repite ${plural(s.repetidosInventario, 'matrícula', 'matrículas')}: cada una cuenta una vez (la primera). Corríjalo en el archivo original y vuelva a cargarlo.`, 'status'));
+    if (s.inventarioFuera.tptSinTrafo) panelPend.appendChild(mensaje('aviso', `El inventario del generador de Aceite tiene ${s.inventarioFuera.tptSinTrafo === 1 ? '1 TPT cuyo trafo no está' : s.inventarioFuera.tptSinTrafo + ' TPT cuyo trafo no está'} entre sus trafos: no se sabe su zona y no ${segun(s.inventarioFuera.tptSinTrafo, 'se cuenta', 'se cuentan')}. Corríjalo en el archivo original y vuelva a cargarlo.`, 'status'));
+    if (s.actasSinTipo) panelPend.appendChild(mensaje('aviso', `${s.actasSinTipo === 1 ? '1 acta no dice' : s.actasSinTipo + ' actas no dicen'} si es CIDET o CDM: no ${segun(s.actasSinTipo, 'cuenta', 'cuentan')} en los pendientes.`, 'status'));
+    if (s.sinCatalogo) panelPend.appendChild(mensaje('aviso', NOTA_SIN_CATALOGO_INVENTARIO, 'status'));
+    else panelPend.appendChild(el('p', 'fac-nota', NOTA_VALORES));
 
-    // Ejecutadas sin facturar, por departamento y mes del servicio.
-    panelPend.appendChild(el('h3', 'fac-grupo-titulo', `Ejecutadas sin facturar (${s.ejecutadasSinFacturar})`));
-    if (!r.bloques.length) panelPend.appendChild(mensaje('ok', 'No hay ODT ejecutadas sin facturar en el corte.', 'status'));
-    for (const b of r.bloques) {
-      const titulo = `${etiquetaDepartamento(b.departamento) || 'Sin departamento'} · ${b.mes ? textoPeriodo(b.mes) : 'sin fecha'}`;
-      panelPend.appendChild(el('h4', 'fac-subtitulo', `${titulo} — ${plural(b.filas.length, 'ODT', 'ODT')}${b.valor != null ? ' · estimado ' + formatoCOP(b.valor) : ''}`));
-      panelPend.appendChild(tabla('Ejecutadas sin facturar · ' + titulo, ['ODT', 'Fecha', 'Subestación', 'Matrícula', 'OT', 'TPT sin facturar', 'Nota'], b.filas.map(filaPendiente), COL_MATRICULA));
+    // Sin acta, por departamento y zona, con el valor estimado (el transporte, en la primera fila de cada subestación).
+    panelPend.appendChild(el('h3', 'fac-grupo-titulo', `Sin acta (${s.sinActa.total})`));
+    if (sinUniverso) panelPend.appendChild(mensaje('', 'No se sabe: el inventario no tiene equipos en las zonas de la UT (vea el aviso de arriba).', 'status'));
+    else if (!r.bloquesSinActa.length) panelPend.appendChild(mensaje('ok', 'Todos los equipos de la UT del inventario están en alguna acta registrada.', 'status'));
+    if (s.sinActa.transportesYaEnActa && s.sinActa.valorTransportesYaEnActa != null) {
+      panelPend.appendChild(el('p', 'fac-nota', `El estimado incluye ${plural(s.sinActa.transportesYaEnActa, 'transporte', 'transportes')} (${pesos(s.sinActa.valorTransportesYaEnActa)}) de ${segun(s.sinActa.transportesYaEnActa, 'una subestación', 'subestaciones')} donde el transporte ya está en otra acta: si ${segun(s.sinActa.transportesYaEnActa, 'va', 'van')} en la misma visita, el estimado baja eso. La nota de la fila dice en cuál.`));
     }
-    // A medias (1.ª revisión de 99 §244): ejecutadas que solo tienen una de sus dos actas (CIDET o CDM). A la vista.
-    panelPend.appendChild(el('h3', 'fac-grupo-titulo', `Facturadas a medias (${s.aMedias})`));
-    if (!r.aMedias.length) panelPend.appendChild(mensaje('', 'Ninguna ODT tiene solo una de sus dos actas (CIDET o CDM).', 'status'));
+    for (const b of r.bloquesSinActa) {
+      const titulo = textoLugar(b.departamento, b.zona);
+      panelPend.appendChild(el('h4', 'fac-subtitulo', `${titulo} — ${plural(b.filas.length, 'equipo', 'equipos')}${b.valor != null ? ' · estimado ' + pesos(b.valor) : ''}`));
+      panelPend.appendChild(tabla('Sin acta · ' + titulo, ['Matrícula', 'Tipo', 'Subestación', 'OT', 'Valor estimado', 'Nota'],
+        b.filas.map((x) => [x.matricula, celdaTipo(x), x.subestacion, x.ot, x.valor != null ? pesos(x.valor) + (x.conTransporte ? ' (con el transporte)' : '') : '', x.nota]), { 0: 'fac-matricula', 5: 'fac-nota-col' }));
+    }
+    // A medias: en un acta enviada o aprobada de un solo tipo. A la vista, con lo que falta y el valor real de esa parte.
+    panelPend.appendChild(el('h3', 'fac-grupo-titulo', `A medias (${s.aMedias.total})`));
+    if (!r.aMedias.length) panelPend.appendChild(mensaje('', 'Ningún equipo tiene enviada solo una de sus dos actas (CIDET o CDM).', 'status'));
     else {
-      panelPend.appendChild(el('p', 'fac-nota', 'Están en un acta CIDET o en un acta CDM, pero no en las dos: falta la otra (la nota dice cuál).'));
-      panelPend.appendChild(tabla('Facturadas a medias', ['ODT', 'Fecha', 'Subestación', 'Matrícula', 'OT', 'TPT sin facturar', 'Nota'], r.aMedias.map(filaPendiente), COL_MATRICULA));
+      panelPend.appendChild(el('p', 'fac-nota', 'Están en un acta CIDET o en un acta CDM enviada o aprobada, pero no en las dos: la nota dice cuál falta y si está en un acta sin enviar. El valor es el real de esa parte (la del acta sin enviar).'));
+      panelPend.appendChild(tabla('A medias', ['Matrícula', 'Tipo', 'Lugar', 'Subestación', 'Valor real sin enviar', 'Nota'],
+        r.aMedias.map((x) => [x.matricula, celdaTipo(x), textoLugar(x.departamento, x.zona), x.subestacion, x.valor != null ? pesos(x.valor) : '', x.nota]), { 0: 'fac-matricula', 5: 'fac-nota-col' }));
     }
-    // TPT de trafos YA facturados que no están en las actas de ese servicio (2.ª revisión de 99 §244): a la vista, para
-    // que un TPT quitado del acta por error no se pierda. No cuentan en las cifras de arriba (son ODT).
-    panelPend.appendChild(el('h3', 'fac-grupo-titulo', `TPT sin facturar de trafos ya facturados (${s.tptsDeFacturadas})`));
-    if (!r.tptsDeFacturadas.length) panelPend.appendChild(mensaje('', 'Todos los TPT de los trafos facturados están en el acta CIDET y en el acta CDM de su servicio.', 'status'));
+    // En acta preparada, por departamento y zona, con el valor REAL de cada equipo en sus actas.
+    panelPend.appendChild(el('h3', 'fac-grupo-titulo', `En acta preparada, sin enviar (${s.preparada.total})`));
+    if (!r.bloquesPreparada.length) panelPend.appendChild(mensaje('', 'Ningún equipo de la UT está solo en actas preparadas (sin enviar).', 'status'));
+    for (const b of r.bloquesPreparada) {
+      const titulo = textoLugar(b.departamento, b.zona);
+      panelPend.appendChild(el('h4', 'fac-subtitulo', `${titulo} — ${plural(b.filas.length, 'equipo', 'equipos')} · valor real ${pesos(b.valor)}`));
+      panelPend.appendChild(tabla('En acta preparada · ' + titulo, ['Matrícula', 'Tipo', 'Subestación', 'OT', 'Acta', 'Valor real'],
+        b.filas.map((x) => [x.matricula, celdaTipo(x), x.subestacion, x.ot, nombresActas(x) + (x.nota ? '. ' + x.nota : ''), pesos(x.valor)]), { 0: 'fac-matricula', 4: 'fac-nota-col' }));
+    }
+    // En actas vigentes pero fuera del inventario de la UT: a la vista, para revisarlos a mano.
+    panelPend.appendChild(el('h3', 'fac-grupo-titulo', `En actas, fuera del inventario de la UT (${s.enActasFuera.total})`));
+    if (!r.enActasFuera.length) panelPend.appendChild(mensaje('', 'Todos los equipos de las actas registradas están en el inventario de la UT.', 'status'));
     else {
-      panelPend.appendChild(el('p', 'fac-nota', 'Su trafo está en un acta CIDET y en un acta CDM de su servicio, pero el TPT no está en las dos: revise si se quitó del acta por error.'));
-      panelPend.appendChild(tabla('TPT sin facturar de trafos ya facturados', ['ODT del trafo', 'Fecha', 'Subestación', 'Trafo', 'TPT', 'OT', 'Nota'],
-        r.tptsDeFacturadas.map((x) => [x.nro, fechaFila(x), x.subestacion, x.trafo, x.matricula, x.ot, x.nota]), { 3: 'fac-matricula', 4: 'fac-matricula', 6: 'fac-nota-col' }));
-    }
-    panelPend.appendChild(el('h3', 'fac-grupo-titulo', `Sin ejecutar (${s.sinEjecutar})`));
-    if (!r.sinEjecutar.length) panelPend.appendChild(mensaje('', 'No hay ODT de la UT sin ejecutar en el corte.', 'status'));
-    else panelPend.appendChild(tabla('Sin ejecutar', ['ODT', 'Fecha', 'Subestación', 'Matrícula', 'OT', 'TPT sin facturar', 'Nota'], r.sinEjecutar.map(filaPendiente), COL_MATRICULA));
-    panelPend.appendChild(el('h3', 'fac-grupo-titulo', `Sin reconocer (${s.sinReconocer})`));
-    if (!r.sinReconocer.length) panelPend.appendChild(mensaje('', 'Todas las ODT se reconocieron con el inventario del generador.', 'status'));
-    else panelPend.appendChild(tabla('Sin reconocer', ['ODT', 'Fecha', 'Estado', 'Zona', 'Subestación (ODT)', 'Equipo (texto de la ODT)', 'Nota'], r.sinReconocer.map((x) => [x.nro, fechaFila(x), x.estado, etiquetaZona(x.zona), x.subestacionOdt, x.equipoOdt, x.nota]), { 6: 'fac-nota-col' }));
-    // Las facturadas por su fecha PREVISTA (la ejecución es anterior al servicio del acta) van A LA VISTA, con su nota.
-    const porPrevista = r.facturadas.filter((x) => x.porPrevista);
-    if (porPrevista.length) {
-      panelPend.appendChild(el('h3', 'fac-grupo-titulo', `Facturadas por su fecha prevista: revíselas (${porPrevista.length})`));
-      panelPend.appendChild(tabla('Facturadas por su fecha prevista', ['ODT', 'Fecha', 'Departamento', 'Matrícula', 'Nota'], porPrevista.map((x) => [x.nro, fechaFila(x), etiquetaDepartamento(x.departamento), x.matricula, x.nota]), COL_MATRICULA));
+      panelPend.appendChild(el('p', 'fac-nota', 'Están en un acta registrada, pero el inventario del generador de Aceite no los tiene en las zonas de la UT (o no los tiene): revíselos a mano.'));
+      panelPend.appendChild(tabla('En actas, fuera del inventario de la UT', ['Matrícula', 'Por qué', 'Valor en las actas'],
+        r.enActasFuera.map((x) => [x.matricula, x.nota, pesos(x.valor)]), { 0: 'fac-matricula', 1: 'fac-nota-col' }));
     }
     const det = el('details', 'fac-detalles');
-    det.appendChild(el('summary', null, `Facturadas (${s.facturadas}), para control`));
-    if (r.facturadas.length) det.appendChild(tabla('Facturadas', ['ODT', 'Fecha', 'Departamento', 'Matrícula', 'Facturada en'], r.facturadas.map((x) => [x.nro, fechaFila(x), etiquetaDepartamento(x.departamento), x.matricula, x.nota.replace(/^Facturada en: /, '')]), COL_MATRICULA));
-    else det.appendChild(mensaje('', 'Ninguna ODT del corte está en un acta CIDET y en un acta CDM registradas.'));
+    det.appendChild(el('summary', null, `Facturados (${s.facturados.total}), para control`));
+    if (r.facturados.length) {
+      det.appendChild(tabla('Facturados', ['Matrícula', 'Tipo', 'Lugar', 'Subestación', 'Nota'],
+        r.facturados.map((x) => [x.matricula, celdaTipo(x), textoLugar(x.departamento, x.zona), x.subestacion, x.nota.replace(/^Facturado en: /, 'En: ')]), { 0: 'fac-matricula', 4: 'fac-nota-col' }));
+    } else det.appendChild(mensaje('', 'Ningún equipo de la UT está todavía en un acta CIDET y en un acta CDM enviadas o aprobadas.'));
     panelPend.appendChild(det);
   }
-  const fechaFila = (x) => (x.fecha ? fechaDMA(x.fecha) + (x.deEjecucion ? '' : ' (prevista)') : 'sin fecha');
-  /** La columna de la matrícula (la 4.ª) no parte línea: partida en el guion se leía como dos datos (2.ª revisión). */
-  const COL_MATRICULA = { 3: 'fac-matricula', 6: 'fac-nota-col' };   // la Nota con ancho mínimo: a 320 px no queda en 108 px
-  /**
-   * Los TPT sin facturar de una fila (cada matrícula sin partir línea); el que tiene una sola de sus actas dice cuál le
-   * falta. Sin TPT: '' (la tabla escribe «—»).
-   */
-  const celdaTpts = (x) => {
-    if (!x.tpts.length) return '';
-    const caja = el('span');
-    x.tpts.forEach((m, i) => {
-      if (i) caja.append(', ');
-      caja.appendChild(el('span', 'fac-matricula', m));
-      const am = (x.tptsAMedias || []).find((t) => t.matricula === m);
-      if (am) caja.append(` (falta el acta ${am.falta.join(' y el acta ')})`);
-    });
+  /** El tipo del equipo: «Trafo», o «TPT de <su trafo>» (la matrícula del trafo sin partir línea). */
+  const celdaTipo = (x) => {
+    if (x.tipo !== 'tpt') return ETIQUETA_TIPO_EQUIPO[x.tipo] || '';
+    const caja = el('span', null, ETIQUETA_TIPO_EQUIPO.tpt + (x.trafo ? ' de ' : ''));
+    if (x.trafo) caja.appendChild(el('span', 'fac-matricula', x.trafo));
     return caja;
   };
-  const filaPendiente = (x) => [x.nro, fechaFila(x), x.subestacion, x.matricula + (x.tipoEquipo === 'tpt' ? ' (TPT)' : ''), x.ot, celdaTpts(x), x.nota];
+  const nombresActas = (x) => [...new Set(x.actas.map((a) => a.nombre))].join(' · ');
 
   function fuentesTexto() {
     const f = st.fuentes;
-    const c = f.corte || {};
     const partes = [];
-    if (f.corte) partes.push(`Datos de ODT del ${textoFechaDatos(c)} (corte guardado ${porQuien(c.creadoPor, c.creadoEnMs)})`);
-    if (st.actasLeidasEn) partes.push(`actas registradas leídas el ${fechaHora(st.actasLeidasEn)} (${plural((st.actas || []).filter((a) => a.estado !== 'anulada').length, 'vigente', 'vigentes')})`);
-    if (f.inventario) partes.push(`inventario del generador de Aceite: versión ${f.version}`);
+    if (f.inventario) partes.push(`Inventario del generador de Aceite: versión ${f.version}`);
+    if (st.actasLeidasEn) {
+      const n = (st.actas || []).length;
+      const vigentes = (st.actas || []).filter((a) => a.estado !== 'anulada').length;
+      partes.push(`${plural(n, 'acta registrada, leída', 'actas registradas, leídas')} el ${fechaHora(st.actasLeidasEn)} (${plural(vigentes, 'vigente', 'vigentes')})`);
+    }
     return el('p', 'fac-fuentes', partes.join(' · ') + '.');
   }
 
   function recalcular() {
     const f = st.fuentes;
     st.calculo = null; st.calculoDe = null;
-    if (!f.leyendo && !st.leyendoActas && !st.errorActas && !f.errorInventario && !f.errorCorte && f.inventario && f.leido && !f.motivoCorte) {
-      st.calculo = calcularPendientes({ odts: f.leido.odts, inventario: f.inventario, actas: st.actas });
+    if (!f.leyendo && !st.leyendoActas && !st.errorActas && !f.errorInventario && f.inventario) {
+      st.calculo = calcularPendientesInventario({ inventario: f.inventario, actas: st.actas });
       st.calculoDe = st.actas;     // el Excel solo sale si los pendientes son de ESTA lista de actas
     }
     pintarPendientes();
   }
 
-  // ── A. Descargar Excel (99 §244.8) ──
+  // ── A. Descargar Excel (99 §244.8, coherente con 99 §244.10) ──
   /** Por qué el botón no está activo ('' si lo está). */
   function motivoExcel() {
     const f = st.fuentes;
-    if (st.leyendoActas || f.leyendo) return 'El botón «Descargar Excel» se activa cuando terminen de leerse las actas y los datos de los pendientes.';
+    if (st.leyendoActas || f.leyendo) return 'El botón «Descargar Excel» se activa cuando terminen de leerse las actas y el inventario del generador de Aceite.';
     if (st.errorActas || !Array.isArray(st.actas)) return 'No se puede descargar el Excel mientras no se lean las actas registradas (vea el aviso de abajo).';
     if (!st.calculo || st.calculoDe !== st.actas) return 'No se puede descargar el Excel mientras no se calculen los pendientes (vea el aviso en «Equipos pendientes por facturar»).';
     if ((st.carga && st.carga.guardando) || (st.cambio && st.cambio.guardando)) return 'El botón «Descargar Excel» se activa cuando termine de guardarse.';
@@ -667,7 +671,7 @@ export async function montarActasCidet(raiz, opciones = {}) {
     const motivo = motivoExcel();
     btnExcel.disabled = !!motivo || st.excel.trabajando;
     btnExcel.textContent = st.excel.trabajando ? 'Preparando el Excel…' : 'Descargar Excel';
-    excelNota.textContent = motivo || 'Descargar Excel: qué se facturó en cada mes (actas y equipos) y qué está pendiente por facturar, con los mismos datos de esta pestaña.';
+    excelNota.textContent = motivo || 'Descargar Excel: qué se facturó en cada mes (actas enviadas o aprobadas), qué está preparado sin enviar y qué equipos faltan por facturar, con los mismos datos de esta pestaña.';
     // El mensaje se vuelve a pintar solo si cambió (un aviso con role=alert repintado se volvería a leer en voz alta).
     const clave = (st.excel.error ? 'e:' : 'o:') + st.excel.mensaje;
     if (clave === excelPintado) return;
@@ -675,33 +679,27 @@ export async function montarActasCidet(raiz, opciones = {}) {
     excelEstado.textContent = '';
     if (st.excel.mensaje) excelEstado.appendChild(st.excel.error ? mensaje('error', st.excel.mensaje, 'alert') : mensaje('ok', st.excel.mensaje, 'status'));
   }
-  /** Las fuentes como las dice la pantalla (fuentesTexto), para la hoja «Resumen». */
-  const fuentesExcel = () => {
-    const f = st.fuentes;
-    const c = f.corte || null;
-    return {
-      datosOdt: c ? textoFechaDatos(c) : '', corteGuardadoEnMs: c ? c.creadoEnMs : null, corteGuardadoPor: c && c.creadoPor ? c.creadoPor.nombre : '',
-      actasLeidasEnMs: st.actasLeidasEn, versionInventario: f.version
-    };
-  };
+  /** Las fuentes como las dice la pantalla (fuentesTexto), para la hoja «Resumen» (nada de ODT: 99 §244.10). */
+  const fuentesExcel = () => ({ actasLeidasEnMs: st.actasLeidasEn, versionInventario: st.fuentes.version });
   async function descargarExcel() {
     if (st.excel.trabajando || motivoExcel()) return;
     // Una foto de lo que muestra la pestaña AHORA (si alguien pulsa «Volver a leer» mientras tanto, no se mezcla).
-    const foto = { actas: st.actas, calculo: st.calculo, inventario: st.fuentes.inventario, fuentes: fuentesExcel() };
+    const foto = { actas: st.actas, calculo: st.calculo, fuentes: fuentesExcel() };
     st.excel = { trabajando: true, mensaje: '', error: false };
     pintarExcel();
     anunciar('Preparando el Excel…');
     let modulo = null;
     try {
-      modulo = await import('./actas_excel.js');
-      if (typeof modulo.descargarExcelActas !== 'function') throw new Error('incompleto');
+      // El módulo NUEVO de 99 §244.10 (no actas_excel.js: con el caché de 10 minutos podría ser el viejo, el de las ODT).
+      modulo = await import('./actas_excel_inventario.js');
+      if (typeof modulo.descargarExcelInventario !== 'function' || typeof modulo.mensajeDeError !== 'function') throw new Error('incompleto');
     } catch (_) {
       modulo = null;
       st.excel = { trabajando: false, mensaje: 'No se pudo cargar lo necesario para armar el Excel y no se descargó nada. Recargue la página y vuelva a intentarlo.', error: true };
     }
     if (modulo) {
       try {
-        const r = await modulo.descargarExcelActas(foto);
+        const r = await modulo.descargarExcelInventario(foto);
         st.excel = { trabajando: false, mensaje: r.mensaje, error: false };
       } catch (e) {
         st.excel = { trabajando: false, mensaje: modulo.mensajeDeError(e), error: true };
@@ -733,33 +731,22 @@ export async function montarActasCidet(raiz, opciones = {}) {
     pintarLista(); pintarCarga();
   }
 
+  /** Lee el inventario del generador de Aceite (la única fuente de los pendientes además de las actas: 99 §244.10). */
   async function leerFuentes() {
-    const f = { leyendo: true, inventario: null, version: null, errorInventario: '', corte: null, leido: null, sinCorte: false, motivoCorte: '', errorCorte: '' };
+    const f = { leyendo: true, inventario: null, version: null, errorInventario: '' };
     st.fuentes = f;
     pintarPendientes();
-    const inventario = (async () => {
-      try {
-        const v = await repoGen.leer(GENERADOR_ACTAS);
-        if (!v) return;
-        if (await huellaSha256(v.datos) !== v.huella) { f.errorInventario = 'los datos guardados no coinciden con su huella: vuelva a cargarlos en la pestaña «Generadores».'; return; }
-        const datos = JSON.parse(v.datos);
-        delete datos.__extra;
-        f.inventario = datos; f.version = v.version;
-      } catch (e) { f.errorInventario = (e && e.message) || 'no se pudo leer.'; }
-    })();
-    const corte = (async () => {
-      try {
-        const { cortes } = await repoCortes.listar();
-        const c = elegirCorteUt(cortes);
-        if (!c) { f.sinCorte = true; return; }
-        const leido = await repoCortes.leer(c.id);
-        f.corte = leido.corte;
-        const rev = revisarCorte(leido);
-        if (!rev.ok) { f.motivoCorte = rev.motivo; return; }
-        f.leido = leido;
-      } catch (e) { f.errorCorte = (e && e.message) || 'no se pudo leer.'; }
-    })();
-    await Promise.all([inventario, corte]);
+    try {
+      const v = await repoGen.leer(GENERADOR_ACTAS);
+      if (v) {
+        if (await huellaSha256(v.datos) !== v.huella) f.errorInventario = 'los datos guardados no coinciden con su huella: vuelva a cargarlos en la pestaña «Generadores».';
+        else {
+          const datos = JSON.parse(v.datos);
+          delete datos.__extra;
+          f.inventario = datos; f.version = v.version;
+        }
+      }
+    } catch (e) { f.errorInventario = (e && e.message) || 'no se pudo leer.'; }
     f.leyendo = false;
   }
 

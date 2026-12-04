@@ -417,7 +417,23 @@ describe('pages/facturacion.html (la lista, con el marco de SGM)', () => {
         'NOTA_TRANSPORTE', 'ZONA_HORARIA_ACTAS', 'armarHojasActas', 'filasActas', 'filasEquipos', 'filasPendientes', 'filasPorPeriodo',
         'nombreArchivoActas', 'serialDeIso', 'serialDeMs', 'textoItems', 'valoresPorFila'],
       'assets/js/ui/facturacion/actas_excel.js': ['SHEETJS_SRI', 'SHEETJS_URL', 'TEXTOS_EXCEL_ACTAS', 'armarLibro', 'cargarSheetJS',
-        'descargarExcelActas', 'entregarLibro', 'mensajeDeError']
+        'descargarExcelActas', 'entregarLibro', 'mensajeDeError'],
+      // 99 §244.10 (A PROPÓSITO): los pendientes de la pestaña sin ODT (el inventario y las actas) y su Excel. Cuatro
+      // archivos NUEVOS que se publican juntos por primera vez con la pestaña que los usa (hoy no hay copia vieja en caché);
+      // a los publicados solo les piden nombres que ya exportaban. facturacion_zonas_ut.js (revisión de 99 §244.10) trae las
+      // zonas, las etiquetas y el catálogo SIN pasar por facturacion_pendientes.js, que importa el módulo de ODT. Desde que
+      // se publiquen, esta es su lista CONGELADA: lo que exportaban el día de su primera publicación.
+      'assets/js/domain/facturacion_zonas_ut.js': ['ITEMS_ESTIMADO', 'ZONAS_UT', 'esZonaUt', 'etiquetaDepartamento', 'etiquetaZona', 'preciosDe',
+        'textoLugar', 'textoZonasUt', 'valorPorEquipo'],
+      'assets/js/domain/facturacion_pendientes_inventario.js': ['ESTADOS_FACTURADO', 'ETIQUETA_TIPO_EQUIPO', 'GRUPOS_INVENTARIO',
+        'MARCA_PENDIENTES_INVENTARIO', 'NOTA_SIN_CATALOGO_INVENTARIO', 'NOTA_UNIVERSO_VACIO', 'NOTA_VALORES', 'calcularPendientesInventario',
+        'equiposDelInventario', 'ordenEquipos', 'sumasPorEstado'],
+      'assets/js/domain/facturacion_actas_excel_inventario.js': ['COLUMNAS_ACTAS_INVENTARIO', 'COLUMNAS_EQUIPOS_INVENTARIO',
+        'COLUMNAS_PENDIENTES_INVENTARIO', 'COLUMNAS_RESUMEN_INVENTARIO', 'FORMATO_FECHA', 'FORMATO_FECHA_HORA', 'FORMATO_PESOS', 'MSG_CALCULO_OTRA_VERSION',
+        'NOMBRE_HOJA_INVENTARIO', 'NOTA_FILAS_POR_ACTA', 'NOTA_TRANSPORTE', 'armarHojasInventario', 'filasActasInventario', 'filasEquiposDe',
+        'filasPendientesInventario', 'filasPorPeriodoInventario', 'nombreArchivoActas', 'serialDeIso', 'serialDeMs', 'textoItems'],
+      'assets/js/ui/facturacion/actas_excel_inventario.js': ['SHEETJS_SRI', 'SHEETJS_URL', 'TEXTOS_EXCEL_INVENTARIO', 'armarLibro', 'cargarSheetJS',
+        'descargarExcelInventario', 'entregarLibro', 'mensajeDeError']
     };
     const carpetas = { 'assets/js/ui/facturacion': () => true, 'assets/js/domain': (f) => f.startsWith('facturacion_'), 'assets/js/data': (f) => f.startsWith('facturacion_') };
     const archivos = Object.entries(carpetas).flatMap(([d, ok]) => readdirSync(join(RAIZ, d)).filter((f) => f.endsWith('.js') && ok(f)).map((f) => `${d}/${f}`));
@@ -447,8 +463,10 @@ describe('pages/facturacion.html (la lista, con el marco de SGM)', () => {
       'assets/js/domain/schema.js': ['DEPARTAMENTOS', 'ZONAS'],
       'assets/js/domain/odt_afinia_ind_lectores.js': ['ultimoCorteDeTodos'],
       'assets/js/domain/odt_afinia_cumplimiento.js': ['corteTraeEjecucion'],
-      'assets/js/domain/odt_afinia_indicadores.js': ['textoFechaDatos'],
-      'assets/js/data/odt_afinia_cortes.js': ['crearRepositorioCortes'],
+      // (99 §244.10: la pestaña ya no lee cortes de ODT; salieron textoFechaDatos de odt_afinia_indicadores.js y
+      // crearRepositorioCortes de data/odt_afinia_cortes.js. Los dos de arriba siguen: los importa facturacion_pendientes.js,
+      // que se conserva para la herramienta local de Claude. Ni la pestaña ni su Excel llegan a él: lo fija
+      // tests/facturacion_pendientes_inventario.test.js recorriendo sus imports.)
       // Ya estaba desde 99 §240 (ui/facturacion/generador.js): sin él la lista no cubriría todos los imports.
       'assets/js/auth/session-guard.js': ['ensureSession']
     };
@@ -472,7 +490,7 @@ describe('pages/facturacion.html (la lista, con el marco de SGM)', () => {
         }
       }
     }
-    // Hoy se importan los 7 nombres de la lista (si uno deja de usarse, se saca de la lista).
+    // Hoy se importan los 5 nombres de la lista (si uno deja de usarse, se saca de la lista).
     assert.deepEqual([...revisados].sort(), Object.entries(YA_PUBLICADO_AJENO).flatMap(([f, ns]) => ns.map((n) => f + ':' + n)).sort());
   });
 });
