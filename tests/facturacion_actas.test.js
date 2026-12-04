@@ -153,6 +153,19 @@ describe('el acta desde su .xlsx (la forma de generateXLSX)', () => {
     const t = r.avisos.join(' | ');
     for (const re of [/dice CIDET pero la fila «Tipo de acta» dice CDM/, /fila «Departamento» dice DEPTO DOS/, /periodo del acta es mayo de 2031/, /no son de ese tipo \(1\)/, /TOTAL escrito en el Excel/, /dos OT distintas/]) assert.match(t, re);
   });
+  test('CIDET (99 §244.11): la fila «Departamento» es la del laboratorio; manda el nombre y no se avisa nada', async () => {
+    const r = await A.leerActaXlsx({ nombre: NOMBRE_CIDET + '.xlsx', bytes: xlsxActa({ depto: 'DEPTO LABORATORIO' }) }, { inflar });
+    assert.deepEqual(r.bloqueos, []);
+    assert.deepEqual(r.avisos, []);
+    assert.equal(r.datos.tipo, 'CIDET');
+    assert.equal(r.datos.departamento, 'DEPTO UNO');
+    // Sin un nombre del generador, la fila del laboratorio NO se toma como departamento de la CIDET.
+    const sinNombre = await A.leerActaXlsx({ nombre: 'otra cosa.xlsx', bytes: xlsxActa({ depto: 'DEPTO LABORATORIO' }) }, { inflar });
+    assert.match(sinNombre.bloqueos.join(' '), /No se sabe de qué departamento es el acta/);
+    // En la CDM se sigue contrastando.
+    const cdm = await A.leerActaXlsx({ nombre: 'ACTA DE CONCILIACIÓN CDM DEPTO UNO ABRIL 2031.xlsx', bytes: xlsxActa({ depto: 'DEPTO DOS', tipoActa: 'CDM · toma de muestras' }) }, { inflar });
+    assert.match(cdm.avisos.join(' | '), /fila «Departamento» dice DEPTO DOS/);
+  });
   test('bloqueos: otro contrato, sin la hoja del generador, sin fechas legibles, un archivo que no es Excel', async () => {
     const otro = await A.leerActaXlsx({ nombre: NOMBRE_CIDET, bytes: xlsxActa({ contrato: '4125000143' }) }, { inflar });
     assert.match(otro.bloqueos.join(' '), /contrato 4125000143, no del 4125000086/);

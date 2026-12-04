@@ -539,6 +539,7 @@ function generateXLSX(payload) {
   const { matricula, subestacion, ot, municipio, codigoMunicipio,
           sn, mva, fechaActaDDMMYYYY, fechaServicioDDMMYYYY, alcanceFinal,
           tipoActa, periodoStr, trafosFacturados, contrato: c } = payload;
+  const esCidet = String(tipoActa || '').startsWith('CIDET');
 
   // Layout del .xlsx:
   //   Filas de metadatos del acta (clave/valor)
@@ -551,8 +552,8 @@ function generateXLSX(payload) {
     ['Matrícula', matricula],
     ['Subestación', subestacion],
     ['Zona', valoresUnicos(trafosFacturados, 'zona')],
-    ['Departamento', valoresUnicos(trafosFacturados, 'departamento')],
-    ['Municipio', municipio],
+    ['Departamento', esCidet ? LABORATORIO_CIDET.departamento : valoresUnicos(trafosFacturados, 'departamento')],
+    ['Municipio', esCidet ? LABORATORIO_CIDET.municipio : municipio],
     ['Cód. Municipio', Number(codigoMunicipio)],
     ['OT', Number(ot)],
     ['Serial (SN)', sn],
