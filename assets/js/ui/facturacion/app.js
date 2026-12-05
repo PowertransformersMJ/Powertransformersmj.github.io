@@ -7,7 +7,8 @@
 //     por quién y en qué versión, y si el programa que corre HOY en SGM es el del archivo cargado (se compara con lo
 //     publicado al abrir la pantalla: domain/facturacion_carga.js estadoProgramaVigente). «Abrir generador» lo muestra
 //     abajo, en un marco propio (pages/facturacion-generador.html): sus estilos y sus variables no tocan el resto del
-//     sitio ni a otro generador. Cerrarlo (o abrir otro) pide confirmación: se pierde el acta a medio llenar.
+//     sitio ni a otro generador. Cerrarlo (o abrir otro) pide confirmación: se pierde el acta a medio llenar (99 §245:
+//     y si la captura del marco todavía está guardando un acta en SGM, o una quedó sin guardar, la pregunta lo dice).
 //   · «Cargar datos»: el administrador elige el HTML ORIGINAL del generador; la página lo lee SIN ejecutarlo
 //     (domain/facturacion_carga.js), muestra una vista previa (qué generador, tamaño, qué trae, huella, si el programa
 //     es igual al publicado) y, con su confirmación, lo guarda como una versión NUEVA (la anterior queda archivada).
@@ -130,6 +131,8 @@ async function leerPublicado(id) {
 const almacen = () => { try { return window.localStorage; } catch (_) { return null; } };
 
 const CONFIRMAR_CIERRE = '¿Cerrar el generador? Se pierde el acta que esté llenando (lo que ya descargó queda en su carpeta de descargas).';
+/** 99 §245: el generador abierto todavía está guardando un acta en SGM (o una quedó sin guardar). Va ANTES de CONFIRMAR_CIERRE. */
+const CONFIRMAR_CIERRE_PENDIENTES = 'Todavía se está guardando en SGM un acta de este generador (o quedó sin guardar): si lo cierra, súbala después a mano en Facturación → Actas por mes.';
 
 /**
  * Monta la pantalla en `raiz`.
@@ -180,8 +183,20 @@ export async function montarFacturacion(raiz, opciones = {}) {
       } catch (_) { /* nada */ }
     }, 0);
   };
-  /** ¿Se puede cerrar el generador abierto? (pregunta: se pierde el acta a medio llenar). */
-  const puedeCerrarVisor = () => !st.abierto || window.confirm(CONFIRMAR_CIERRE);
+  /**
+   * 99 §245: cuántas actas del generador abierto siguen guardándose en SGM o quedaron sin guardar (la captura lo dice en
+   * window.__sgmCapturaPendientes del marco). 0 si no se sabe: un marco sin captura, viejo o sin cargar no estorba.
+   */
+  const pendientesDelVisor = () => {
+    try {
+      const marco = panel.querySelector('.fac-visor-marco');
+      const f = marco && marco.contentWindow ? marco.contentWindow.__sgmCapturaPendientes : null;
+      const n = typeof f === 'function' ? Number(f()) : 0;
+      return Number.isFinite(n) && n > 0 ? n : 0;
+    } catch (_) { return 0; }
+  };
+  /** ¿Se puede cerrar el generador abierto? (pregunta: se pierde el acta a medio llenar; y si falta guardar algo, lo dice). */
+  const puedeCerrarVisor = () => !st.abierto || window.confirm(pendientesDelVisor() ? CONFIRMAR_CIERRE_PENDIENTES + ' ' + CONFIRMAR_CIERRE : CONFIRMAR_CIERRE);
 
   // ── Lo publicado de cada generador (una vez por visita) y la comparación de su programa con el archivo cargado ──
   const publicados = new Map();

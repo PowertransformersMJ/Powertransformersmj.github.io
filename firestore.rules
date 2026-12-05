@@ -1728,6 +1728,120 @@ service cloud.firestore {
     }
 
     // ══════════════════════════════════════════════════════════════
+    // Facturación · Actas por mes de los aliados (99 §245, pedido del Ingeniero del 2026-12-04; bloque ADITIVO)
+    // Las actas de conciliación de APPLUS, CDM G1, TYS G2, TYS G3, Mototransportamos, PLS-RCO y COMULSA (Word y, si lo
+    // hay, Excel), en el MES DEL SERVICIO. Las de la UT CIDET-CDM siguen en facturacion_actas (99 §244, sin cambios).
+    // Solo un administrador CON PERFIL (facAdmin). Usa facActaFecha, facActaQuien y facActaArchivo del bloque §244 (una
+    // función de las reglas vale en todo su ámbito, sin importar el orden).
+    //   · id = 64 hex: la huella de los DATOS del acta y del texto de su Word, que calcula la página
+    //     (domain/facturacion_actas_aliados.js). La misma acta dos veces es el MISMO id y aquí solo se crea: la base no
+    //     admite la copia.
+    //   · generador|contrato|tipo: una de las combinaciones de la lista (contratos fijos; COMULSA con el suyo, respuesta
+    //     11.1 del Ingeniero). Cada una tiene exactamente dos «|»: no se puede fabricar otra uniendo textos.
+    //   · origen 'generar' (Generar en SGM): Word y Excel, ≥ 1 equipo con ítems, estado preparada, nunca COMULSA.
+    //     origen 'subida' (a mano): Excel opcional; equipos sin ítems o lista vacía permitidos; preparada, enviada o
+    //     aprobada.
+    //   · El periodo es el mes del inicio o del fin del servicio (APPLUS Brigada usa el fin).
+    //   · reemplazaA: '' o el id de un acta del MISMO aliado que pasa a Anulada en ESTE lote (getAfter, con su estadoEn =
+    //     la hora de este lote: una que ya estaba anulada no sirve). Solo cuando él lo elige: nada se anula solo (respuesta
+    //     11.2). Al crear (casilla «Reemplaza a» de la subida) o, UNA sola vez, después de creada ([Anular «X»] del panel
+    //     de la captura, respuesta 11.2: «desde ese botón»): de '' a ese id, en el lote que anula la anterior.
+    //   · Nada se reescribe ni se borra: solo cambia el estado (y ese único «reemplaza a»), como §244. Partes de ≤ 900 KB.
+    //   · De la lista de equipos, su tamaño y la forma del PRIMER equipo y de su primer ítem (el resto lo revisa la
+    //     página), para no acercarse al tope de 1000 expresiones (prueba «presupuesto»).
+    // Pruebas: tests-rules/facturacion_actas_aliados.rules.test.js y tests/facturacion_actas_aliados_estatico.test.js.
+    // Va ANTES del bloque §244: sus pruebas leen desde la cabecera de §244 hasta la de los generadores.
+    function facAliRuta(id) { return /databases/$(database)/documents/facturacion_actas_aliados/$(id); }
+    function facAliParteRuta(id, p) { return /databases/$(database)/documents/facturacion_actas_aliados/$(id)/partes/$(p); }
+    // La anterior que «reemplaza a»: del mismo aliado y anulada en ESTE lote (1.ª revisión de 99 §245).
+    function facAliAnuladaAqui(x, gen) {
+      return x.estado == 'anulada' && x.estadoEn == request.time && x.generador == gen;
+    }
+    function facAliEquipo(e, sub) {
+      return e.size() == 3 && e.keys().hasOnly(['matricula', 'ot', 'items'])
+        && e.matricula.matches('^.{1,200}$') && e.ot.matches('^.{0,40}$') && e.items is list && e.items.size() <= 40
+        && (e.items.size() == 0 ? sub
+          : e.items[0].size() == 3 && e.items[0].keys().hasOnly(['id', 'cantidad', 'precio'])
+            && e.items[0].id is int && e.items[0].cantidad is number && e.items[0].precio is number);
+    }
+    function facAliMeta(id) {
+      let d = request.resource.data;
+      let sub = d.origen == 'subida';
+      return id.matches('^[0-9a-f]{64}$')
+        && d.size() == 20
+        && d.keys().hasOnly(['v', 'generador', 'contrato', 'tipo', 'detalle', 'periodo', 'servicioDesde', 'servicioHasta',
+                             'fechaActa', 'nombre', 'equipos', 'totalCentavos', 'archivos', 'origen', 'reemplazaA',
+                             'estado', 'estadoEn', 'estadoPor', 'cargadoEn', 'cargadoPor'])
+        && d.v == 2
+        && d.generador + '|' + d.contrato + '|' + d.tipo in ['applus|4124000150|BRIGADA', 'applus|4124000150|PRUEBAS',
+             'cdm-g1|4124000154|ACTA', 'tys-g2|4124000155|ACTA', 'tys-g3|4124000156|ACTA', 'moto|4125000067|ACTA',
+             'pls-rco|4125000143|ACTA', 'comulsa|4126000107|ACTA']
+        && d.origen in ['generar', 'subida'] && (sub || d.generador != 'comulsa')
+        && d.detalle.matches('^.{0,120}$') && d.nombre.matches('^.{1,200}$')
+        && facActaFecha(d.servicioDesde) && facActaFecha(d.servicioHasta) && d.servicioDesde <= d.servicioHasta
+        && d.periodo in [d.servicioDesde[0:7], d.servicioHasta[0:7]]
+        && facActaFecha(d.fechaActa)
+        && d.totalCentavos is int && d.totalCentavos >= 0
+        && d.equipos is list && d.equipos.size() <= 150 && (d.equipos.size() == 0 ? sub : facAliEquipo(d.equipos[0], sub))
+        && d.archivos.keys().hasOnly(['docx', 'xlsx']) && facActaArchivo(d.archivos.docx)
+        && existsAfter(facAliParteRuta(id, 'docx-' + string(d.archivos.docx.partes - 1)))
+        && (d.archivos.size() == 2
+          ? facActaArchivo(d.archivos.xlsx) && existsAfter(facAliParteRuta(id, 'xlsx-' + string(d.archivos.xlsx.partes - 1)))
+          : sub)
+        && d.estado in (sub ? ['preparada', 'enviada', 'aprobada'] : ['preparada'])
+        && d.estadoEn == request.time && d.cargadoEn == request.time
+        && facActaQuien(d.estadoPor) && d.cargadoPor == d.estadoPor
+        && (d.reemplazaA == '' || (d.reemplazaA.matches('^[0-9a-f]{64}$')
+              && facAliAnuladaAqui(getAfter(facAliRuta(d.reemplazaA)).data, d.generador)));
+    }
+    // Lo que cambia de un acta ya creada: el estado (uno de los 4, distinto del que tenía, con la hora del servidor y
+    // quién: su perfil)…
+    function facAliEstado() {
+      let d = request.resource.data;
+      return d.diff(resource.data).affectedKeys().hasOnly(['estado', 'estadoEn', 'estadoPor'])
+        && d.estado in ['preparada', 'enviada', 'aprobada', 'anulada']
+        && d.estado != resource.data.estado
+        && d.estadoEn == request.time
+        && facActaQuien(d.estadoPor);
+    }
+    // … o, UNA sola vez, «reemplaza a» ([Anular «X»] del panel de la captura, respuesta 11.2): de '' al id de un acta del
+    // mismo aliado que pasa a Anulada en ESTE lote.
+    function facAliEnlace(id) {
+      let d = request.resource.data;
+      return d.diff(resource.data).affectedKeys().hasOnly(['reemplazaA'])
+        && resource.data.reemplazaA == '' && d.reemplazaA is string && d.reemplazaA.matches('^[0-9a-f]{64}$') && d.reemplazaA != id
+        && facAliAnuladaAqui(getAfter(facAliRuta(d.reemplazaA)).data, resource.data.generador);
+    }
+    function facAliParte(id, p) {
+      let d = request.resource.data;
+      let tipo = p[0:4];
+      let k = int(p[5:6]);
+      let arch = getAfter(facAliRuta(id)).data.archivos[tipo];
+      return p.matches('^(docx|xlsx)-[0-3]$')
+        && !exists(facAliRuta(id))
+        && d.size() == 3 && d.keys().hasOnly(['k', 'tipo', 'datos'])
+        && d.tipo == tipo && d.k == k && k < arch.partes
+        && d.datos is bytes
+        && d.datos.size() == (k == arch.partes - 1 ? arch.bytes - k * 900 * 1024 : 900 * 1024)
+        && (k != 0 || d.datos.toHexString()[0:8].upper() == '504B0304')
+        && (k == 0 || existsAfter(facAliParteRuta(id, tipo + '-' + string(k - 1))));
+    }
+    match /facturacion_actas_aliados/{id} {
+      allow get: if facAdmin();
+      allow list: if facAdmin() && request.query.limit <= 200;
+      allow create: if facAdmin() && facAliMeta(id);
+      // Solo el estado; o, una vez, «reemplaza a» en el lote que anula la anterior (respuesta 11.2).
+      allow update: if facAdmin() && (facAliEstado() || facAliEnlace(id));
+      allow delete: if false;
+
+      match /partes/{p} {
+        allow get: if facAdmin();
+        allow create: if facAdmin() && facAliParte(id, p);
+        allow list, update, delete: if false;
+      }
+    }
+
+    // ══════════════════════════════════════════════════════════════
     // Facturación · Actas registradas de la UT CIDET-CDM (99 §244, pedido del Ingeniero del 2026-12-02; bloque ADITIVO)
     // Las actas que arma el generador de Aceite (contrato 4125000086), con su Word y su Excel, para ver lo facturado y
     // calcular lo que falta por facturar. Solo un administrador CON PERFIL las lee o las escribe (facAdmin, del bloque

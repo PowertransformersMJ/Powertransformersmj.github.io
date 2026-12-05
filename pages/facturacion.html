@@ -25,21 +25,24 @@
     <div class="breadcrumb">Ejecución / Facturación</div>
     <h1 class="page-title"><em>Facturación</em></h1>
     <p class="page-subtitle">
-      Generadores de las actas de conciliación de los contratos con AFINIA y, para la UT CIDET-CDM, las actas
-      registradas y los equipos pendientes por facturar. Solo para administradores. Los datos de cada contrato (precios,
-      transformadores, plantillas Word) se cargan desde el archivo original del generador y quedan guardados en la
-      plataforma; cada carga es una versión nueva y la anterior queda archivada.
+      Generadores de las actas de conciliación de los contratos con AFINIA, las actas de cada aliado guardadas por mes
+      y, para la UT CIDET-CDM, las actas registradas y los equipos pendientes por facturar. Solo para administradores.
+      Los datos de cada contrato (precios, transformadores, plantillas Word) se cargan desde el archivo original del
+      generador y quedan guardados en la plataforma; cada carga es una versión nueva y la anterior queda archivada.
     </p>
   </div>
 
-  <!-- 99 §244: dos pestañas. «Generadores» es la pantalla de siempre (#facApp, ui/facturacion/app.js): al cambiar de
-       pestaña solo se oculta, así que el generador abierto en su marco no se pierde. «Actas y pendientes · UT CIDET-CDM»
-       (#facActas) se monta la PRIMERA vez que se abre (ui/facturacion/actas_cidet.js). La barra de pestañas aparece
-       solo si tabs.js cargó: si no, la página queda como antes (solo Generadores). Todo el marcado vive bajo .fac- -->
+  <!-- 99 §244: «Generadores» es la pantalla de siempre (#facApp, ui/facturacion/app.js): al cambiar de pestaña solo se
+       oculta, así que el generador abierto en su marco no se pierde. «Actas y pendientes · UT CIDET-CDM» (#facActas) se
+       monta la PRIMERA vez que se abre (ui/facturacion/actas_cidet.js). 99 §245 (pedido del Ingeniero: las actas de cada
+       aliado guardadas por mes): la tercera, «Actas por mes» (#facActasMes, ui/facturacion/actas_por_mes.js), también se
+       monta la primera vez que se abre y vuelve a leer cada vez que se muestra. La barra de pestañas aparece solo si
+       tabs.js cargó: si no, la página queda como antes (solo Generadores). Todo el marcado vive bajo .fac- -->
   <div id="facPestanas" class="fac-pestanas">
     <div role="tablist" class="tabs" aria-label="Secciones de Facturación" hidden>
       <button type="button" role="tab" class="tab" data-tab="generadores" id="facTabGeneradores">Generadores</button>
       <button type="button" role="tab" class="tab" data-tab="actas-cidet" id="facTabActas">Actas y pendientes · UT CIDET-CDM</button>
+      <button type="button" role="tab" class="tab" data-tab="actas-mes" id="facTabActasMes">Actas por mes</button>
     </div>
     <div role="tabpanel" data-tab-panel="generadores" id="facPanelGeneradores" class="fac-pestana-panel">
       <!-- El módulo se monta aquí: todo su marcado vive bajo el prefijo .fac- -->
@@ -48,13 +51,16 @@
     <div role="tabpanel" data-tab-panel="actas-cidet" id="facPanelActas" class="fac-pestana-panel" hidden>
       <div id="facActas" class="fac-raiz"><p class="fac-mensaje">Cargando las actas y los pendientes…</p></div>
     </div>
+    <div role="tabpanel" data-tab-panel="actas-mes" id="facPanelActasMes" class="fac-pestana-panel" hidden>
+      <div id="facActasMes" class="fac-raiz"><p class="fac-mensaje">Cargando las actas por mes…</p></div>
+    </div>
   </div>
 
 </main>
 
 <script type="module">
-  // ── Pestañas (99 §244). tabs.js y el módulo de actas van por import(), cada uno en su try/catch: si fallan,
-  // «Generadores» sigue igual. El módulo de actas se carga y lee Firestore solo cuando se abre su pestaña. ──
+  // ── Pestañas (99 §244 y §245). tabs.js y los módulos de actas van por import(), cada uno en su try/catch: si fallan,
+  // «Generadores» sigue igual. Cada módulo de actas se carga y lee Firestore solo cuando se abre su pestaña. ──
   const pestanas = document.getElementById('facPestanas');
   const raizActas = document.getElementById('facActas');
   let actasMontadas = false;
@@ -75,11 +81,39 @@
       raizActas.replaceChildren(aviso);
     }
   }
+  // 99 §245: «Actas por mes». La primera vez se carga y se monta; las siguientes vuelve a leer al mostrarse.
+  const raizActasMes = document.getElementById('facActasMes');
+  let actasMes = null;
+  async function montarActasMes() {
+    if (actasMes) {
+      const vista = await actasMes;
+      if (vista && typeof vista.refrescar === 'function') vista.refrescar();
+      return;
+    }
+    actasMes = (async () => {
+      try {
+        const { montarActasPorMes } = await import('../assets/js/ui/facturacion/actas_por_mes.js');
+        return await montarActasPorMes(raizActasMes);
+      } catch (err) {
+        console.error('[facturacion] no se pudo cargar «Actas por mes»:', err);
+        // La próxima vez que se abra la pestaña se vuelve a intentar. Sin «recargue»: recargar Facturación cierra el
+        // generador abierto en «Generadores» (1.ª revisión de 99 §245).
+        actasMes = null;
+        const aviso = document.createElement('p');
+        aviso.className = 'fac-mensaje fac-mensaje--error';
+        aviso.setAttribute('role', 'alert');
+        aviso.textContent = 'No se pudo cargar «Actas por mes». Vuelva a abrir esta pestaña en un momento; si sigue igual, cierre el '
+          + 'generador que tenga abierto (lo que ya descargó queda en su carpeta) y vuelva a entrar a Facturación.';
+        raizActasMes.replaceChildren(aviso);
+        return null;
+      }
+    })();
+  }
   // Sin esperarlas: «Generadores» se monta en paralelo, como antes.
   (async () => {
     try {
       const { initTabs } = await import('../assets/js/ui/tabs.js');
-      initTabs(pestanas, { defaultTab: 'generadores', onShow: (clave) => { if (clave === 'actas-cidet') montarActas(); } });
+      initTabs(pestanas, { defaultTab: 'generadores', onShow: (clave) => { if (clave === 'actas-cidet') montarActas(); if (clave === 'actas-mes') montarActasMes(); } });
       pestanas.querySelector('[role="tablist"]').hidden = false;
     } catch (err) {
       console.error('[facturacion] no se pudieron armar las pestañas:', err);

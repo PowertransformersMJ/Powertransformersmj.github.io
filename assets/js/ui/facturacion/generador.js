@@ -12,7 +12,9 @@
 //      podría salir distinta de la de su archivo);
 //   4. window.APP_DATA y, recién entonces, React, ReactDOM, Babel, JSZip y SheetJS (las mismas del original, con su
 //      huella SRI); ANTES de compilar, el programa restaurado debe tener la misma secuencia de tokens que el publicado
-//      con las marcas (montaje.js, con ese mismo Babel); si no, no abre y lo dice.
+//      con las marcas (montaje.js, con ese mismo Babel); si no, no abre y lo dice;
+//   5. (99 §245) la captura de las actas (ui/facturacion/captura_actas.js, cargada en paralelo por import()): envuelve
+//      la descarga del programa para guardar el acta en SGM DESPUÉS de descargarla; si no se instala, un aviso lo dice.
 // Lo que el programa guarda en el localStorage del navegador con su clave propia se borra antes de montar y al cerrar
 // la página. Aceite RECUERDA los datos del contrato del paso 3 (decisión del Ingeniero, 99 §240.10): sus
 // lecturas y escrituras van a una clave atada a los datos del contrato (las marcas) y al programa publicado
@@ -34,6 +36,9 @@ const RAIZ_SITIO = new URL('../../../../', import.meta.url);
 /** Estilos en línea (la página carga después los estilos del generador: en línea mandan sobre los suyos). */
 const ESTILO_ERROR = 'margin:24px 16px;padding:12px 14px;border-radius:8px;font:500 15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;color:#b3140e;background:#fdecea;border:1px solid #f3b8b4';
 const ESTILO_AVISO = 'position:relative;z-index:99999;margin:0;padding:10px 16px;font:600 14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;color:#7a4200;background:#fff4e0;border-bottom:2px solid #f0b45a';
+
+/** 99 §245: si la captura de actas no se instaló (no cargó, o el programa no trae sus funciones), el aviso fijo de arriba. */
+const MSG_SIN_CAPTURA = 'Las actas que genere aquí NO se guardarán solas en SGM. Súbalas en Facturación → Actas por mes.';
 
 /** El localStorage, o null si el navegador lo niega (leerlo puede lanzar). */
 const almacen = () => { try { return window.localStorage; } catch (_) { return null; } };
@@ -116,8 +121,20 @@ async function principal() {
   recordarPorDatos({ almacen: almacen(), proto: window.Storage && window.Storage.prototype, gen, huella: await huellaDelRecuerdo(extra, programa) });
 
   decir('Abriendo el generador…');
+  // 99 §245 (pedido del Ingeniero: las actas de cada aliado guardadas por mes, «solas y a mano»): la captura se carga EN
+  // PARALELO por import() (archivo NUEVO, G-006) y se instala DESPUÉS de montar el programa. Si no carga o no se instala,
+  // un aviso fijo lo dice y el generador sigue igual: «Generar» descarga como siempre.
+  const capturaP = import('./captura_actas.js').catch((e) => e);
   await montarGenerador({ appData: datos, programa: original.programa, estilos: original.estilos, publicado: programa });
   document.getElementById('facEstado')?.remove();
+  try {
+    const m = await capturaP;
+    if (!m || typeof m.instalarCaptura !== 'function') throw (m instanceof Error ? m : new Error('la captura de actas no cargó'));
+    await m.instalarCaptura({ win: window, gen, sesion });
+  } catch (e) {
+    console.error('[facturacion] la captura de actas no se instaló:', e);
+    avisar(MSG_SIN_CAPTURA);
+  }
 }
 
 // Sin «await» arriba: el documento termina de leerse ya (montaje.js espera eso antes de cargar Babel).

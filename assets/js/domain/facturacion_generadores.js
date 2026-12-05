@@ -209,10 +209,11 @@ export function restaurarPrograma(programa, extra, marcas) {
 // ── Revisión por FORMA (lo que no debe quedar escrito en un archivo público del módulo) ─────────────────────────
 /**
  * Números técnicos que los programas traen y NO son datos: los 7 contratos (y el de la plantilla de Moto), los ms de
- * un día, medidas en EMU de un membrete, un decimal de ejemplo y relleno de identificadores de Word.
+ * un día, medidas en EMU de un membrete, un decimal de ejemplo y relleno de identificadores de Word. Y el contrato de
+ * COMULSA (99 §245, respuesta 11.1 del Ingeniero: «Sí», va fijo; no tiene generador, sus actas se suben a mano).
  */
 export const NUMEROS_TECNICOS = Object.freeze([
-  '4124000150', '4124000154', '4124000155', '4124000156', '4125000067', '4125000143', '4125000086', '4123000105',
+  '4124000150', '4124000154', '4124000155', '4124000156', '4125000067', '4125000143', '4125000086', '4123000105', '4126000107',
   '86400000', '434975', '1747520', '3333333', '01234567', '00000000', '77777777'
 ]);
 /**
