@@ -433,7 +433,30 @@ describe('pages/facturacion.html (la lista, con el marco de SGM)', () => {
         'NOMBRE_HOJA_INVENTARIO', 'NOTA_FILAS_POR_ACTA', 'NOTA_TRANSPORTE', 'armarHojasInventario', 'filasActasInventario', 'filasEquiposDe',
         'filasPendientesInventario', 'filasPorPeriodoInventario', 'nombreArchivoActas', 'serialDeIso', 'serialDeMs', 'textoItems'],
       'assets/js/ui/facturacion/actas_excel_inventario.js': ['SHEETJS_SRI', 'SHEETJS_URL', 'TEXTOS_EXCEL_INVENTARIO', 'armarLibro', 'cargarSheetJS',
-        'descargarExcelInventario', 'entregarLibro', 'mensajeDeError']
+        'descargarExcelInventario', 'entregarLibro', 'mensajeDeError'],
+      // 99 §245 (A PROPÓSITO): «Actas por mes de los aliados». Tres archivos NUEVOS de dominio y datos que se publican juntos
+      // por primera vez con la pantalla y la captura que los usan (hoy no hay copia vieja en caché); de los ya publicados
+      // solo importan por nombre lo que ya exportaban. Desde que se publiquen, esta es su lista CONGELADA: lo que exportaban
+      // el día de su primera publicación.
+      // (1.ª revisión de 99 §245, antes de su primera publicación: sin las exportaciones que nadie usaba; + las del Word.)
+      'assets/js/domain/facturacion_actas_aliados.js': ['ALIADOS_ACTAS', 'COL_ACTAS_ALIADOS', 'COMBINACIONES_ACTA', 'CONTRATO_COMULSA',
+        'ESTADOS_AL_GENERAR', 'ESTADOS_AL_SUBIR', 'ESTADOS_FACTURADOS', 'ETIQUETA_ORIGEN', 'ORIGENES', 'REGLA_TOTAL', 'TEXTOS_ACTAS_ALIADOS', 'TOPES_ALIADO',
+        'VERSION_ACTA_ALIADO', 'agruparPorMes', 'aliadoPorId', 'claveCanonica', 'decidirCaptura', 'documentoAliado', 'esIdAliado', 'etiquetaAliado',
+        'formatoPesos', 'idActaAliado', 'posiblesDuplicadas', 'subtotalCentavosEquipo', 'sumaDelGenerador', 'sumarMeses', 'textoMes', 'textoOt',
+        'textoServicio', 'totalCentavosDe', 'ventanaDe', 'vistaActa'],
+      'assets/js/domain/facturacion_actas_aliados_lector.js': ['PERFILES_CAPTURA', 'baseSubida', 'cantidadDe', 'contratoDeCelda', 'contratosDelWord',
+        'datosDeGeneracion', 'datosDeSubida', 'datosSinExcel', 'emparejarSubida', 'esMesViejo', 'huellaTextoWord', 'leerResumenAliado', 'nombreConVarios',
+        'periodoDelNombre', 'periodoPropuesto', 'revisarAliadoDelWord', 'revisarGeneracion', 'textoDelWord', 'totalDelWord', 'xmlDelWord'],
+      'assets/js/data/facturacion_actas_aliados.js': ['crearRepositorioAliados'],
+      // 99 §245 (A PROPÓSITO): las tres pantallas NUEVAS de «Actas por mes», que se publican por primera vez juntas. La
+      // página carga actas_por_mes.js por import(), esta carga actas_subida.js por import() al pulsar «Subir actas», y
+      // generador.js carga captura_actas.js por import() en paralelo. Por nombre, solo actas_por_mes.js importa MODO_CAPTURA
+      // de captura_actas.js (1.ª revisión: su texto depende del modo; los dos se publican juntos). Desde que se publiquen,
+      // esta es su lista CONGELADA: lo que exportaban el día de su primera publicación.
+      'assets/js/ui/facturacion/actas_por_mes.js': ['MESES_VENTANA', 'montarActasPorMes', 'textoSumas', 'ventanaInicial'],
+      'assets/js/ui/facturacion/actas_subida.js': ['abrirSubida', 'actaGuardable', 'anularDe', 'avisosDelLote', 'centavosDeTexto', 'nombreNeutro',
+        'textoDeCentavos'],
+      'assets/js/ui/facturacion/captura_actas.js': ['ErrorCaptura', 'MODO_CAPTURA', 'TEXTOS_CAPTURA', 'instalarCaptura', 'modoDeCaptura']
     };
     const carpetas = { 'assets/js/ui/facturacion': () => true, 'assets/js/domain': (f) => f.startsWith('facturacion_'), 'assets/js/data': (f) => f.startsWith('facturacion_') };
     const archivos = Object.entries(carpetas).flatMap(([d, ok]) => readdirSync(join(RAIZ, d)).filter((f) => f.endsWith('.js') && ok(f)).map((f) => `${d}/${f}`));
@@ -530,6 +553,16 @@ describe('pages/facturacion-generador.html (la página de UN generador)', () => 
     assert.ok(js.indexOf('borrarAlmacenLocal(almacen(), gen.id)') < js.indexOf('recordarPorDatos({'), 'después de borrar la clave propia');
     assert.ok(js.indexOf('recordarPorDatos({') < js.indexOf('await montarGenerador('), 'antes de montar');
     assert.ok(js.indexOf('huellaSha256(vigente.datos) !== vigente.huella') < js.indexOf('recordarPorDatos({'), 'con la huella ya comprobada');
+    // 99 §245: la captura de las actas se carga EN PARALELO por import() (archivo nuevo, G-006: nunca por nombre) ANTES de
+    // montar y se instala DESPUÉS (las funciones del programa existen recién montado); si no carga o no se instala, un
+    // aviso y el generador sigue igual.
+    const imp = js.indexOf("const capturaP = import('./captura_actas.js').catch((e) => e);");
+    assert.ok(imp > 0 && imp < js.indexOf('await montarGenerador('), 'el import() de la captura, antes de montar');
+    assert.ok(js.indexOf('instalarCaptura(') > js.indexOf('await montarGenerador('), 'instalarCaptura, después de montar');
+    assert.doesNotMatch(js, /from '\.\/captura_actas\.js'/, 'la captura nunca se importa por nombre');
+    const tras = js.slice(js.indexOf('await montarGenerador('));
+    assert.match(tras, /try \{\s*const m = await capturaP;[\s\S]*?await m\.instalarCaptura\(\{ win: window, gen, sesion \}\);\s*\} catch \(e\) \{[\s\S]*?avisar\(MSG_SIN_CAPTURA\);/);
+    assert.match(js, /const MSG_SIN_CAPTURA = 'Las actas que genere aquí NO se guardarán solas en SGM\. Súbalas en Facturación → Actas por mes\.';/);
     const m = leer('assets', 'js', 'ui', 'facturacion', 'montaje.js');
     assert.match(m, /for \(const src of CDN_GENERADOR\) await cargarScript\(src, doc, SRI_GENERADOR\[src\]\)/);
     assert.match(m, /s\.integrity = integridad; s\.crossOrigin = 'anonymous';/, 'cada librería con su huella SRI');

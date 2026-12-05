@@ -332,7 +332,8 @@ describe('la pantalla nueva y la página', () => {
     assert.match(html, /<div role="tabpanel" data-tab-panel="actas-cidet"[^>]*hidden>\s*<div id="facActas" class="fac-raiz">/);
     assert.match(html, /try \{\s*const \{ montarActasCidet \} = await import\('\.\.\/assets\/js\/ui\/facturacion\/actas_cidet\.js'\);/);
     assert.match(html, /\(async \(\) => \{\s*try \{\s*const \{ initTabs \} = await import\('\.\.\/assets\/js\/ui\/tabs\.js'\);/, 'las pestañas no hacen esperar a Generadores');
-    assert.match(html, /onShow: \(clave\) => \{ if \(clave === 'actas-cidet'\) montarActas\(\); \}/, 'se monta (y lee Firestore) solo al abrir la pestaña');
+    // 99 §245: la tercera pestaña («Actas por mes») también se monta solo al abrirla; la de la UT sigue igual.
+    assert.match(html, /onShow: \(clave\) => \{ if \(clave === 'actas-cidet'\) montarActas\(\); if \(clave === 'actas-mes'\) montarActasMes\(\); \}/, 'se monta (y lee Firestore) solo al abrir la pestaña');
     assert.match(html, /await import\('\.\.\/assets\/js\/ui\/facturacion\/app\.js'\)/);
   });
   test('99 §244 (2.ª revisión): el CSS de la página va con versión en la URL (?v=244 o mayor): el HTML nuevo trae su CSS nuevo', () => {

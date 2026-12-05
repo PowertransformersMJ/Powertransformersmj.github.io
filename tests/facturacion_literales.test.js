@@ -57,7 +57,10 @@ function archivosDelModulo() {
     // 99 §244.10: los pendientes sin ODT, sus zonas y catálogo, y su Excel (la pantalla, ui/facturacion/actas_excel_inventario.js,
     // ya entra arriba).
     'assets/js/domain/facturacion_zonas_ut.js', 'assets/js/domain/facturacion_pendientes_inventario.js',
-    'assets/js/domain/facturacion_actas_excel_inventario.js']) out.push(join(RAIZ, f));
+    'assets/js/domain/facturacion_actas_excel_inventario.js',
+    // 99 §245: «Actas por mes de los aliados» (la pantalla, la subida y la captura, en ui/facturacion/, ya entran arriba).
+    'assets/js/domain/facturacion_actas_aliados.js', 'assets/js/domain/facturacion_actas_aliados_lector.js',
+    'assets/js/data/facturacion_actas_aliados.js']) out.push(join(RAIZ, f));
   return out;
 }
 

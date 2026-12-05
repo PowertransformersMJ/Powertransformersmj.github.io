@@ -722,7 +722,7 @@ export async function montarActasCidet(raiz, opciones = {}) {
     pintarLista();
     try {
       const r = await repoActas.listar();
-      st.actas = r.actas; st.actasLeidasEn = r.leidoEnMs;
+      st.actas = r.actas.filter((a) => a.generador === GENERADOR_ACTAS); st.actasLeidasEn = r.leidoEnMs;   // 99 §245: solo la UT (defensa)
     } catch (e) {
       st.actas = null; st.errorActas = (e && e.message) || 'No se pudieron leer las actas registradas.';
     }
