@@ -242,7 +242,7 @@ describe('el Word: su texto y su total', () => {
   });
   test('revisarAliadoDelWord (1.ª revisión de 99 §245): el contrato de OTRO aliado bloquea; sin el suyo, solo avisa; con el suyo, nada', () => {
     const w = (t) => '<w:p><w:r><w:t>' + t + '</w:t></w:r></w:p>';
-    assert.deepEqual(L.contratosDelWord(w('Contrato 4124000150 y otra vez 4124000150; código 41240001501; cédula 1.234.567.890')), ['4124000150']);
+    assert.deepEqual(L.contratosDelWord(w('Contrato 4124000150 y otra vez 4124000150; código 41240001501; número 1.234.567.890')), ['4124000150']);
     assert.deepEqual(L.revisarAliadoDelWord('applus', w('Contrato No. 4124000150')), { bloqueos: [], avisos: [] });
     const otro = L.revisarAliadoDelWord('applus', w('Contrato No. 4124000154 G1'));
     assert.equal(otro.bloqueos.length, 1);
