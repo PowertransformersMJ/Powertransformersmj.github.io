@@ -9,7 +9,8 @@
 //      « (2)» del navegador); se saltan los «~$…», los .DS_Store y lo que no sea .docx ni .xlsx.
 //   3. Con el Excel COMPLETO del generador, los equipos, el servicio, el mes y el contrato salen de él (el contrato de
 //      otro aliado BLOQUEA; si el Word dice otro total, BLOQUEA). Sin Excel (COMULSA; el «ingeniero suministrado» de
-//      APPLUS, que va como Brigada, respuesta 11.4) o con el de CDM, TYS o Moto con «+N» (trae solo el primer equipo),
+//      APPLUS, que va como Brigada, respuesta 11.4) o con el de CDM, TYS o Moto con «+N» de antes de 99 §246 (traía
+//      solo el primer equipo; el de ahora trae la columna «Matrícula» con todos y se lee del Excel),
 //      un formulario corto: el servicio, el mes (el del inicio o el del fin), la fecha del acta, el total (leído del
 //      Word si está; si no, escrito y revisado), las matrículas o «sin equipo». Nunca se inventa un ítem con el total.
 //   4. El nombre se puede editar (un acta de APPLUS puede traer el nombre de una persona: se propone uno neutro).
@@ -307,7 +308,7 @@ export function abrirSubida(caja, { repo, reemplazar = null, hoy = '', inflar = 
       if (!f.delWord && !f.totalRevisado && Number.isSafeInteger(centavos)) a.bloqueos.push('Falta marcar «Revisé el total» (no se encontró en el Word, así que se guarda el que usted escribió).');
       if (a.totalWord && Number.isSafeInteger(centavos) && centavos !== a.totalWord.centavos) a.avisos.push('El total escrito (' + formatoPesos(centavos) + ') no es el que dice el Word (' + formatoPesos(a.totalWord.centavos) + '): revíselo.');
       datos = r.datos;
-      // CDM, TYS o Moto con «+N»: su Excel traía solo el primer equipo; el nombre dice cuántos son.
+      // CDM, TYS o Moto con «+N» y un Excel de antes de 99 §246: traía solo el primer equipo; el nombre dice cuántos son.
       const dice = equiposDelNombre(a.nombre);
       if (datos && dice && !f.sinEquipo && datos.equipos.length < dice) a.avisos.push('El nombre del acta dice que son ' + dice + ' equipos y escribió ' + datos.equipos.length + ': revise las matrículas.');
       // «Reemplazar por otra versión» con las mismas matrículas: se conservan los equipos de la anterior con sus ítems.

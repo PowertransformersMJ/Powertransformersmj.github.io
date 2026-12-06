@@ -4,12 +4,14 @@
 // Pedido del Ingeniero (99 §245): las actas de conciliación de cada aliado, guardadas por MES DEL SERVICIO, «solas y a
 // mano». Aquí se arma lo que se guarda:
 //   · Al pulsar Generar (captura): los equipos salen del PAYLOAD que el programa le pasa a generateDocx/generateXLSX
-//     (nunca del Excel: el de CDM G1, TYS y Moto trae solo el primer equipo); el servicio, el mes, la fecha del acta,
+//     (nunca del Excel: el de CDM G1, TYS y Moto traía solo el primer equipo hasta 99 §246); el servicio, el mes, la fecha del acta,
 //     el contrato y el detalle salen de la hoja «Resumen Acta» del Excel que arma el mismo programa; el total, del que
 //     devuelve su generateDocx (lo que IMPRIME el Word). Antes de guardar se revisa que todo cuadre (revisarGeneracion).
 //   · Al subir a mano: los Word y Excel se emparejan por su nombre (sin «Resumen_» ni el « (2)» del navegador). Con un
 //     Excel completo, los equipos y el total salen de él; sin Excel (COMULSA, el ingeniero suministrado de APPLUS) o con
 //     un Excel incompleto, de un formulario: las matrículas sin ítems (nunca se inventa un ítem con el total).
+//     99 §246: el Excel de CDM G1, TYS y Moto con varios equipos trae ahora la columna «Matrícula» y TODOS los equipos:
+//     ese se lee como el de APPLUS; el de antes (sin esa columna y con «+N» en el nombre) sigue pidiendo el formulario.
 // Los perfiles de cada programa (qué claves del payload se leen) se midieron en assets/facturacion/<id>/app.jsx: una
 // prueba estática los fija. Puro: sin DOM ni Firebase (se prueba en Node con datos INVENTADOS). Archivo NUEVO (G-006).
 // ══════════════════════════════════════════════════════════════════════════════
@@ -30,7 +32,8 @@ import {
  *   · tipo       BRIGADA/PRUEBAS en APPLUS (de payload.tipoActa); ACTA en los demás
  *   · periodo    de qué fecha del servicio sale el mes: el FIN en APPLUS Brigada, el inicio en los demás
  *   · filas      los rótulos de la hoja «Resumen Acta» (sin tildes, en minúsculas): servicio y detalle
- *   · excelSoloPrimerEquipo  CDM G1, TYS y Moto: su Excel trae solo el primer equipo (no sirve para subir «+N»)
+ *   · excelSoloPrimerEquipo  CDM G1, TYS y Moto: su Excel de ANTES de 99 §246 (sin columna «Matrícula») trae solo el primer
+ *                            equipo y no sirve para subir «+N»; el de ahora trae esa columna y todos los equipos
  */
 export const PERFILES_CAPTURA = Object.freeze({
   applus: Object.freeze({ equipos: 'trafosFacturados', total: 'total', tipo: (p) => (p && p.tipoActa === 'pruebas' ? 'PRUEBAS' : 'BRIGADA'), periodoDel: (tipo) => (tipo === 'BRIGADA' ? 'fin' : 'inicio'), filaServicio: 'fecha del servicio', filaDetalle: 'tipo de acta', excelSoloPrimerEquipo: false }),
@@ -365,7 +368,8 @@ export function emparejarSubida(archivos) {
  * Los datos de un acta subida CON su Excel completo (APPLUS, PLS-RCO, o un solo equipo sin «+N»): {datos, avisos,
  * bloqueos, necesitaFormulario}. Los equipos, el servicio, el mes y el contrato salen del Excel; el contrato de otro
  * aliado BLOQUEA; el total se recalcula con la regla del aliado y, si el Word lo trae y no coincide, BLOQUEA. Con
- * `necesitaFormulario` (CDM, TYS o Moto con «+N»: su Excel trae solo el primer equipo) la pantalla pide el formulario.
+ * `necesitaFormulario` (CDM, TYS o Moto con «+N» y un Excel de antes de 99 §246, sin columna «Matrícula»: trae solo el
+ * primer equipo) la pantalla pide el formulario. El de ahora (con la columna) se lee del Excel, como el de APPLUS.
  * @param {{generador: string, resumen: object, nombre: string, totalWord?: {centavos}|null}} op
  */
 export function datosDeSubida({ generador, resumen, nombre, totalWord = null } = {}) {
@@ -373,7 +377,7 @@ export function datosDeSubida({ generador, resumen, nombre, totalWord = null } =
   const perfil = PERFILES_CAPTURA[generador];
   const a = aliadoPorId(generador);
   if (!perfil || !a) return { datos: null, avisos, bloqueos: ['Las actas de este aliado se suben sin Excel (con el formulario).'], necesitaFormulario: true };
-  if (perfil.excelSoloPrimerEquipo && nombreConVarios(nombre)) {
+  if (perfil.excelSoloPrimerEquipo && nombreConVarios(nombre) && !(resumen && resumen.conColumnaMatricula)) {
     return { datos: null, avisos, bloqueos: ['Su Excel trae solo el primer equipo: escriba las matrículas en el formulario.'], necesitaFormulario: true };
   }
   if (!resumen || resumen.errores.length) return { datos: null, avisos, bloqueos: ['No se pudo leer el Excel' + (resumen && resumen.errores.length ? ': ' + resumen.errores[0].charAt(0).toLowerCase() + resumen.errores[0].slice(1) : '.')], necesitaFormulario: false };

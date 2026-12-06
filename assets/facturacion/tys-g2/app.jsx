@@ -394,7 +394,97 @@ async function generateDocx(payload) {
   return { blob: outBlob, total };
 }
 
+// Excel de un acta con VARIOS equipos (99 §246). Antes traía solo los ítems del primer equipo; el Word sí los traía
+// todos. Ahora lista cada equipo con sus ítems, como la tabla del Word: las columnas A a G son las de un equipo y cada
+// fila lleva además la matrícula, la subestación y el municipio de su equipo (su OT ya va en la columna G). El subtotal
+// va escrito con la misma cuenta del Word (precio redondeado a pesos × cantidad) y el TOTAL es su suma: igual al del Word.
+// (Una fórmula de Excel no sirve: ROUND de Excel y el redondeo del Word no dan lo mismo con algunos precios del catálogo.)
+// Con un solo equipo NO se usa: generateXLSX sigue igual que antes.
+function generateXLSXVarios(payload, trafos) {
+  const { fechaActaDDMMYYYY, fechaServicioDDMMYYYY, alcanceFinal, tipoMantenimiento, periodoStr } = payload;
+  const unicos = (k) => [...new Set(trafos.map(t => t[k]).filter(Boolean))].join(' / ');
+  const meta = [
+    ['Acta de Conciliación TYS/AFINIA – Contrato 4124000155 G2', ''],
+    ['', ''],
+    ['Cantidad de transformadores', trafos.length],
+    ['Zona', unicos('zona')],
+    ['Departamento', unicos('departamento')],
+    ['Fecha del acta', fechaActaDDMMYYYY],
+    ['Fecha del servicio', fechaServicioDDMMYYYY],
+    ['Periodo (YYYY-MM)', periodoStr || ''],
+    ['Tipo de mantenimiento', tipoMantenimiento || ''],
+    ['Contrato', '4124000155 G2'],
+    ['Proveedor', 'CONSORCIO TYS'],
+    ['', ''],
+    ['Alcance', alcanceFinal || '']
+  ];
+  const alcanceRowIdx = meta.length - 1; // 0-indexed
+
+  const aoa = [...meta];
+  aoa.push(['', '']);
+  aoa.push(['ItemID', 'Descripción', 'Unidad', 'Cantidad', 'Precio Unitario (COP)', 'Subtotal (COP)', 'OT', 'Matrícula', 'Subestación', 'Municipio', 'Cód. Municipio']);
+
+  const firstItemRow = aoa.length + 1; // 1-indexed donde inicia el primer ítem
+  let total = 0;
+  for (const t of trafos) {
+    for (const it of (t.items || [])) {
+      const qty = Number(it.qty);
+      const subtotal = Math.round(it.precio) * qty;
+      total += subtotal;
+      aoa.push([it.id, it.desc, it.unidad, qty, it.precio, subtotal, Number(t.ot),
+                t.matricula, t.subestacion || '', t.municipio || '', t.codigoMunicipio ? Number(t.codigoMunicipio) : '']);
+    }
+  }
+  const lastItemRow = aoa.length;
+  const totalRow = lastItemRow + 1;
+  aoa.push(['', '', '', '', 'TOTAL', null, '', '', '', '', '']);
+
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+
+  // Formatos del subtotal (F), precio (E) y cantidad (D); TOTAL =SUM(F<first>:F<last>), con su valor
+  for (let r = firstItemRow; r <= lastItemRow; r++) {
+    const cellRef = XLSX.utils.encode_cell({ r: r - 1, c: 5 }); // columna F (0-indexed = 5)
+    const priceRef = XLSX.utils.encode_cell({ r: r - 1, c: 4 });
+    const qtyRef = XLSX.utils.encode_cell({ r: r - 1, c: 3 });
+    ws[cellRef] = { ...ws[cellRef], z: '"$" #,##0' };
+    ws[priceRef] = { ...ws[priceRef], z: '"$" #,##0.00' };
+    ws[qtyRef] = { ...ws[qtyRef], z: '#,##0' };
+  }
+  const totalCellRef = XLSX.utils.encode_cell({ r: totalRow - 1, c: 5 });
+  ws[totalCellRef] = {
+    t: 'n',
+    v: total,
+    f: `SUM(F${firstItemRow}:F${lastItemRow})`,
+    z: '"$" #,##0'
+  };
+
+  ws['!cols'] = [
+    { wch: 22 },   // A: ItemID / clave
+    { wch: 60 },   // B: Descripción / valor
+    { wch: 10 },   // C: Unidad
+    { wch: 12 },   // D: Cantidad
+    { wch: 22 },   // E: Precio
+    { wch: 20 },   // F: Subtotal
+    { wch: 16 },   // G: OT
+    { wch: 18 },   // H: Matrícula
+    { wch: 22 },   // I: Subestación
+    { wch: 18 },   // J: Municipio
+    { wch: 14 }    // K: Cód. Municipio
+  ];
+
+  // Wrap del alcance
+  const alcanceCellRef = XLSX.utils.encode_cell({ r: alcanceRowIdx, c: 1 });
+  if (ws[alcanceCellRef]) ws[alcanceCellRef].s = { alignment: { wrapText: true, vertical: 'top' } };
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Resumen Acta');
+  const buf = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+  return new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+}
+
 function generateXLSX(payload) {
+  // 2 o más equipos: el Excel con todos (99 §246). Con uno, lo de abajo, sin cambios.
+  if ((payload.trafosFacturados || []).length > 1) return generateXLSXVarios(payload, payload.trafosFacturados);
   const { matricula, subestacion, zona, departamento, ot, municipio, codigoMunicipio,
           sn, mva, fechaActaDDMMYYYY, fechaServicioDDMMYYYY, items, alcanceFinal,
           tipoMantenimiento, periodoStr } = payload;
