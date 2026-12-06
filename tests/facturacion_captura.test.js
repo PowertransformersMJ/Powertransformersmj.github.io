@@ -99,13 +99,14 @@ const listo = async (api) => { await pausa(15); await api.esperar(); };
 const vigente = (extra = {}) => ({ id: 'f'.repeat(64), generador: 'cdm-g1', tipo: 'ACTA', nombre: 'Acta anterior FICTICIA', estado: 'preparada', periodo: '2031-04',
   servicioDesde: '2031-04-01', servicioHasta: '2031-04-15', equipos: [{ matricula: 'MAT-UNO', ot: '1001', items: [] }], ...extra });
 
-describe('el modo: SIMULACRO en la publicación 2a', () => {
-  test('MODO_CAPTURA es «simulacro»; «?simulacro=1» lo fuerza; un modo desconocido es simulacro', () => {
-    assert.equal(MODO_CAPTURA, 'simulacro');
+describe('el modo: GUARDAR desde la publicación 2b (99 §245.9)', () => {
+  test('MODO_CAPTURA es «guardar»; «?simulacro=1» lo fuerza a simulacro; un modo desconocido es simulacro', () => {
+    assert.equal(MODO_CAPTURA, 'guardar');
     assert.equal(modoDeCaptura('', 'guardar'), 'guardar');
     assert.equal(modoDeCaptura('?id=cdm-g1&simulacro=1', 'guardar'), 'simulacro');
     assert.equal(modoDeCaptura('', 'otro'), 'simulacro');
-    assert.equal(modoDeCaptura(), 'simulacro');
+    assert.equal(modoDeCaptura(), 'guardar');
+    assert.equal(modoDeCaptura('?simulacro=1'), 'simulacro');
   });
 });
 
@@ -471,8 +472,8 @@ describe('el SIMULACRO no escribe NUNCA (y lo dice)', () => {
   test('aliado con otra Preparada que se cruza: dice qué guardaría y qué ofrecería; cero escrituras', async () => {
     const { win, gen } = await ventana();
     const r = repos({ cruzables: () => [vigente()] });
-    const api = await instalarCaptura({ win, gen, repos: { aliados: r.aliados, ut: r.ut }, vista: vistaMuda(), inflar, tiempos: TIEMPOS });
-    assert.equal(api.modo, 'simulacro', 'sin decir nada, el modo es el de MODO_CAPTURA');
+    const api = await instalarCaptura({ win, gen, repos: { aliados: r.aliados, ut: r.ut }, vista: vistaMuda(), inflar, tiempos: TIEMPOS, modo: 'simulacro' });
+    assert.equal(api.modo, 'simulacro');
     await generar(win);
     await listo(api);
     assert.equal(r.escrituras().length, 0);

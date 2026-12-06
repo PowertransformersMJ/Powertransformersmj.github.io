@@ -4,7 +4,7 @@
 //   · «Cambiar estado» va en DOS pasos: elegir el estado → «Cambiar» → «Sí, cambiar». Antes del segundo, nada se escribe.
 //   · Las actas de la UT CIDET-CDM son SOLO de consulta aquí (su estado se cambia en su pestaña, 99 §244): ni sus botones
 //     ni un botón fabricado con su id cambian nada.
-//   · El texto de arriba dice la verdad según el modo de la captura (en SIMULACRO, las actas NO se guardan solas).
+//   · El texto de arriba dice la verdad según el modo de la captura (desde la 2b, 99 §245.9: se guardan solas).
 // Datos INVENTADOS: ninguna matrícula, OT, valor, lugar ni persona real.
 import { test, describe, before } from 'node:test';
 import assert from 'node:assert/strict';
@@ -104,11 +104,13 @@ async function pantalla() {
 }
 
 describe('«Actas por mes» en un DOM falso (99 §245, 1.ª revisión)', () => {
-  test('lista las dos actas; el texto de arriba dice que en SIMULACRO no se guardan solas', async () => {
+  test('lista las dos actas; el texto de arriba dice que se guardan solas al pulsar «Generar» (2b, 99 §245.9)', async () => {
     const { raiz } = await pantalla();
     assert.ok(raiz.querySelector('#am-t-' + ID_ALI), 'la del aliado');
     assert.ok(raiz.querySelector('#am-t-' + ID_UT), 'la de la UT');
-    assert.match(raiz.textContent, /NO se guardan solas: está en SIMULACRO/);
+    assert.match(raiz.textContent, /se guardan solas al pulsar «Generar» en su generador/);
+    assert.match(raiz.textContent, /Las de la UT CIDET-CDM que se generen en SGM también se guardan solas, en su pestaña\./);
+    assert.doesNotMatch(raiz.textContent, /SIMULACRO/);
   });
   test('«Cambiar estado» en DOS pasos: elegir y «Cambiar» no escriben; solo «Sí, cambiar» (una vez, con el estado elegido)', async () => {
     const { raiz, escrituras } = await pantalla();

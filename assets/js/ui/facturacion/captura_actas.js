@@ -23,8 +23,9 @@
 //   · La cola procesa de a una, con 45 s por acta. Si vence: «Todavía no se pudo confirmar (¿sin conexión?)» y
 //     [Revisar de nuevo], que primero lee si ya quedó (y si no, reintenta con el MISMO id). Ningún mensaje dice
 //     «recargue la página» (se perdería el acta a medio llenar y lo que falta por guardar).
-//   · MODO_CAPTURA = 'simulacro' (publicación 2a, decisión del Ingeniero): hace todo MENOS escribir y muestra qué
-//     guardaría. 'guardar' (publicación 2b) va después, con su visto bueno. «?simulacro=1» en la dirección lo fuerza.
+//   · MODO_CAPTURA = 'guardar' (publicación 2b, su «Sí, actívalo», tras probar el simulacro en los 7
+//     generadores: 99 §245.8/§245.9). 'simulacro' hace todo MENOS escribir y muestra qué guardaría; «?simulacro=1» en
+//     la dirección lo fuerza.
 //   · Para comprobar desde fuera: window.__sgmCaptura = {modo, instalada, funciones} y window.__sgmCapturaPendientes(),
 //     que cuenta las que siguen guardándose o quedaron sin guardar (app.js lo pregunta antes de cerrar el generador).
 // El panel va fijo abajo a la derecha, FUERA de #root, con estilos en línea y solo textContent (nada como HTML), DEBAJO de
@@ -43,8 +44,8 @@ import {
 import { crearRepositorioAliados } from '../../data/facturacion_actas_aliados.js';
 import { crearRepositorioActas, idActaNuevo } from '../../data/facturacion_actas.js';
 
-/** Publicación 2a: 'simulacro' (no escribe nada). La 2b cambia SOLO esta línea a 'guardar', con su visto bueno. */
-export const MODO_CAPTURA = 'simulacro';
+/** Publicación 2b (99 §245.9, su «Sí, actívalo»): 'guardar'. Volver a 'simulacro' (no escribe nada) es cambiar solo esta línea. */
+export const MODO_CAPTURA = 'guardar';
 const MODOS_CAPTURA = Object.freeze(['simulacro', 'guardar']);
 
 /** Tiempos (ms): por acta (lectura + escritura), espera del Excel de una generación y de las funciones del programa. */

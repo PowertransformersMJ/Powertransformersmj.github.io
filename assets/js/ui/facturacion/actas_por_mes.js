@@ -160,7 +160,8 @@ export async function montarActasPorMes(raiz, opciones = {}) {
   // Lo que dice depende del modo de la captura (1.ª revisión de 99 §245): en SIMULACRO no se guarda nada solo.
   const comoLlegan = MODO_CAPTURA === 'guardar'
     ? 'Las de APPLUS, CDM G1, TYS G2, TYS G3, Mototransportamos y PLS-RCO se guardan solas al pulsar «Generar» en su generador (el recuadro de '
-      + 'abajo a la derecha del generador dice si se están guardando) o a mano con «Subir actas», como las de COMULSA.'
+      + 'abajo a la derecha del generador dice si se están guardando) o a mano con «Subir actas», como las de COMULSA. Las de la UT CIDET-CDM '
+      + 'que se generen en SGM también se guardan solas, en su pestaña.'
     : 'Por ahora, al pulsar «Generar» en un generador las actas NO se guardan solas: está en SIMULACRO (el recuadro de abajo a la derecha del '
       + 'generador muestra qué guardaría). Súbalas con «Subir actas», como las de COMULSA.';
   sec.appendChild(el('p', 'fac-nota', 'Las actas de conciliación de cada aliado, en el MES DEL SERVICIO. ' + comoLlegan + ' Las de la UT CIDET-CDM se ven '

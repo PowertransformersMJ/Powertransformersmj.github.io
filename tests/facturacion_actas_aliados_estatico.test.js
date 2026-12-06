@@ -378,8 +378,8 @@ describe('99 §245 · las pantallas nuevas (Actas por mes, la subida y la captur
     assert.equal((sinComentariosJs(sub).match(/opciones\[0\]/g) || []).length, 0, 'nunca la primera opción sin que él la marque');
     assert.match(sub, /if \(noGuardar\.has\(a\.k\)\) \{/, 'dos que reemplazan a la misma: la segunda no se guarda');
   });
-  test('la captura: el original PRIMERO y su valor INTACTO; MODO_CAPTURA = simulacro; ningún mensaje dice «recargue»; no navega la página de arriba', () => {
-    assert.match(cap, /export const MODO_CAPTURA = 'simulacro';/);
+  test('la captura: el original PRIMERO y su valor INTACTO; MODO_CAPTURA = guardar (2b, 99 §245.9); ningún mensaje dice «recargue»; no navega la página de arriba', () => {
+    assert.match(cap, /export const MODO_CAPTURA = 'guardar';/);
     for (const n of ['downloadBlob', 'generateDocx', 'generateXLSX']) {
       const i = cap.indexOf('win.' + n + ' = function ');
       assert.ok(i > 0, n);
