@@ -1,5 +1,5 @@
 // Facturación · Actas por mes de los aliados (99 §245): lo que se LEE (domain/facturacion_actas_aliados_lector.js) — la
-// hoja «Resumen Acta» de los aliados en sus 3 formas, los datos de una generación desde el payload, las revisiones del
+// hoja «Resumen Acta» de los aliados en sus 4 formas (la 4.ª, 99 §246), los datos de una generación desde el payload, las revisiones del
 // dinero y del mes (a–f), el total del Word, el emparejado de la subida y el formulario sin Excel. Datos INVENTADOS: los
 // .xlsx se arman aquí con SheetJS con la MISMA forma que generateXLSX de cada programa (filas clave/valor, tabla de
 // ítems y TOTAL), con matrículas, OT, valores y fechas ficticios.
@@ -49,6 +49,24 @@ function xlsxApplusVarios({ tipo = 'Applus Brigada de Mantenimiento', periodo = 
   aoa.push(['', '', '', '', '', '', 'TOTAL', null, '']);
   return bytesDe(libro(aoa).wb);
 }
+/**
+ * Forma (4), 99 §246: CDM G1, TYS o Moto con VARIOS equipos: las columnas de un equipo y, después, Matrícula, Subestación,
+ * Municipio y Cód. Municipio; el subtotal ESCRITO con la cuenta de su Word (`subtotal`) y el TOTAL =SUM con su valor.
+ */
+function xlsxVariosCdm({ contrato = '4124000154 G1', periodo = '2031-04', servicio = '01/04/2031 - 15/04/2031', equipos = EQ, subtotal = (it) => Math.round(it.precio * it.qty) } = {}) {
+  const meta = [['Acta de Conciliación FICTICIA – Contrato ' + contrato, ''], ['', ''], ['Cantidad de transformadores', equipos.length], ['Zona', 'ZONA FICTICIA'],
+    ['Departamento', 'DEPTO FICTICIO'], ['Fecha del acta', '20/04/2031'], ['Fecha del servicio', servicio], ['Periodo (YYYY-MM)', periodo],
+    ['Tipo de mantenimiento', 'Tipo ficticio'], ['Contrato', contrato], ['Proveedor', 'PROVEEDOR FICTICIO'], ['', ''], ['Alcance', 'ALCANCE FICTICIO']];
+  const aoa = [...meta, ['', ''], ['ItemID', 'Descripción', 'Unidad', 'Cantidad', 'Precio Unitario (COP)', 'Subtotal (COP)', 'OT', 'Matrícula', 'Subestación', 'Municipio', 'Cód. Municipio']];
+  const primera = aoa.length + 1;
+  let total = 0;
+  for (const e of equipos) for (const it of e.items) { const sub = subtotal(it); total += sub; aoa.push([it.id, 'Ítem ficticio', 'Und', it.qty, it.precio, sub, Number(e.ot), e.matricula, 'SUB FICTICIA', 'MUNICIPIO FICTICIO', 99999]); }
+  const ultima = aoa.length;
+  aoa.push(['', '', '', '', 'TOTAL', null, '', '', '', '', '']);
+  const { ws, wb } = libro(aoa);
+  ws[XLSX.utils.encode_cell({ r: ultima, c: 5 })] = { t: 'n', v: total, f: `SUM(F${primera}:F${ultima})` };
+  return bytesDe(wb);
+}
 /** Forma (3): PLS-RCO: «Fecha de entrega» con raya «–», «Periodo (AAAA-MM)», OT «PENDIENTE» y el TOTAL con su valor guardado. */
 function xlsxPls({ totalCents, periodo = '2031-06', entrega = '03/06/2031 – 20/06/2031', contrato = '4125000143', equipos = [{ ...EQ[0], ot: 'PENDIENTE' }, EQ[1]] } = {}) {
   const aoa = [['Acta FICTICIA PLS-RCO – Contrato ' + contrato], [], ['Contrato', contrato], ['Orden de pedido', 'PENDIENTE'], ['Fecha de entrega', entrega],
@@ -74,7 +92,7 @@ const totalApplus = (eqs) => eqs.reduce((s, t) => s + t.items.reduce((s2, it) =>
 const totalCdm = (eqs) => eqs.reduce((s, t) => s + t.items.reduce((s2, it) => s2 + Math.round(it.precio * Number(it.qty)), 0), 0);
 const totalPls = (eqs) => eqs.reduce((s, t) => s + t.items.reduce((s2, it) => s2 + Math.round(Math.round(it.precio * 100) * L.cantidadDe(it.qty)), 0), 0);
 
-describe('la hoja «Resumen Acta» de los aliados, en sus 3 formas', () => {
+describe('la hoja «Resumen Acta» de los aliados, en sus 4 formas', () => {
   test('(1) un equipo: la matrícula y la OT de las filas de arriba; el contrato «… G1» da sus 10 cifras', async () => {
     const r = await resumenDe(xlsxUnEquipo());
     assert.deepEqual(r.errores, []);
@@ -101,6 +119,17 @@ describe('la hoja «Resumen Acta» de los aliados, en sus 3 formas', () => {
     assert.deepEqual(r.errores, []);
     assert.equal(r.equipos[0].ot, 'PENDIENTE');
     assert.equal(Math.round(r.totalGuardado * 100), totalPls(EQ));
+  });
+  test('(4) CDM, TYS o Moto con varios equipos (99 §246): la columna Matrícula después de la OT y el TOTAL guardado', async () => {
+    const r = await resumenDe(xlsxVariosCdm());
+    assert.deepEqual(r.errores, []);
+    assert.equal(r.conColumnaMatricula, true);
+    assert.deepEqual(r.equipos, [
+      { matricula: 'MAT-UNO', ot: '1001', items: [{ id: 1, cantidad: 1.46, precio: 1000.6 }, { id: 2, cantidad: 1, precio: 500 }] },
+      { matricula: 'MAT-DOS', ot: '1002', items: [{ id: 3, cantidad: 2, precio: 250 }] }
+    ]);
+    assert.equal(r.totalGuardado, totalCdm(EQ));
+    assert.equal(totalCentavosDe('cdm-g1', r.equipos), totalCdm(EQ) * 100);
   });
   test('sin la tabla de ítems o sin matrícula: errores en palabras', () => {
     assert.match(L.leerResumenAliado(new Map([[1, new Map([[1, 'Contrato'], [2, 'x']])]])).errores[0], /ItemID/);
@@ -136,6 +165,14 @@ describe('captura: los datos de una generación (del payload y del Excel) y las 
     assert.deepEqual(r.rev.bloqueos, []);
     assert.equal(r.datos.equipos.length, 2);
     assert.equal(r.datos.totalCentavos, totalCdm(EQ) * 100);
+  });
+  test('CDM con VARIOS equipos y el Excel de 99 §246 (todos los equipos): pasa (a)–(e); la primera matrícula sale de la columna', async () => {
+    const r = await caso({ payload: { ...payloadCdm, trafosFacturados: EQ }, docx: { total: totalCdm(EQ) }, xlsx: xlsxVariosCdm(), nombre: 'Acta_MAT-UNO+1_2031-04' });
+    assert.deepEqual(r.bloqueos, []);
+    assert.deepEqual(r.rev.bloqueos, []);
+    assert.deepEqual([r.datos.equipos.length, r.datos.totalCentavos, r.datos.detalle], [2, totalCdm(EQ) * 100, 'Tipo ficticio']);
+    const otra = await caso({ payload: { ...payloadCdm, trafosFacturados: [EQ[1], EQ[0]] }, docx: { total: totalCdm(EQ) }, xlsx: xlsxVariosCdm(), nombre: 'Acta_MAT-DOS+1_2031-04' });
+    assert.ok(otra.rev.bloqueos.some((b) => /primer equipo del Excel \(MAT-UNO\)/.test(b)), otra.rev.bloqueos.join(' | '));
   });
   test('APPLUS Brigada con cantidad 1,46: el total es Math.round(Σ) × 100 y el mes es el del FIN del servicio', async () => {
     const payload = { tipoActa: 'brigada', periodoStr: '2031-05', trafosFacturados: EQ };
@@ -292,6 +329,22 @@ describe('subida a mano', () => {
     assert.deepEqual(pls.bloqueos, []);
     assert.equal(pls.datos.totalCentavos, totalPls(EQ));
     assert.equal(L.datosDeSubida({ generador: 'comulsa' }).necesitaFormulario, true);
+  });
+  test('99 §246: CDM, TYS o Moto con «+N» y el Excel nuevo (con la columna Matrícula) se leen del Excel; el de antes pide el formulario', async () => {
+    const cdm = L.datosDeSubida({ generador: 'cdm-g1', resumen: await resumenDe(xlsxVariosCdm()), nombre: 'Acta_MAT-UNO+1_2031-04.xlsx', totalWord: { centavos: totalCdm(EQ) * 100 } });
+    assert.equal(cdm.necesitaFormulario, false);
+    assert.deepEqual(cdm.bloqueos, []);
+    assert.deepEqual([cdm.datos.equipos.length, cdm.datos.totalCentavos, cdm.datos.periodo, cdm.datos.servicioDesde], [2, totalCdm(EQ) * 100, '2031-04', '2031-04-01']);
+    const porPrecio = (it) => Math.round(it.precio) * it.qty;
+    for (const [generador, contrato] of [['tys-g2', '4124000155 G2'], ['tys-g3', '4124000156 G3'], ['moto', '4125000067']]) {
+      const r = L.datosDeSubida({ generador, resumen: await resumenDe(xlsxVariosCdm({ contrato, subtotal: porPrecio })), nombre: 'Acta_MAT-UNO+1_2031-04.xlsx', totalWord: { centavos: Math.round(totalApplus(EQ)) * 100 } });
+      assert.deepEqual([r.necesitaFormulario, r.bloqueos, r.datos && r.datos.equipos.length], [false, [], 2], generador);
+    }
+    const mal = L.datosDeSubida({ generador: 'cdm-g1', resumen: await resumenDe(xlsxVariosCdm()), nombre: 'Acta_MAT-UNO+1_2031-04.xlsx', totalWord: { centavos: 1 } });
+    assert.ok(mal.bloqueos.some((x) => /no es el del Word/.test(x)), mal.bloqueos.join(' | '));
+    const viejo = L.datosDeSubida({ generador: 'cdm-g1', resumen: await resumenDe(xlsxUnEquipo()), nombre: 'Acta_MAT-UNO+1_2031-04.xlsx' });
+    assert.equal(viejo.necesitaFormulario, true);
+    assert.match(viejo.bloqueos[0], /solo el primer equipo/);
   });
   test('sin Excel (formulario): COMULSA y el ingeniero suministrado de APPLUS (BRIGADA, sin equipo); las matrículas quedan sin ítems', () => {
     const c = L.datosSinExcel({ generador: 'comulsa', servicioDesde: '2031-08-01', servicioHasta: '2031-08-31', fechaActa: '2031-09-02', nombre: 'ACTA FICTICIA', totalCentavos: 123400, matriculas: 'MAT-UNO, mat uno\nMAT-DOS' });

@@ -2,7 +2,7 @@
  "nota": "99 §240: el lugar (contexto) de cada marca __SGM_DATO_NN__ de app.jsx y estilos.css, derivado con Babel 7.25.0 (programa) y tokensCss (estilos) por scripts/facturacion-programa.mjs, y su tipo (privado o de un acta anterior/catálogo); «ultima»: el último número de marca usado (el de una marca retirada no se vuelve a usar). La clase de caracteres de cada contexto está en assets/js/domain/facturacion_marcas.js. No se edita a mano: lo escribe el script y lo revisa tests/facturacion_estatico.test.js.",
  "generador": "tys-g3",
  "programa": {
-  "sha256": "f681b72d3ad42731e402e44ca6ed38324e5d06a9117d3dabd98c3982fc037c2a",
+  "sha256": "915c516d244fb65054eac745b52772c6833d8696c64a88d18ca58f44f467f33b",
   "marcas": {
    "10": ["js-plantilla"],
    "11": ["js-comentario-linea", "js-plantilla"],
