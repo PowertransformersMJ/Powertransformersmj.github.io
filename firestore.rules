@@ -3131,6 +3131,15 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // ── Salud de Activos 2027 (proyecto APARTE, repo PowertransformersMJ/salud-activos-2027; `99 §247`) ──
+    // Única costura con SGM: comparten Firebase y este archivo de reglas es uno solo por proyecto. Lo lee el equipo;
+    // lo escribe solo un admin (la página de Salud 2027 carga los lotes); nadie lo borra (se archiva, no se borra).
+    match /salud2027_muestras_aceite/{id} {
+      allow read: if isTeamMember();
+      allow create, update: if isAdmin();
+      allow delete: if false;
+    }
+
     // ── Resto: cerrado por defecto ──
     match /{document=**} {
       allow read, write: if false;
