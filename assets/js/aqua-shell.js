@@ -218,6 +218,8 @@
         <a href="${u('pages/salud.html')}#tab=contramuestras" class="sb-item" data-key="contramuestras"><span class="i"><i data-lucide="test-tubes"></i></span>Contramuestras</a>
         <a href="${u('pages/salud.html')}#tab=fallados" class="sb-item" data-key="fallados"><span class="i"><i data-lucide="alert-triangle"></i></span>Fallados y RCA</a>
         <a href="${u('pages/salud.html')}#tab=matriz" class="sb-item" data-key="matriz-riesgo"><span class="i"><i data-lucide="grid-3x3"></i></span>Matriz de Riesgo</a>
+        <!-- 99 §248: Salud de Activos 2027 (proyecto aparte; datos propios salud2027_*). -->
+        <a href="${u('pages/salud-activos-2027.html')}" class="sb-item" data-key="salud-activos-2027"><span class="i"><i data-lucide="stethoscope"></i></span>Salud de Activos 2027</a>
       </div>
       <div class="sb-group">
         <div class="sb-group-title">Ejecución</div>

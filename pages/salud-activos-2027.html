@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="es" data-aqua>
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <meta name="robots" content="noindex, nofollow"/>
+  <meta name="theme-color" content="#f4f6fb"/>
+  <meta name="color-scheme" content="light"/>
+  <title>SGM · TRANSPOWER — Salud de Activos 2027</title>
+  <link rel="icon" type="image/svg+xml" href="../assets/img/aqua/logo-aqua.svg"/>
+  <script type="module" src="../assets/js/auth/page-guard.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="../assets/css/aqua-tokens.css"/>
+  <link rel="stylesheet" href="../assets/css/aqua-components.css"/>
+  <link rel="stylesheet" href="../assets/css/salud2027.css"/>
+</head>
+<body class="aqua">
+<main class="app-main page-container">
+
+  <div class="page-header">
+    <div class="breadcrumb">Diagnóstico / Salud de Activos 2027</div>
+    <h1 class="page-title">Salud de Activos <em>2027</em></h1>
+    <p class="page-subtitle">
+      Índice de salud según la MO.00418.DE-GAC Ed. 02 (Tabla 10), zonas Occidente y Bolívar. Hoy: muestras de aceite
+      (DGA y ADFQ) de los certificados de laboratorio. Es un ejercicio aparte de «Salud del Activo».
+    </p>
+  </div>
+
+  <div id="s27App" class="s27-raiz"><p class="s27-sin">Cargando Salud de Activos 2027…</p></div>
+
+</main>
+
+<script type="module">
+  // L-102: archivos nuevos por import(); un fallo no tumba la página. La sesión la confirma el guard.
+  const raiz = document.getElementById('s27App');
+  try {
+    const { montarSalud2027 } = await import('../assets/js/ui/salud2027/app.js');
+    await montarSalud2027(raiz);
+  } catch (err) {
+    console.error('[salud-activos-2027] no se pudo cargar el módulo:', err);
+    raiz.textContent = 'No se pudo cargar Salud de Activos 2027. '
+      + 'Recargue la página con Cmd + Shift + R (Ctrl + Shift + R en Windows).';
+  }
+</script>
+
+<script src="../assets/vendor/lucide/lucide.min.js" defer></script>
+<script src="../assets/js/aqua.js" defer></script>
+<script src="../assets/js/aqua-shell.js" defer></script>
+</body>
+</html>

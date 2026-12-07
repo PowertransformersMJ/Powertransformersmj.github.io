@@ -1,0 +1,59 @@
+// Salud de Activos 2027 (`99 §248`) · dominio puro: CSV, bandas hacia arriba, alcance y alertas. Datos INVENTADOS.
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import {
+  leerCSV, normalizarMuestra, banda, enAlcance, enAlerta, idMuestra, ordenPeorPrimero, COL_MUESTRAS
+} from '../assets/js/domain/salud2027.js';
+
+describe('Salud 2027 · CSV', () => {
+  test('lee comillas, comas y saltos dentro de un campo', () => {
+    const t = 'reporte,dudas,DGA\r\n1,"a, b ""c""",2.5\n2,"línea\nnueva",\n';
+    const f = leerCSV(t);
+    assert.equal(f.length, 2);
+    assert.equal(f[0].dudas, 'a, b "c"');
+    assert.equal(f[1].dudas, 'línea\nnueva');
+    assert.equal(f[1].DGA, '');
+  });
+  test('vacío no revienta', () => { assert.deepEqual(leerCSV(''), []); });
+  test('normaliza números y zona; vacío = null (sin dato, nunca 0)', () => {
+    const m = normalizarMuestra({ DGA: '2.75', ADFQ: '', xl_zona: 'bolivar', recepcion: '9', reporte: '8' });
+    assert.equal(m.DGA, 2.75); assert.equal(m.ADFQ, null); assert.equal(m.zona, 'BOLIVAR');
+    assert.equal(idMuestra(m), '9_8');
+  });
+});
+
+describe('Salud 2027 · banda SIEMPRE hacia arriba (su 99 §3)', () => {
+  test('2,00 → 2; 2,01 → 3; 1 → 1; 5 → 5', () => {
+    assert.equal(banda(2), 2); assert.equal(banda(2.01), 3); assert.equal(banda(1), 1); assert.equal(banda(5), 5);
+  });
+  test('sin dato → null', () => { assert.equal(banda(null), null); assert.equal(banda(NaN), null); });
+});
+
+describe('Salud 2027 · alcance y alerta', () => {
+  test('Occidente y Bolívar sí; Oriente no; sin zona se muestra', () => {
+    assert.ok(enAlcance({ zona: 'OCCIDENTE' })); assert.ok(enAlcance({ zona: 'BOLIVAR' }));
+    assert.ok(!enAlcance({ zona: 'ORIENTE' })); assert.ok(enAlcance({ zona: '' }));
+  });
+  test('alerta con banda 4–5 en DGA o ADFQ, o C2H2 en 5', () => {
+    assert.ok(enAlerta({ DGA: 3.25 })); // banda 4
+    assert.ok(!enAlerta({ DGA: 3.0, ADFQ: 1 }));
+    assert.ok(enAlerta({ ADFQ: 4.2 }));
+    assert.ok(enAlerta({ DGA: 1, n_c2h2: 5 }));
+  });
+  test('peor primero', () => {
+    const l = [{ DGA: 1, ADFQ: 1 }, { DGA: 5, ADFQ: 4 }, { DGA: null, ADFQ: null }].sort(ordenPeorPrimero);
+    assert.equal(l[0].DGA, 5);
+  });
+});
+
+describe('Salud 2027 · no se mezcla con el motor de salud de SGM', () => {
+  test('ni el dominio ni la pantalla importan el motor de SGM; solo su colección propia', () => {
+    for (const f of ['assets/js/domain/salud2027.js', 'assets/js/ui/salud2027/app.js']) {
+      const t = readFileSync(f, 'utf8');
+      assert.ok(!/from '[^']*salud_activos\.js'/.test(t), f);
+      assert.ok(!/collection\(db, '(?!salud2027_)/.test(t), f);
+    }
+    assert.ok(COL_MUESTRAS.startsWith('salud2027_'));
+  });
+});

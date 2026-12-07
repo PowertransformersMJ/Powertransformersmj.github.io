@@ -1,0 +1,28 @@
+/* Salud de Activos 2027 (`99 §248`) — todo bajo el prefijo .s27- (sistema AQUA LIGHT). Colores de banda = los del HI (schema BUCKETS_HI). */
+.s27-raiz { display: grid; gap: 1rem; }
+.s27-tarjeta, .s27-carga { background: var(--glass-ultra); border: 1px solid var(--bg-line); border-radius: 14px; padding: 1rem 1.25rem; }
+.s27-carga h2 { margin: 0 0 .4rem; font-size: 1.05rem; }
+.s27-ayuda { color: var(--steel); font-size: .85rem; margin: .3rem 0 .6rem; }
+.s27-previa { margin-top: .6rem; }
+.s27-ok { color: #1B8E3F; font-weight: 600; }
+.s27-error { color: var(--danger); font-weight: 600; }
+.s27-resumen { display: flex; flex-wrap: wrap; gap: .75rem; }
+.s27-kpi { background: var(--glass-ultra); border: 1px solid var(--bg-line); border-radius: 12px; padding: .65rem 1rem; min-width: 160px; }
+.s27-kpi b { display: block; font-size: 1.5rem; color: var(--steel-dark); }
+.s27-kpi span { color: var(--steel); font-size: .8rem; }
+.s27-kpi.s27-alerta b { color: var(--danger); }
+.s27-filtros { display: flex; flex-wrap: wrap; gap: 1rem; align-items: end; margin-bottom: .75rem; }
+.s27-filtros label { display: grid; gap: .25rem; font-size: .8rem; color: var(--steel); }
+.s27-filtros input, .s27-filtros select { font: inherit; padding: .4rem .5rem; border: 1px solid var(--bg-line); border-radius: 8px; background: #fff; }
+.s27-filtros .s27-check { display: flex; align-items: center; gap: .4rem; }
+.s27-tabla-env { overflow-x: auto; }
+.s27-tabla { border-collapse: collapse; width: 100%; font-size: .85rem; }
+.s27-tabla th, .s27-tabla td { text-align: left; padding: .45rem .55rem; border-bottom: 1px solid var(--bg-line); vertical-align: top; }
+.s27-tabla th { background: rgba(90,114,151,.08); font-weight: 600; color: var(--steel-dark); }
+.s27-num { white-space: nowrap; }
+.s27-sub { display: block; color: var(--steel); font-size: .75rem; margin-top: .15rem; }
+.s27-sin { color: var(--steel); font-style: italic; }
+.s27-duda { color: #8a5a00; font-size: .8rem; }
+.s27-nota { display: inline-block; min-width: 2.6rem; text-align: center; padding: .1rem .4rem; border-radius: 6px; color: #fff; font-weight: 600; }
+.s27-c1 { background: #1B8E3F; } .s27-c2 { background: #4CB050; } .s27-c3 { background: #F5C518; color: #222; }
+.s27-c4 { background: #EF7820; } .s27-c5 { background: #E53935; }
