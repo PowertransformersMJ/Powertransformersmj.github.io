@@ -1,13 +1,13 @@
-/* Salud de Activos 2027 (`99 §248`) — todo bajo el prefijo .s27- (sistema AQUA LIGHT). Colores de banda = los del HI (schema BUCKETS_HI). */
+/* Salud de Activos 2027 (`99 §248`; fondo casi sólido: sobre la foto del fondo el vidrio no se leía, §248.7) — todo bajo el prefijo .s27- (sistema AQUA LIGHT). Colores de banda = los del HI (schema BUCKETS_HI). */
 .s27-raiz { display: grid; gap: 1rem; }
-.s27-tarjeta, .s27-carga { background: var(--glass-ultra); border: 1px solid var(--bg-line); border-radius: 14px; padding: 1rem 1.25rem; }
+.s27-tarjeta, .s27-carga { background: rgba(255,255,255,.94); border: 1px solid var(--bg-line); border-radius: 14px; padding: 1rem 1.25rem; }
 .s27-carga h2 { margin: 0 0 .4rem; font-size: 1.05rem; }
 .s27-ayuda { color: var(--steel); font-size: .85rem; margin: .3rem 0 .6rem; }
 .s27-previa { margin-top: .6rem; }
 .s27-ok { color: #1B8E3F; font-weight: 600; }
 .s27-error { color: var(--danger); font-weight: 600; }
 .s27-resumen { display: flex; flex-wrap: wrap; gap: .75rem; }
-.s27-kpi { background: var(--glass-ultra); border: 1px solid var(--bg-line); border-radius: 12px; padding: .65rem 1rem; min-width: 160px; }
+.s27-kpi { background: rgba(255,255,255,.94); border: 1px solid var(--bg-line); border-radius: 12px; padding: .65rem 1rem; min-width: 160px; }
 .s27-kpi b { display: block; font-size: 1.5rem; color: var(--steel-dark); }
 .s27-kpi span { color: var(--steel); font-size: .8rem; }
 .s27-kpi.s27-alerta b { color: var(--danger); }
