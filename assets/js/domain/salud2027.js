@@ -49,7 +49,8 @@ export const idMuestra = (m) => `${m.recepcion}_${m.reporte}`;
 /** Dentro del alcance (sin zona = aún sin equipo: se muestra para no esconderlo). */
 export const enAlcance = (m) => !m.zona || ZONAS.includes(m.zona);
 
-/** Banda de color 1..5: SIEMPRE hacia arriba (decisión del Ingeniero, su 99 §3). null si no hay dato. */
+/** Calificación entera 1..5 (también su color): SIEMPRE hacia arriba (decisión del Ingeniero, su 99 §3 y §9). null si no hay dato.
+ *  Toda calificación se muestra ENTERA, sin decimales (`99 §248.9`). */
 export function banda(v) {
   if (v == null || Number.isNaN(v)) return null;
   return Math.min(5, Math.max(1, Math.ceil(v - 1e-9)));

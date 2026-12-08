@@ -17,10 +17,11 @@ function esperarSesion(ms = 30000) {
 }
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+/** Calificación ENTERA, sin decimales (orden del Ingeniero, `99 §248.9`): siempre hacia arriba, como el índice. */
 function chip(v) {
   const b = banda(v);
   if (b == null) return '<span class="s27-sin">sin dato</span>';
-  return `<span class="s27-nota s27-c${b}">${v.toFixed(2).replace('.', ',')}</span>`;
+  return `<span class="s27-nota s27-c${b}">${b}</span>`;
 }
 
 const MARCO = `
