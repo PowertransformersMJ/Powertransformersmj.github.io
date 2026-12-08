@@ -57,3 +57,15 @@ describe('Salud 2027 · no se mezcla con el motor de salud de SGM', () => {
     assert.ok(COL_MUESTRAS.startsWith('salud2027_'));
   });
 });
+
+describe('Salud 2027 · los recuadros llevan al detalle con un clic (`99 §248.8`)', () => {
+  test('cada recuadro es un botón que filtra la tabla, con «Ver todas» para volver', () => {
+    const t = readFileSync('assets/js/ui/salud2027/app.js', 'utf8');
+    for (const k of ['todas', 'equipo', 'alerta', 'obs']) assert.match(t, new RegExp(`${k}: \\{ txt:`), k);
+    assert.match(t, /<button type="button" class="s27-kpi/);
+    assert.match(t, /data-s27-kpi="\$\{k\}"/);
+    assert.match(t, /aria-pressed=/);
+    assert.match(t, /Ver todas/);
+    assert.match(t, /VISTAS\[vista\]\.ok\(m\)/);
+  });
+});

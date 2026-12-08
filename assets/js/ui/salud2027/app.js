@@ -32,6 +32,7 @@ const MARCO = `
   </div>
   <div class="s27-resumen" data-s27="resumen"></div>
   <div class="s27-tarjeta">
+    <p class="s27-aviso" data-s27="aviso" role="status" aria-live="polite"></p>
     <div class="s27-filtros">
       <label>Zona <select data-s27="zona"><option value="">Todas</option><option>BOLIVAR</option><option>OCCIDENTE</option></select></label>
       <label>Tipo <select data-s27="hoja"><option value="">Todos</option><option value="TX_Potencia">Potencia</option>
@@ -57,10 +58,18 @@ export async function montarSalud2027(raiz) {
   raiz.innerHTML = MARCO;
   const q = (k) => raiz.querySelector(`[data-s27="${k}"]`);
   let muestras = [];
+  /** Recuadro activo: 'todas' | 'equipo' | 'alerta' | 'obs'. Un clic filtra la tabla; otro clic, o «Ver todas», la devuelve. */
+  let vista = 'todas';
+  const VISTAS = {
+    todas: { txt: 'muestras de aceite', ok: () => true },
+    equipo: { txt: 'con equipo asignado', ok: (m) => !!m.xl_matricula },
+    alerta: { txt: 'con DGA o ADFQ en 4–5, o C2H2 en 5', ok: enAlerta },
+    obs: { txt: 'con observaciones', ok: (m) => !!m.dudas }
+  };
 
   const pintar = () => {
     const z = q('zona').value, h = q('hoja').value, t = q('texto').value.trim().toUpperCase(), a = q('alerta').checked;
-    const vis = muestras.filter((m) => (!z || m.zona === z) && (!h || m.xl_hoja === h) && (!a || enAlerta(m)) &&
+    const vis = muestras.filter((m) => VISTAS[vista].ok(m) && (!z || m.zona === z) && (!h || m.xl_hoja === h) && (!a || enAlerta(m)) &&
       (!t || [m.xl_subestacion, m.ubicacion, m.xl_matricula, m.serie].join(' ').toUpperCase().includes(t)))
       .sort(ordenPeorPrimero);
     q('cuerpo').innerHTML = vis.map((m) => `
@@ -75,12 +84,22 @@ export async function montarSalud2027(raiz) {
         <td><span class="s27-sin">incompleto: faltan ${FALTAN}</span></td>
         <td class="s27-duda">${esc(m.dudas)}</td>
       </tr>`).join('') || `<tr><td colspan="9" class="s27-sin">${muestras.length ? 'No hay muestras con este filtro.' : 'Aún no hay muestras cargadas.'}</td></tr>`;
-    q('resumen').innerHTML = `
-      <div class="s27-kpi"><b>${muestras.length}</b><span>muestras de aceite</span></div>
-      <div class="s27-kpi"><b>${muestras.filter((m) => m.xl_matricula).length}</b><span>con equipo asignado</span></div>
-      <div class="s27-kpi s27-alerta"><b>${muestras.filter(enAlerta).length}</b><span>con DGA o ADFQ en 4–5, o C2H2 en 5</span></div>
-      <div class="s27-kpi"><b>${muestras.filter((m) => m.dudas).length}</b><span>con observaciones</span></div>`;
+    q('resumen').innerHTML = Object.entries(VISTAS).map(([k, v]) => `
+      <button type="button" class="s27-kpi${k === 'alerta' ? ' s27-alerta' : ''}${k === vista ? ' s27-activo' : ''}"
+        data-s27-kpi="${k}" aria-pressed="${k === vista}" title="Ver el detalle en la tabla">
+        <b>${muestras.filter(v.ok).length}</b><span>${v.txt}</span></button>`).join('');
+    q('aviso').innerHTML = vista === 'todas' ? '' :
+      `Mostrando: <b>${VISTAS[vista].txt}</b> (${vis.length}) · <button type="button" class="s27-link" data-s27-kpi="todas">Ver todas</button>`;
   };
+  const elegirVista = (k) => {
+    vista = (k === vista && k !== 'todas') ? 'todas' : k;
+    pintar();
+    if (vista !== 'todas') raiz.querySelector('.s27-tabla').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+  raiz.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-s27-kpi]');
+    if (b && raiz.contains(b)) elegirVista(b.dataset.s27Kpi);
+  });
   ['zona', 'hoja', 'texto', 'alerta'].forEach((k) => q(k).addEventListener('input', pintar));
 
   const sesion = await esperarSesion();

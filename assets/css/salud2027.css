@@ -26,3 +26,10 @@
 .s27-nota { display: inline-block; min-width: 2.6rem; text-align: center; padding: .1rem .4rem; border-radius: 6px; color: #fff; font-weight: 600; }
 .s27-c1 { background: #1B8E3F; } .s27-c2 { background: #4CB050; } .s27-c3 { background: #F5C518; color: #222; }
 .s27-c4 { background: #EF7820; } .s27-c5 { background: #E53935; }
+.s27-kpi { font: inherit; text-align: left; cursor: pointer; transition: transform .12s ease, box-shadow .12s ease; }
+.s27-kpi:hover { transform: translateY(-1px); box-shadow: 0 4px 14px rgba(0,40,90,.12); }
+.s27-kpi:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.s27-kpi.s27-activo { border-color: var(--brand); box-shadow: 0 0 0 2px var(--brand-glow); }
+.s27-aviso { margin: 0 0 .6rem; font-size: .9rem; color: var(--steel-dark); }
+.s27-aviso:empty { display: none; }
+.s27-link { font: inherit; background: none; border: 0; padding: 0; color: var(--brand); text-decoration: underline; cursor: pointer; }
