@@ -69,3 +69,14 @@ describe('Salud 2027 · los recuadros llevan al detalle con un clic (`99 §248.8
     assert.match(t, /VISTAS\[vista\]\.ok\(m\)/);
   });
 });
+
+describe('Salud 2027 · calificaciones ENTERAS, sin decimales (`99 §248.9`)', () => {
+  test('la pantalla muestra la banda entera, nunca toFixed', () => {
+    const t = readFileSync('assets/js/ui/salud2027/app.js', 'utf8');
+    assert.ok(!/toFixed\(/.test(t), 'no debe haber toFixed en la pantalla');
+    assert.match(t, /s27-c\$\{b\}">\$\{b\}</);
+  });
+  test('2,25 → 3; 1,8 → 2; 3,0 → 3 (hacia arriba)', () => {
+    assert.equal(banda(2.25), 3); assert.equal(banda(1.8), 2); assert.equal(banda(3.0), 3);
+  });
+});
