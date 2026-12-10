@@ -369,7 +369,13 @@ export function filtrarFilas(filas, f = {}) {
   });
 }
 
-/** Ordena: por defecto firmes > provisionales > nulos y, dentro, por cargabilidad descendente. */
+/** ¿Va en el grupo de ARRIBA del orden por defecto? Sobrecarga sostenida en cualquiera de sus devanados (firme, posible o por
+ *  circuito), o la que tuvo antes de un cambio de medida: el mismo criterio del filtro «Solo con sobrecarga sostenida». */
+const conSostenida = (x) => tieneSobrecarga(x) || !!(x && x.sobrecargaAnterior);
+
+/** Ordena: por defecto (cifra) PRIMERO los que tienen sobrecarga sostenida en cualquier devanado (pedido del Ingeniero,
+ *  2026-12-09, `99 §250`); dentro de cada grupo, firmes > provisionales > nulos y por cargabilidad descendente. Otra columna
+ *  elegida manda sola, como siempre. */
 export function ordenarFilas(filas, campo = 'pct', dir = 'desc') {
   const s = dir === 'asc' ? 1 : -1;
   const val = (x) => {
@@ -381,7 +387,11 @@ export function ordenarFilas(filas, campo = 'pct', dir = 'desc') {
     return x[campo];
   };
   return [...filas].sort((a, b) => {
-    if (campo === 'pct' && RANGO_CLASE[a.clase] !== RANGO_CLASE[b.clase]) return RANGO_CLASE[a.clase] - RANGO_CLASE[b.clase];
+    if (campo === 'pct') {
+      const sa = conSostenida(a) ? 0 : 1; const sb = conSostenida(b) ? 0 : 1;
+      if (sa !== sb) return sa - sb;
+      if (RANGO_CLASE[a.clase] !== RANGO_CLASE[b.clase]) return RANGO_CLASE[a.clase] - RANGO_CLASE[b.clase];
+    }
     const va = val(a); const vb = val(b);
     if (va == null && vb == null) return String(a.matricula).localeCompare(String(b.matricula));
     if (va == null) return 1;
