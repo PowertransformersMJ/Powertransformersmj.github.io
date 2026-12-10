@@ -47,6 +47,7 @@ import { traspasoDe, puntoAntesDelTraspaso, motivoTraspaso, ultimoMesDeAfinia } 
 import { horasNoCargadas } from '../../domain/scada_carga_periodo.js';
 // Unidad de reserva (2026-10-28): archivo NUEVO; sin la marca, el rango cuenta como siempre.
 import { esUnidadReserva } from '../../domain/scada_carga_reserva.js';
+import { horasNoCargadasEnVentana } from '../../domain/scada_carga_no_cargadas.js';
 // Cambio de medida desde un mes (2026-10-26): archivo NUEVO; el detalle muestra UNA configuración (la del mes pedido).
 import { segmentoDelMes, segmentos as segmentosDeFila, puntoDelSegmento, textoVentana, motivoSinCarga, filasDelMes } from '../../domain/scada_carga_cambio_medida.js';
 import { SUMA, especSuma, derivadoDeMeses, textoCuadre, estadoSumaNivel } from '../../domain/scada_carga_suma.js';
@@ -750,7 +751,9 @@ export function montarDetalle(cont, ctx, { alVolver }) {
         try { firmezaPeriodo = firmezaDelRango(recs, previo.niveles, mesesCargados, desde, horasNoCargadas(ctx.catalogo, mesesCargados), { reserva: esUnidadReserva(a.fila) }); }
         catch (e) { console.warn('[cargabilidad-scada] firmeza del rango', e); firmezaPeriodo = null; }
       }
-      a.calc = calcularEquipo({ tx: a.tx, fila: a.fila, punto: a.punto, resumenPorNivel, conteos: conteosDe(a), umbrales: ctx.umbrales, mesesFallidos: [...fallidos], firmezaPeriodo });
+      // Un mes o un rango libre: su cobertura sin las horas que el parque aún no cargó, como la lista (`99 §254`).
+      const fueraMes = firmezaPeriodo ? 0 : horasNoCargadasEnVentana(ctx.catalogo, desde, hasta);
+      a.calc = calcularEquipo({ tx: a.tx, fila: a.fila, punto: a.punto, resumenPorNivel, conteos: conteosDe(a), umbrales: ctx.umbrales, mesesFallidos: [...fallidos], firmezaPeriodo, fueraMes });
       a.leyendo = false;
       const sinNada = Object.values(porNivel).every((d) => !d.resumen.i.n);
       conservarFoco(() => poner(cont, encabezado(a), a.placaNodo, a.historiaNodo, a.mensualNodo, avisoEl(), selectorRango(a),
