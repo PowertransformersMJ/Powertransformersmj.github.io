@@ -3,7 +3,8 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  leerCSV, normalizarMuestra, banda, enAlcance, enAlerta, idMuestra, ordenPeorPrimero, COL_MUESTRAS
+  leerCSV, normalizarMuestra, banda, enAlcance, enAlerta, idMuestra, ordenPeorPrimero, COL_MUESTRAS,
+  COL_EQUIPOS, esLoteEquipos, normalizarEquipo, idEquipo, FALTAN
 } from '../assets/js/domain/salud2027.js';
 
 describe('Salud 2027 · CSV', () => {
@@ -78,5 +79,27 @@ describe('Salud 2027 · calificaciones ENTERAS, sin decimales (`99 §248.9`)', (
   });
   test('2,25 → 3; 1,8 → 2; 3,0 → 3 (hacia arriba)', () => {
     assert.equal(banda(2.25), 3); assert.equal(banda(1.8), 2); assert.equal(banda(3.0), 3);
+  });
+});
+
+describe('Salud 2027 · CRG por equipo desde Cargabilidad SCADA (`99 §252`)', () => {
+  const csv = 'matricula,zona,crg_pct,crg_clase,CRG,crg_scada\nT1-A/M-FIC,bolivar,92.5,firme,5,5\nT2-M/M-FIC,OCCIDENTE,79.8,provisional,,4\n';
+  test('reconoce el lote de equipos y no lo confunde con muestras', () => {
+    assert.ok(esLoteEquipos(leerCSV(csv)));
+    assert.ok(!esLoteEquipos(leerCSV('recepcion,reporte,DGA\n1,2,3\n')));
+    assert.ok(!esLoteEquipos([]));
+  });
+  test('provisional → CRG null («sin dato», nunca 0); firme → entero; zona en mayúsculas', () => {
+    const [a, b] = leerCSV(csv).map(normalizarEquipo);
+    assert.equal(a.CRG, 5); assert.equal(a.crg_pct, 92.5); assert.equal(a.zona, 'BOLIVAR');
+    assert.equal(b.CRG, null);
+  });
+  test('id sin «/» (Firestore no lo admite) y estable', () => {
+    assert.equal(idEquipo({ matricula: 'T1-A/M-FIC' }), 'T1-A_M-FIC');
+    assert.equal(idEquipo({ matricula: ' T1-A/M-FIC ' }), 'T1-A_M-FIC');
+  });
+  test('colección propia y CRG ya no figura entre las que faltan', () => {
+    assert.ok(COL_EQUIPOS.startsWith('salud2027_'));
+    assert.ok(!/CRG/.test(FALTAN));
   });
 });

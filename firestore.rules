@@ -1613,6 +1613,12 @@ service cloud.firestore {
       allow create, update: if isAdmin();
       allow delete: if false;
     }
+    // Variables por EQUIPO de Salud 2027 (CRG desde Cargabilidad SCADA, luego EDAD, FUR, HER, PYT; `99 §252`). Misma forma.
+    match /salud2027_equipos/{id} {
+      allow read: if isTeamMember();
+      allow create, update: if isAdmin();
+      allow delete: if false;
+    }
 
     // ── Cargabilidad SCADA (ADR-122, decisión del Ingeniero 2026-09-30) ──────────────
     // Mediciones horarias del SCADA por punto y mes, ya limpias y compactas (Bytes), su

@@ -5,7 +5,8 @@ import { collection, getDocs, doc, writeBatch, serverTimestamp }
   from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 import { getDbSafe } from '../../firebase-init.js';
 import {
-  COL_MUESTRAS, TIPOS, FALTAN, leerCSV, normalizarMuestra, idMuestra, enAlcance, banda, enAlerta, ordenPeorPrimero
+  COL_MUESTRAS, COL_EQUIPOS, TIPOS, FALTAN, leerCSV, normalizarMuestra, idMuestra, enAlcance, banda, enAlerta, ordenPeorPrimero,
+  esLoteEquipos, normalizarEquipo, idEquipo
 } from '../../domain/salud2027.js';
 
 function esperarSesion(ms = 30000) {
@@ -27,7 +28,7 @@ function chip(v) {
 const MARCO = `
   <div class="s27-carga" data-s27="carga" hidden>
     <h2>Cargar lote de certificados</h2>
-    <p class="s27-ayuda">Archivo <code>calificacion_aceite.csv</code> de Salud de Activos 2027. Primero se muestra; se guarda solo al confirmar.</p>
+    <p class="s27-ayuda">Archivo <code>calificacion_aceite.csv</code> (muestras de aceite) o <code>crg_equipos.csv</code> (CRG desde Cargabilidad SCADA) de Salud de Activos 2027. Primero se muestra; se guarda solo al confirmar.</p>
     <input type="file" accept=".csv" data-s27="archivo">
     <div data-s27="previa" class="s27-previa"></div>
   </div>
@@ -46,12 +47,14 @@ const MARCO = `
         <thead><tr>
           <th>Subestación</th><th>Equipo</th><th>Tipo</th><th>Serie</th><th>Muestra</th>
           <th title="Promedio de TDGC, CO, CO2 y C2H2">DGA</th><th title="0,8 × rigidez + 0,2 × IC">ADFQ</th>
+          <th title="Cargabilidad SCADA, carga del periodo (solo cifra firme)">CRG</th>
           <th>Índice de salud</th><th>Observaciones</th>
         </tr></thead>
-        <tbody data-s27="cuerpo"><tr><td colspan="9" class="s27-sin">Cargando…</td></tr></tbody>
+        <tbody data-s27="cuerpo"><tr><td colspan="10" class="s27-sin">Cargando…</td></tr></tbody>
       </table>
     </div>
-    <p class="s27-ayuda">El índice de salud se calcula cuando estén las 7 variables. Hoy hay DGA y ADFQ; faltan ${FALTAN}.</p>
+    <p class="s27-ayuda">El índice de salud se calcula cuando estén las 7 variables. Hoy hay DGA, ADFQ y CRG; faltan ${FALTAN}.
+      CRG: carga del periodo de Cargabilidad SCADA (solo cifras firmes; las provisionales quedan «sin dato»).</p>
   </div>`;
 
 /** Monta la sección en `raiz`. */
@@ -59,6 +62,14 @@ export async function montarSalud2027(raiz) {
   raiz.innerHTML = MARCO;
   const q = (k) => raiz.querySelector(`[data-s27="${k}"]`);
   let muestras = [];
+  /** Equipos por matrícula (CRG). */
+  let equipos = new Map();
+  const celdaCRG = (m) => {
+    const e = equipos.get(String(m.xl_matricula || '').trim());
+    if (!e) return '<span class="s27-sin">sin dato</span>';
+    if (e.CRG == null) return `<span class="s27-sin" title="${esc(e.crg_motivo)}">sin dato</span><span class="s27-sub">${esc(e.crg_clase)}</span>`;
+    return `${chip(e.CRG)}<span class="s27-sub">${String(e.crg_pct).replace('.', ',')} % · ${esc(String(e.crg_periodo || '').replace('_', ' a '))}</span>`;
+  };
   /** Recuadro activo: 'todas' | 'equipo' | 'alerta' | 'obs'. Un clic filtra la tabla; otro clic, o «Ver todas», la devuelve. */
   let vista = 'todas';
   const VISTAS = {
@@ -82,9 +93,10 @@ export async function montarSalud2027(raiz) {
         <td class="s27-num">${esc(m.fecha_muestra)}<span class="s27-sub">Rep. ${esc(m.reporte)}</span></td>
         <td class="s27-num">${chip(m.DGA)}${m.DGA != null ? `<span class="s27-sub">TDGC ${m.n_tdgc} · CO ${m.n_co} · CO2 ${m.n_co2} · C2H2 ${m.n_c2h2}</span>` : ''}</td>
         <td class="s27-num">${chip(m.ADFQ)}${m.ADFQ != null ? `<span class="s27-sub">RD ${esc(m.RD)} kV · IC ${esc(m.IC)}</span>` : ''}</td>
+        <td class="s27-num">${celdaCRG(m)}</td>
         <td><span class="s27-sin">incompleto: faltan ${FALTAN}</span></td>
         <td class="s27-duda">${esc(m.dudas)}</td>
-      </tr>`).join('') || `<tr><td colspan="9" class="s27-sin">${muestras.length ? 'No hay muestras con este filtro.' : 'Aún no hay muestras cargadas.'}</td></tr>`;
+      </tr>`).join('') || `<tr><td colspan="10" class="s27-sin">${muestras.length ? 'No hay muestras con este filtro.' : 'Aún no hay muestras cargadas.'}</td></tr>`;
     q('resumen').innerHTML = Object.entries(VISTAS).map(([k, v]) => `
       <button type="button" class="s27-kpi${k === 'alerta' ? ' s27-alerta' : ''}${k === vista ? ' s27-activo' : ''}"
         data-s27-kpi="${k}" aria-pressed="${k === vista}" title="Ver el detalle en la tabla">
@@ -105,29 +117,35 @@ export async function montarSalud2027(raiz) {
 
   const sesion = await esperarSesion();
   const db = getDbSafe();
-  if (!sesion || !db) { q('cuerpo').innerHTML = '<tr><td colspan="9" class="s27-sin">Sin sesión.</td></tr>'; return; }
+  if (!sesion || !db) { q('cuerpo').innerHTML = '<tr><td colspan="10" class="s27-sin">Sin sesión.</td></tr>'; return; }
   const esAdmin = sesion.role === 'admin' && sesion.profile?.activo === true;
   q('carga').hidden = !esAdmin;
 
   const recargar = async () => {
     try {
-      const snap = await getDocs(collection(db, COL_MUESTRAS));
+      const [snap, snapEq] = await Promise.all([getDocs(collection(db, COL_MUESTRAS)), getDocs(collection(db, COL_EQUIPOS))]);
       muestras = snap.docs.map((d) => normalizarMuestra(d.data())).filter(enAlcance);
+      equipos = new Map(snapEq.docs.map((d) => normalizarEquipo(d.data())).map((e) => [String(e.matricula).trim(), e]));
       pintar();
     } catch (err) {
-      q('cuerpo').innerHTML = `<tr><td colspan="9" class="s27-sin">Sin acceso: ${esc(err.code || err.message)}</td></tr>`;
+      q('cuerpo').innerHTML = `<tr><td colspan="10" class="s27-sin">Sin acceso: ${esc(err.code || err.message)}</td></tr>`;
     }
   };
   await recargar();
 
   q('archivo').addEventListener('change', async (e) => {
     const f = e.target.files[0]; if (!f) return;
-    const filas = leerCSV(await f.text()).map(normalizarMuestra);
-    const lote = filas.filter((m) => m.reporte && m.recepcion && enAlcance(m));
+    const crudas = leerCSV(await f.text());
+    const deEquipos = esLoteEquipos(crudas);
+    const filas = deEquipos ? crudas.map(normalizarEquipo) : crudas.map(normalizarMuestra);
+    const lote = deEquipos ? filas.filter((e) => idEquipo(e) && enAlcance(e)) : filas.filter((m) => m.reporte && m.recepcion && enAlcance(m));
+    const col = deEquipos ? COL_EQUIPOS : COL_MUESTRAS;
+    const idDe = deEquipos ? idEquipo : idMuestra;
     const fuera = filas.length - lote.length;
-    const ya = new Set(muestras.map(idMuestra));
-    const nuevas = lote.filter((m) => !ya.has(idMuestra(m))).length;
-    q('previa').innerHTML = `<p>${esc(f.name)}: <b>${lote.length}</b> muestras (${nuevas} nuevas, ${lote.length - nuevas} se actualizan)` +
+    const ya = deEquipos ? new Set([...equipos.values()].map(idEquipo)) : new Set(muestras.map(idMuestra));
+    const nuevas = lote.filter((m) => !ya.has(idDe(m))).length;
+    const que = deEquipos ? `equipos con CRG (${lote.filter((e) => e.CRG != null).length} calificados, ${lote.filter((e) => e.CRG == null).length} sin dato)` : 'muestras';
+    q('previa').innerHTML = `<p>${esc(f.name)}: <b>${lote.length}</b> ${que} (${nuevas} nuevos, ${lote.length - nuevas} se actualizan)` +
       `${fuera ? ` · ${fuera} fuera de alcance o incompletas no se cargan` : ''}.</p>` +
       `<button type="button" class="btn btn-primary" data-s27="confirmar">Confirmar carga</button>`;
     q('confirmar').addEventListener('click', async () => {
@@ -136,11 +154,11 @@ export async function montarSalud2027(raiz) {
         for (let i = 0; i < lote.length; i += 400) {
           const b = writeBatch(db);
           for (const m of lote.slice(i, i + 400)) {
-            b.set(doc(db, COL_MUESTRAS, idMuestra(m)), { ...m, cargado_por: sesion.user.uid, cargado_en: serverTimestamp() });
+            b.set(doc(db, col, idDe(m)), { ...m, cargado_por: sesion.user.uid, cargado_en: serverTimestamp() });
           }
           await b.commit();
         }
-        q('previa').innerHTML = `<p class="s27-ok">✔ ${lote.length} muestras guardadas.</p>`;
+        q('previa').innerHTML = `<p class="s27-ok">✔ ${lote.length} ${deEquipos ? 'equipos' : 'muestras'} guardados.</p>`;
         await recargar();
       } catch (err) {
         q('previa').innerHTML = `<p class="s27-error">No se guardó: ${esc(err.code || err.message)}</p>`;
