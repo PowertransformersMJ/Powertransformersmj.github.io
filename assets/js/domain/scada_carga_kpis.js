@@ -106,6 +106,19 @@ export function horasConCorriente(fam) {
 }
 
 /**
+ * Horas POR LLEGAR al final del periodo (`99 §251`): las últimas horas seguidas en que NINGUNA fase de corriente trajo
+ * archivo (sin archivo, mes ilegible o mes sin datos). Son los días del mes en curso que el SCADA aún no ha exportado.
+ */
+export function horasPorLlegar(fam) {
+  const fs = FAMILIAS_I.map((f) => fam && fam[f]).filter(Boolean);
+  if (!fs.length) return 0;
+  const sinNada = (h) => fs.every((x) => x.m[h] === CODIGO.SIN_ARCHIVO || x.m[h] === 20 || x.m[h] === 21);
+  let k = 0;
+  for (let h = fs[0].m.length - 1; h >= 0 && sinNada(h); h--) k++;
+  return k === fs[0].m.length ? 0 : k;
+}
+
+/**
  * Resumen FÍSICO de un nivel (sin ampacidad): lo que guarda el importador por mes y lo que la
  * página calcula para el rango. La cargabilidad se obtiene después dividiendo por la ampacidad.
  * @param {Object<string, {v, m, b}>} fam  series del nivel (mismo largo)
@@ -120,7 +133,11 @@ export function resumenFisico(fam, kv) {
   let des = 0;
   const ref = fam.IR || fam.IS || fam.IT;
   if (ref) for (let h = 0; h < n; h++) if (ref.m[h] === CODIGO.DESENERGIZADO) des++;
-  const serv = n - des;
+  // Horas POR LLEGAR (`99 §251`): las del FINAL del mes en curso, de días que aún no se exportan (sin archivo en ninguna fase).
+  // No son hueco de medida: contarlas hundía la cobertura de un mes a medias y volvía provisional lo ya confirmado. Un hueco
+  // en MEDIO del mes (un día que no vino) sigue contando, como siempre.
+  const porLlegar = horasPorLlegar(fam);
+  const serv = n - des - porLlegar;
   // Potencias y tensión.
   const P = fam.P ? validos(fam.P) : null;
   const Q = fam.Q ? validos(fam.Q) : null;
