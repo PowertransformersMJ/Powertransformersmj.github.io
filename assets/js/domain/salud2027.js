@@ -7,8 +7,10 @@ export const COL_MUESTRAS = 'salud2027_muestras_aceite';
 /** Alcance geográfico decidido por el Ingeniero (su 99 §6). */
 export const ZONAS = Object.freeze(['BOLIVAR', 'OCCIDENTE']);
 export const TIPOS = Object.freeze({ TX_Potencia: 'Potencia', TPT_Servicio: 'TPT de servicio', TX_Respaldo: 'Respaldo' });
+/** Variables POR EQUIPO (CRG desde Cargabilidad SCADA, `99 §252`; luego EDAD, FUR, HER, PYT). Mismas reglas que las muestras. */
+export const COL_EQUIPOS = 'salud2027_equipos';
 /** Variables del índice que aún no tienen dato cargado (su docs/40 §2). */
-export const FALTAN = 'EDAD, CRG, FUR, HER, PYT';
+export const FALTAN = 'EDAD, FUR, HER, PYT';
 const NUMEROS = ['TDGC', 'n_tdgc', 'n_co', 'n_co2', 'n_c2h2', 'DGA', 'n_rd', 'n_ic', 'ADFQ'];
 
 /** CSV con comillas dobles (como lo escribe Python csv). Devuelve una lista de objetos por cabecera. */
@@ -42,6 +44,18 @@ export function normalizarMuestra(r) {
   m.zona = String(r.xl_zona ?? r.zona ?? '').toUpperCase();
   return m;
 }
+
+/** ¿El CSV es de variables por EQUIPO (CRG) y no de muestras de aceite? Por su cabecera. */
+export const esLoteEquipos = (filas) => !!(filas.length && 'matricula' in filas[0] && 'CRG' in filas[0] && !('reporte' in filas[0]));
+
+/** Equipo normalizado: CRG entera o null («sin dato»), porcentaje numérico, zona en mayúsculas. */
+export function normalizarEquipo(r) {
+  const n = (v) => (v === '' || v == null ? null : Number(v));
+  return { ...r, CRG: n(r.CRG), crg_pct: n(r.crg_pct), zona: String(r.zona || '').toUpperCase() };
+}
+
+/** Id del equipo: la matrícula sin «/» (Firestore no la admite en un id). Recargar ACTUALIZA, no duplica. */
+export const idEquipo = (m) => String(m.matricula || '').trim().replace(/\//g, '_');
 
 /** Id del documento: recargar el mismo certificado ACTUALIZA, no duplica. */
 export const idMuestra = (m) => `${m.recepcion}_${m.reporte}`;

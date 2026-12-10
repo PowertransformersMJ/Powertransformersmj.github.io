@@ -21,6 +21,7 @@ const P = {
   s27_admin_inact: { rol: 'admin', activo: false }
 };
 const COL = 'salud2027_muestras_aceite';
+const COL_EQ = 'salud2027_equipos'; // `99 §252`
 const MUESTRA = { reporte: '900001', serie: 'SERIE-FICTICIA', DGA: 2.5, ADFQ: 1.0 };
 const db = (uid) => testEnv.authenticatedContext(uid).firestore();
 const anon = () => testEnv.unauthenticatedContext().firestore();
@@ -36,6 +37,7 @@ before(async () => {
       await setDoc(doc(d, 'usuarios', uid), { email: `${uid}@prueba.test`, rol: p.rol, activo: p.activo ?? true, nombre: uid });
     }
     await setDoc(doc(d, COL, 's27_existente'), MUESTRA);
+    await setDoc(doc(d, COL_EQ, 's27_eq'), { matricula: 'T1-FICTICIA', CRG: 3 });
   });
 });
 after(async () => { if (testEnv) await testEnv.cleanup(); });
@@ -69,5 +71,21 @@ describe('Salud 2027 · escritura', () => {
   test('NADIE borra, ni el admin', async () => {
     await assertFails(deleteDoc(doc(db('s27_admin'), COL, 's27_existente')));
     await assertFails(deleteDoc(doc(db('s27_tecnico'), COL, 's27_existente')));
+  });
+});
+
+describe('Salud 2027 · equipos (`99 §252`): misma forma que las muestras', () => {
+  test('el equipo SÍ lee; visitante, sin perfil y anónimo NO', async () => {
+    await assertSucceeds(getDoc(doc(db('s27_tecnico'), COL_EQ, 's27_eq')));
+    await assertSucceeds(getDocs(collection(db('s27_tecnico'), COL_EQ)));
+    await assertFails(getDoc(doc(db('s27_visit'), COL_EQ, 's27_eq')));
+    await assertFails(getDoc(doc(db('s27_sinperfil'), COL_EQ, 's27_eq')));
+    await assertFails(getDoc(doc(anon(), COL_EQ, 's27_eq')));
+  });
+  test('el admin SÍ escribe; el técnico NO; nadie borra', async () => {
+    await assertSucceeds(setDoc(doc(db('s27_admin'), COL_EQ, 's27_eq2'), { matricula: 'T2-FICTICIA', CRG: 5 }));
+    await assertSucceeds(updateDoc(doc(db('s27_admin'), COL_EQ, 's27_eq2'), { CRG: 4 }));
+    await assertFails(setDoc(doc(db('s27_tecnico'), COL_EQ, 's27_eq3'), { CRG: 1 }));
+    await assertFails(deleteDoc(doc(db('s27_admin'), COL_EQ, 's27_eq')));
   });
 });
