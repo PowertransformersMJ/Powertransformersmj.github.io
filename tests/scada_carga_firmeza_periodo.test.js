@@ -111,6 +111,6 @@ describe('periodo de la lista: un devanado que midió solo un mes ya no lo vuelv
   test('el detalle aplica la misma regla en un rango de varios meses', () => {
     const d = readFileSync(new URL('../assets/js/ui/cargabilidad-scada/detalle.js', import.meta.url), 'utf8');
     assert.match(d, /firmezaPeriodo = firmezaDelRango\(recs, previo\.niveles, mesesCargados, desde, /);
-    assert.match(d, /mesesFallidos: \[\.\.\.fallidos\], firmezaPeriodo \}\)/);
+    assert.match(d, /mesesFallidos: \[\.\.\.fallidos\], firmezaPeriodo(, fueraMes)? \}\)/);
   });
 });

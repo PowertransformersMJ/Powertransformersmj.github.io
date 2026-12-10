@@ -32,6 +32,8 @@ import { SEVERA_PCT } from './scada_carga_dga.js';
 import { faseSinCarga, faseSinCargaMide } from './scada_carga_fase_sin_carga.js';
 // Unidad de reserva (2026-10-28): archivo NUEVO; sin la marca en la decisión, nada cambia.
 import { esUnidadReserva, mesEnReserva, MOTIVO_RESERVA, horasNoCargadasDelMes } from './scada_carga_reserva.js';
+// Cobertura de un mes a medias sin las horas que el parque aún no cargó (`99 §254`). Archivo NUEVO (L-102).
+import { coberturaSinNoCargadas } from './scada_carga_no_cargadas.js';
 // Corriente con banda muerta (marca del Ingeniero) y mes casi sin medida (2026-10-28): archivos NUEVOS.
 import { bandaMuerta, motivoBandaMuerta, motivoBandaMuertaSinMarca } from './scada_carga_banda_muerta.js';
 import { motivoMesCasiSinMedida, reglaDeAntes } from './scada_carga_mes_casi_sin_medida.js';
@@ -157,7 +159,7 @@ export function calcularEquipo({ tx, fila, punto, resumenPorNivel, conteos, umbr
     const repComun = xComun ? { n: xComun.n, ...(xComun.parte != null ? { parte: xComun.parte } : {}) } : null;
     const fila1 = {
       nivel: nv, etiqueta: sp ? NIVELES[nv].etiqueta + (sp.modo === 'diferencia' ? ' · diferencia de barra' : ' · suma de circuitos') : (repComun ? etiquetaMedidaComun(nv, repComun) : NIVELES[nv].etiqueta), devanado: d, nombreDevanado: d ? DEVANADO[d] : null, A,
-      pct, escala, cobertura: r ? r.cob : null, n: r && r.i ? r.i.n : 0, sostenidaPct: sostPct, picoPct,
+      pct, escala, cobertura: r ? coberturaSinNoCargadas(r, fueraMes) : null, n: r && r.i ? r.i.n : 0, sostenidaPct: sostPct, picoPct,
       sinDatos: !r || !r.i || r.i.n === 0,
       ...(fsc ? { faseSinCarga: fsc } : {}),
       ...(bm != null ? { bandaMuerta: bm, bandaMuertaPct: bmPct } : {}),
