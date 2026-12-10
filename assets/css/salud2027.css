@@ -1,5 +1,7 @@
 /* Salud de Activos 2027 (`99 §248`; fondo casi sólido: sobre la foto del fondo el vidrio no se leía, §248.7) — todo bajo el prefijo .s27- (sistema AQUA LIGHT). Colores de banda = los del HI (schema BUCKETS_HI). */
-.s27-raiz { display: grid; gap: 1rem; }
+.s27-raiz { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); }
+/* Que la tabla ancha se desplace DENTRO de su recuadro y no empuje la página (`99 §252.8`). */
+.s27-raiz > * { min-width: 0; }
 .s27-tarjeta, .s27-carga { background: rgba(255,255,255,.94); border: 1px solid var(--bg-line); border-radius: 14px; padding: 1rem 1.25rem; }
 .s27-carga h2 { margin: 0 0 .4rem; font-size: 1.05rem; }
 .s27-ayuda { color: var(--steel); font-size: .85rem; margin: .3rem 0 .6rem; }
