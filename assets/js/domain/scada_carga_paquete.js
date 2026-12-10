@@ -110,6 +110,8 @@ export function armarContenedor(meta, archivos) {
   if (meta.relevos && meta.relevos.length) manifiesto.relevos = meta.relevos.map((r) => ({ est: r.est, nueva: r.nueva, desde: r.desde }));
   // Igual con los alias de elemento: solo si los hubo.
   if (meta.alias && meta.alias.length) manifiesto.alias = meta.alias.map((x) => (x.desde ? { est: x.est, de: x.de, a: x.a, desde: x.desde } : { est: x.est, de: x.de, a: x.a }));
+  // Y con los alias de punto (reconectadores, `99 §253`): solo si los hubo.
+  if (meta.aliasPunto && meta.aliasPunto.length) manifiesto.aliasPunto = meta.aliasPunto.map((x) => ({ origenEst: x.origenEst, origenElem: x.origenElem, destino: x.destino, nivel: x.nivel, desde: x.desde }));
   const cab = enc.encode(PAQUETE.firma + ' ' + PAQUETE.version + '\n' + JSON.stringify(manifiesto) + '\n');
   const total = cab.length + lista.reduce((s, a) => s + a.bytes, 0);
   const out = new Uint8Array(total);

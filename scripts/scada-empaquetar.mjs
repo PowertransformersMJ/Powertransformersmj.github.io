@@ -20,6 +20,7 @@ import { leerFilasHomologacion, fusionarHomologacion, objetivoImportacion } from
 import { PAQUETE, seLee, filtrarTexto, aplicarRelevos, armarContenedor, partir, nombreParte } from '../assets/js/domain/scada_carga_paquete.js';
 import { normalizarTexto } from '../assets/js/domain/scada_carga_csv.js';
 import { validarAlias, aplicarAliasElemento } from '../assets/js/domain/scada_carga_alias.js';
+import { validarAliasPunto, aplicarAliasPunto } from '../assets/js/domain/scada_carga_alias_punto.js';
 
 const REPO = resolve(new URL('..', import.meta.url).pathname);
 
@@ -153,6 +154,25 @@ export function aliasDelExcel(rutaExcel) {
   });
 }
 
+/**
+ * Alias de punto (`99 §253`): hoja «Reconectadores» del MISMO Excel (ORIGEN_ESTACION · ORIGEN_ELEMENTO · DESTINO · NIVEL ·
+ * DESDE · NOTA). El reconectador ORIGEN mide, en el NIVEL dado, las corrientes del punto homologado DESTINO desde DESDE.
+ */
+export function aliasPuntoDelExcel(rutaExcel) {
+  const require = createRequire(join(REPO, 'package.json'));
+  const XLSX = require('xlsx');
+  const wb = XLSX.read(readFileSync(rutaExcel), { type: 'buffer' });
+  const hoja = wb.SheetNames.find((n) => /reconectador/i.test(n));
+  if (!hoja) return [];
+  const aoa = XLSX.utils.sheet_to_json(wb.Sheets[hoja], { header: 1, raw: false, defval: '' });
+  const cab = (aoa[0] || []).map((c) => normalizarTexto(c).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[\s_]+/g, ' '));
+  const col = (re) => cab.findIndex((c) => re.test(c));
+  const [ce, cl, cd, cn, cf] = [col(/^origen estacion/), col(/^origen elemento/), col(/^destino/), col(/^nivel/), col(/^desde/)];
+  if ([ce, cl, cd, cn, cf].some((c) => c < 0)) throw new Error('La hoja «' + hoja + '» debe traer ORIGEN_ESTACION, ORIGEN_ELEMENTO, DESTINO, NIVEL y DESDE.');
+  return aoa.slice(1).filter((f) => f.some((c) => String(c).trim()))
+    .map((f) => ({ origenEst: String(f[ce]).trim(), origenElem: String(f[cl]).trim(), destino: String(f[cd]).trim(), nivel: String(f[cn]).trim(), desde: String(f[cf]).trim() }));
+}
+
 /** Filas de la homologación del Excel (para validar los alias), con las MISMAS opciones que la página. */
 export function filasDelExcel(rutaExcel) {
   const require = createRequire(join(REPO, 'package.json'));
@@ -165,7 +185,7 @@ export function filasDelExcel(rutaExcel) {
 }
 
 /** Prepara el paquete de una carpeta de mes. Devuelve el informe y los trozos (sin escribirlos). */
-export function empaquetar({ carpeta, estaciones, relevos = [], alias = [], creado = new Date().toISOString(), parteMax = PAQUETE.parteMaxBytes }) {
+export function empaquetar({ carpeta, estaciones, relevos = [], alias = [], aliasPunto = [], creado = new Date().toISOString(), parteMax = PAQUETE.parteMaxBytes }) {
   // Un relevo que no casa con la homologación se perdería sin aviso (sus filas renombradas no pasan el filtro): se frena.
   const homologadas = new Set(estaciones.map(normalizarTexto));
   for (const r of juntarRelevos(relevos)) {
@@ -182,6 +202,7 @@ export function empaquetar({ carpeta, estaciones, relevos = [], alias = [], crea
   const archivos = [];
   let bytesOrigen = 0; let leidos = 0; let renombradas = 0; let descartadas = 0;
   const al = { renombradas: 0, descartadas: 0, horasRellenadas: 0, reemplazadas: 0 };
+  const ap = { renombradas: 0, reemplazadas: 0 };
   for (const f of recorrer(raiz)) {
     bytesOrigen += f.tamano;
     let contenido = null;
@@ -190,19 +211,21 @@ export function empaquetar({ carpeta, estaciones, relevos = [], alias = [], crea
       if (relevos.length) { const r = aplicarRelevos(texto, relevos); texto = r.texto; renombradas += r.renombradas; descartadas += r.descartadas; }
       // Alias de elemento DESPUÉS de los relevos: la estación ya tiene su nombre homologado.
       if (alias.length) { const r = aplicarAliasElemento(texto, alias); texto = r.texto; al.renombradas += r.renombradas; al.descartadas += r.descartadas; al.horasRellenadas += r.horasRellenadas; al.reemplazadas += r.reemplazadas; }
+      // Alias de punto (reconectador → punto homologado, `99 §253`) ANTES del filtro: así sus filas ya llevan la estación homologada.
+      if (aliasPunto.length) { const r = aplicarAliasPunto(texto, aliasPunto); texto = r.texto; ap.renombradas += r.renombradas; ap.reemplazadas += r.reemplazadas; }
       contenido = enc.encode(filtrarTexto(texto, set));
       leidos++;
     }
     archivos.push({ ruta: f.ruta, nombre: f.nombre, tamano: f.tamano, contenido });
   }
-  const contenedor = armarContenedor({ carpeta: nombreCarpeta, creado, estaciones, relevos, alias, origen: { archivos: archivos.length, bytes: bytesOrigen } }, archivos);
+  const contenedor = armarContenedor({ carpeta: nombreCarpeta, creado, estaciones, relevos, alias, aliasPunto, origen: { archivos: archivos.length, bytes: bytesOrigen } }, archivos);
   const gz = new Uint8Array(gzipSync(contenedor, { level: 9 }));
   const sha = createHash('sha256').update(gz).digest('hex');
   const trozos = partir(gz, Math.min(parteMax, PAQUETE.parteMaxBytes));
   if (trozos.length > 99) throw new Error('El paquete daría ' + trozos.length + ' partes (máximo 99): ¿es la carpeta de UN mes?');
   const partes = trozos.map((bytes, k) => ({ nombre: nombreParte(nombreCarpeta, k + 1, trozos.length, sha), bytes }));
   return {
-    carpeta: nombreCarpeta, archivos: archivos.length, leidos, bytesOrigen, relevos: { renombradas, descartadas }, alias: al,
+    carpeta: nombreCarpeta, archivos: archivos.length, leidos, bytesOrigen, relevos: { renombradas, descartadas }, alias: al, aliasPunto: ap,
     bytesContenedor: contenedor.length, bytesComprimido: gz.length, sha, partes
   };
 }
@@ -228,12 +251,14 @@ if (esPrincipal) {
   const relevos = juntarRelevos(relevosDelExcel(excel), leerRelevos(argumentos('relevo').join(',')));
   // --alias "ESTACION/ELEMENTO=HOMOLOGADO" + hoja «Alias de elemento» del Excel.
   const alias = validarAlias([...aliasDelExcel(excel), ...leerAlias(argumentos('alias').join(','))], filasDelExcel(excel));
-  const r = empaquetar({ carpeta, estaciones: est, relevos, alias, ...(kb > 0 ? { parteMax: kb * 1024 } : {}) });
+  const aliasPunto = validarAliasPunto(aliasPuntoDelExcel(excel), filasDelExcel(excel));
+  const r = empaquetar({ carpeta, estaciones: est, relevos, alias, aliasPunto, ...(kb > 0 ? { parteMax: kb * 1024 } : {}) });
   mkdirSync(salida, { recursive: true });
   for (const p of r.partes) writeFileSync(join(salida, p.nombre), p.bytes);
   const mb = (b) => (b / 1048576).toFixed(1) + ' MB';
   console.log(`${r.carpeta}: ${r.archivos} archivos (${mb(r.bytesOrigen)}), ${r.leidos} leídos; paquete ${mb(r.bytesContenedor)} → ${mb(r.bytesComprimido)} comprimido en ${r.partes.length} parte(s) de ≤ ${mb(PAQUETE.parteMaxBytes)}; ${est.length} estaciones; sha ${r.sha.slice(0, 12)}…`);
   for (const p of r.partes) console.log('  ' + p.nombre + '  ' + mb(p.bytes.length));
   if (alias.length) console.log(`  alias: ${alias.map((x) => x.est + '/' + x.de + '→' + x.a + (x.desde ? ' desde ' + x.desde : '')).join(' · ')} · filas renombradas ${r.alias.renombradas} · fundidas en la fila real ${r.alias.descartadas} (horas rellenadas ${r.alias.horasRellenadas}) · viejas reemplazadas ${r.alias.reemplazadas}`);
+  if (aliasPunto.length) console.log(`  reconectadores: ${aliasPunto.map((x) => x.origenEst + '/' + x.origenElem + '→' + x.destino + ' ' + x.nivel + ' desde ' + x.desde).join(' · ')} · filas renombradas ${r.aliasPunto.renombradas} · del punto reemplazadas ${r.aliasPunto.reemplazadas}`);
   if (relevos.length) console.log(`  relevos: ${relevos.map((x) => x.est + '←' + x.nueva + ' desde ' + x.desde).join(' · ')} · filas renombradas ${r.relevos.renombradas} · descartadas ${r.relevos.descartadas}`);
 }
