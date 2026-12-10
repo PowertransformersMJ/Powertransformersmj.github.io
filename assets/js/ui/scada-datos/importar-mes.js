@@ -221,6 +221,11 @@ export function montarCargaMes(cont, { alTerminar }) {
         if (Array.isArray(manifiesto.alias) && manifiesto.alias.length) validarAlias(manifiesto.alias, filasHomologacion());
         // Un alias tampoco puede tocar un circuito de una suma de circuitos (lo cambiaría o lo escondería).
         if (Array.isArray(manifiesto.alias) && manifiesto.alias.length) aliasTocaSuma(manifiesto.alias, filasHomologacion());
+        // Alias de punto (reconectadores, `99 §253`): se validan otra vez contra la homologación VIGENTE. Archivo nuevo por import() (L-102).
+        if (Array.isArray(manifiesto.aliasPunto) && manifiesto.aliasPunto.length) {
+          const { validarAliasPunto } = await import('../../domain/scada_carga_alias_punto.js');
+          validarAliasPunto(manifiesto.aliasPunto, filasHomologacion());
+        }
         estadoPaquete = '';
         const lista = archivos.map((a) => ({ file: new File([a.contenido], a.nombre), ruta: a.ruta, nombre: a.nombre, tamano: a.tamano }));
         analizar(lista, manifiesto.carpeta + ' (paquete preparado)');
