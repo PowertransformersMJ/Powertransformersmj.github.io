@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   leerCSV, normalizarMuestra, banda, enAlcance, enAlerta, idMuestra, ordenPeorPrimero, COL_MUESTRAS,
-  COL_EQUIPOS, esLoteEquipos, normalizarEquipo, idEquipo, FALTAN
+  COL_EQUIPOS, esLoteEquipos, variableLoteEquipos, normalizarEquipo, idEquipo, FALTAN
 } from '../assets/js/domain/salud2027.js';
 
 describe('Salud 2027 · CSV', () => {
@@ -101,5 +101,30 @@ describe('Salud 2027 · CRG por equipo desde Cargabilidad SCADA (`99 §252`)', (
   test('colección propia y CRG ya no figura entre las que faltan', () => {
     assert.ok(COL_EQUIPOS.startsWith('salud2027_'));
     assert.ok(!/CRG/.test(FALTAN));
+  });
+});
+
+describe('Salud 2027 · EDAD por equipo desde la placa (`99 §255`)', () => {
+  const csv = 'matricula,zona,ano_fab,edad_anos,EDAD,edad_corte,edad_fuente,edad_nota\n' +
+    'T1-A/M-FIC,bolivar,1990,37,5,2027,placa,\nT2-M/M-FIC,OCCIDENTE,,,,2027,,fuera de servicio\n';
+  test('reconoce el lote de EDAD como de equipos, distinto del de CRG', () => {
+    assert.equal(variableLoteEquipos(leerCSV(csv)), 'EDAD');
+    assert.equal(variableLoteEquipos(leerCSV('matricula,CRG\nX,1\n')), 'CRG');
+    assert.equal(variableLoteEquipos(leerCSV('recepcion,reporte,DGA\n1,2,3\n')), null);
+    assert.ok(esLoteEquipos(leerCSV(csv)));
+  });
+  test('EDAD entera o null; un lote de EDAD NO trae CRG y no la pisa (se guarda con merge)', () => {
+    const [a, b] = leerCSV(csv).map(normalizarEquipo);
+    assert.equal(a.EDAD, 5); assert.equal(a.edad_anos, 37); assert.equal(a.ano_fab, 1990); assert.equal(a.zona, 'BOLIVAR');
+    assert.equal(b.EDAD, null);
+    assert.ok(!('CRG' in a), 'un lote de EDAD no debe traer CRG: con merge la dejaría en null');
+    const c = normalizarEquipo({ matricula: 'X', CRG: '2' });
+    assert.ok(!('EDAD' in c), 'un lote de CRG no debe traer EDAD');
+  });
+  test('la pantalla guarda los equipos con merge y muestra la columna EDAD', () => {
+    const t = readFileSync('assets/js/ui/salud2027/app.js', 'utf8');
+    assert.match(t, /\{ merge: true \}/);
+    assert.match(t, />EDAD<\/th>/);
+    assert.ok(!/EDAD/.test(FALTAN));
   });
 });
