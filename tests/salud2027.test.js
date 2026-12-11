@@ -128,3 +128,18 @@ describe('Salud 2027 · EDAD por equipo desde la placa (`99 §255`)', () => {
     assert.ok(!/EDAD/.test(FALTAN));
   });
 });
+
+describe('Salud 2027 · PYT por equipo desde el Excel (`99 §256`)', () => {
+  test('reconoce el lote de PYT; nota entera o null; no trae CRG ni EDAD', () => {
+    const f = leerCSV('matricula,zona,PYT,pyt_fuente,pyt_nota\nT1-A/M-FIC,occidente,5,Excel,\nT2-A/M-FIC,BOLIVAR,,,fuera\n');
+    assert.equal(variableLoteEquipos(f), 'PYT');
+    const [a, b] = f.map(normalizarEquipo);
+    assert.equal(a.PYT, 5); assert.equal(b.PYT, null);
+    assert.ok(!('CRG' in a) && !('EDAD' in a));
+  });
+  test('la pantalla muestra la columna PYT y PYT ya no falta', () => {
+    const t = readFileSync('assets/js/ui/salud2027/app.js', 'utf8');
+    assert.match(t, />PYT<\/th>/);
+    assert.ok(!/PYT/.test(FALTAN));
+  });
+});
