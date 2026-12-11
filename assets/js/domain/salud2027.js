@@ -7,10 +7,10 @@ export const COL_MUESTRAS = 'salud2027_muestras_aceite';
 /** Alcance geográfico decidido por el Ingeniero (su 99 §6). */
 export const ZONAS = Object.freeze(['BOLIVAR', 'OCCIDENTE']);
 export const TIPOS = Object.freeze({ TX_Potencia: 'Potencia', TPT_Servicio: 'TPT de servicio', TX_Respaldo: 'Respaldo' });
-/** Variables POR EQUIPO (CRG desde Cargabilidad SCADA, `99 §252`; luego EDAD, FUR, HER, PYT). Mismas reglas que las muestras. */
+/** Variables POR EQUIPO (CRG desde Cargabilidad SCADA, `99 §252`; EDAD desde la placa, `99 §255`; luego FUR, HER, PYT). */
 export const COL_EQUIPOS = 'salud2027_equipos';
 /** Variables del índice que aún no tienen dato cargado (su docs/40 §2). */
-export const FALTAN = 'EDAD, FUR, HER, PYT';
+export const FALTAN = 'FUR, HER, PYT';
 const NUMEROS = ['TDGC', 'n_tdgc', 'n_co', 'n_co2', 'n_c2h2', 'DGA', 'n_rd', 'n_ic', 'ADFQ'];
 
 /** CSV con comillas dobles (como lo escribe Python csv). Devuelve una lista de objetos por cabecera. */
@@ -45,13 +45,24 @@ export function normalizarMuestra(r) {
   return m;
 }
 
-/** ¿El CSV es de variables por EQUIPO (CRG) y no de muestras de aceite? Por su cabecera. */
-export const esLoteEquipos = (filas) => !!(filas.length && 'matricula' in filas[0] && 'CRG' in filas[0] && !('reporte' in filas[0]));
+/** Variable por equipo que trae un lote (por su cabecera): cada archivo trae UNA y solo toca sus campos (`99 §255`). */
+export function variableLoteEquipos(filas) {
+  if (!filas.length || !('matricula' in filas[0]) || 'reporte' in filas[0]) return null;
+  return 'CRG' in filas[0] ? 'CRG' : 'EDAD' in filas[0] ? 'EDAD' : null;
+}
 
-/** Equipo normalizado: CRG entera o null («sin dato»), porcentaje numérico, zona en mayúsculas. */
+/** ¿El CSV es de variables por EQUIPO (CRG o EDAD) y no de muestras de aceite? Por su cabecera. */
+export const esLoteEquipos = (filas) => variableLoteEquipos(filas) != null;
+
+/** Campos numéricos por equipo: vacío = null («sin dato», nunca 0). */
+const NUM_EQUIPO = ['CRG', 'crg_pct', 'EDAD', 'edad_anos', 'ano_fab', 'edad_corte'];
+
+/** Equipo normalizado: notas enteras o null («sin dato»), números y zona en mayúsculas. Solo convierte los campos que el
+ *  archivo TRAE: un lote de EDAD no debe dejar en null la CRG ya guardada (se guarda con merge, `99 §255`). */
 export function normalizarEquipo(r) {
-  const n = (v) => (v === '' || v == null ? null : Number(v));
-  return { ...r, CRG: n(r.CRG), crg_pct: n(r.crg_pct), zona: String(r.zona || '').toUpperCase() };
+  const e = { ...r, zona: String(r.zona || '').toUpperCase() };
+  for (const k of NUM_EQUIPO) if (k in r) e[k] = r[k] === '' || r[k] == null ? null : Number(r[k]);
+  return e;
 }
 
 /** Id del equipo: la matrícula sin «/» (Firestore no la admite en un id). Recargar ACTUALIZA, no duplica. */

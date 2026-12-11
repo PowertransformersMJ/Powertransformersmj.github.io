@@ -6,7 +6,7 @@ import { collection, getDocs, doc, writeBatch, serverTimestamp }
 import { getDbSafe } from '../../firebase-init.js';
 import {
   COL_MUESTRAS, COL_EQUIPOS, TIPOS, FALTAN, leerCSV, normalizarMuestra, idMuestra, enAlcance, banda, enAlerta, ordenPeorPrimero,
-  esLoteEquipos, normalizarEquipo, idEquipo
+  variableLoteEquipos, normalizarEquipo, idEquipo
 } from '../../domain/salud2027.js';
 
 function esperarSesion(ms = 30000) {
@@ -28,7 +28,7 @@ function chip(v) {
 const MARCO = `
   <div class="s27-carga" data-s27="carga" hidden>
     <h2>Cargar lote de certificados</h2>
-    <p class="s27-ayuda">Archivo <code>calificacion_aceite.csv</code> (muestras de aceite) o <code>crg_equipos.csv</code> (CRG desde Cargabilidad SCADA) de Salud de Activos 2027. Primero se muestra; se guarda solo al confirmar.</p>
+    <p class="s27-ayuda">Archivo <code>calificacion_aceite.csv</code> (muestras de aceite) o de un equipo: <code>crg_equipos.csv</code> (CRG desde Cargabilidad SCADA) o <code>edad_equipos.csv</code> (EDAD desde la placa) de Salud de Activos 2027. Primero se muestra; se guarda solo al confirmar.</p>
     <input type="file" accept=".csv" data-s27="archivo">
     <div data-s27="previa" class="s27-previa"></div>
   </div>
@@ -47,14 +47,16 @@ const MARCO = `
         <thead><tr>
           <th>Subestación</th><th>Equipo</th><th>Tipo</th><th>Serie</th><th>Muestra</th>
           <th title="Promedio de TDGC, CO, CO2 y C2H2">DGA</th><th title="0,8 × rigidez + 0,2 × IC">ADFQ</th>
+          <th title="Años desde la fabricación hasta el año de corte (placa)">EDAD</th>
           <th title="Cargabilidad SCADA, carga del periodo (solo cifra firme)">CRG</th>
           <th>Índice de salud</th><th>Observaciones</th>
         </tr></thead>
-        <tbody data-s27="cuerpo"><tr><td colspan="10" class="s27-sin">Cargando…</td></tr></tbody>
+        <tbody data-s27="cuerpo"><tr><td colspan="11" class="s27-sin">Cargando…</td></tr></tbody>
       </table>
     </div>
-    <p class="s27-ayuda">El índice de salud se calcula cuando estén las 7 variables. Hoy hay DGA, ADFQ y CRG; faltan ${FALTAN}.
-      CRG: carga del periodo de Cargabilidad SCADA (solo cifras firmes; las provisionales quedan «sin dato»).</p>
+    <p class="s27-ayuda">El índice de salud se calcula cuando estén las 7 variables. Hoy hay DGA, ADFQ, EDAD y CRG; faltan ${FALTAN}.
+      EDAD: años desde la fabricación (placa) hasta el año de corte. CRG: carga del periodo de Cargabilidad SCADA (solo cifras
+      firmes; las provisionales quedan «sin dato»).</p>
   </div>`;
 
 /** Monta la sección en `raiz`. */
@@ -62,8 +64,14 @@ export async function montarSalud2027(raiz) {
   raiz.innerHTML = MARCO;
   const q = (k) => raiz.querySelector(`[data-s27="${k}"]`);
   let muestras = [];
-  /** Equipos por matrícula (CRG). */
+  /** Equipos por matrícula (CRG y EDAD). */
   let equipos = new Map();
+  const celdaEDAD = (m) => {
+    const e = equipos.get(String(m.xl_matricula || '').trim());
+    if (!e || !('EDAD' in e)) return '<span class="s27-sin">sin dato</span>';
+    if (e.EDAD == null) return `<span class="s27-sin" title="${esc(e.edad_nota)}">sin dato</span>`;
+    return `${chip(e.EDAD)}<span class="s27-sub" title="${esc([e.edad_fuente, e.edad_nota].filter(Boolean).join(' · '))}">${e.edad_anos} años · ${e.ano_fab} → ${e.edad_corte}</span>`;
+  };
   const celdaCRG = (m) => {
     const e = equipos.get(String(m.xl_matricula || '').trim());
     if (!e) return '<span class="s27-sin">sin dato</span>';
@@ -93,10 +101,11 @@ export async function montarSalud2027(raiz) {
         <td class="s27-num">${esc(m.fecha_muestra)}<span class="s27-sub">Rep. ${esc(m.reporte)}</span></td>
         <td class="s27-num">${chip(m.DGA)}${m.DGA != null ? `<span class="s27-sub">TDGC ${m.n_tdgc} · CO ${m.n_co} · CO2 ${m.n_co2} · C2H2 ${m.n_c2h2}</span>` : ''}</td>
         <td class="s27-num">${chip(m.ADFQ)}${m.ADFQ != null ? `<span class="s27-sub">RD ${esc(m.RD)} kV · IC ${esc(m.IC)}</span>` : ''}</td>
+        <td class="s27-num">${celdaEDAD(m)}</td>
         <td class="s27-num">${celdaCRG(m)}</td>
         <td><span class="s27-sin">incompleto: faltan ${FALTAN}</span></td>
         <td class="s27-duda">${esc(m.dudas)}</td>
-      </tr>`).join('') || `<tr><td colspan="10" class="s27-sin">${muestras.length ? 'No hay muestras con este filtro.' : 'Aún no hay muestras cargadas.'}</td></tr>`;
+      </tr>`).join('') || `<tr><td colspan="11" class="s27-sin">${muestras.length ? 'No hay muestras con este filtro.' : 'Aún no hay muestras cargadas.'}</td></tr>`;
     q('resumen').innerHTML = Object.entries(VISTAS).map(([k, v]) => `
       <button type="button" class="s27-kpi${k === 'alerta' ? ' s27-alerta' : ''}${k === vista ? ' s27-activo' : ''}"
         data-s27-kpi="${k}" aria-pressed="${k === vista}" title="Ver el detalle en la tabla">
@@ -117,7 +126,7 @@ export async function montarSalud2027(raiz) {
 
   const sesion = await esperarSesion();
   const db = getDbSafe();
-  if (!sesion || !db) { q('cuerpo').innerHTML = '<tr><td colspan="10" class="s27-sin">Sin sesión.</td></tr>'; return; }
+  if (!sesion || !db) { q('cuerpo').innerHTML = '<tr><td colspan="11" class="s27-sin">Sin sesión.</td></tr>'; return; }
   const esAdmin = sesion.role === 'admin' && sesion.profile?.activo === true;
   q('carga').hidden = !esAdmin;
 
@@ -128,7 +137,7 @@ export async function montarSalud2027(raiz) {
       equipos = new Map(snapEq.docs.map((d) => normalizarEquipo(d.data())).map((e) => [String(e.matricula).trim(), e]));
       pintar();
     } catch (err) {
-      q('cuerpo').innerHTML = `<tr><td colspan="10" class="s27-sin">Sin acceso: ${esc(err.code || err.message)}</td></tr>`;
+      q('cuerpo').innerHTML = `<tr><td colspan="11" class="s27-sin">Sin acceso: ${esc(err.code || err.message)}</td></tr>`;
     }
   };
   await recargar();
@@ -136,7 +145,8 @@ export async function montarSalud2027(raiz) {
   q('archivo').addEventListener('change', async (e) => {
     const f = e.target.files[0]; if (!f) return;
     const crudas = leerCSV(await f.text());
-    const deEquipos = esLoteEquipos(crudas);
+    const variable = variableLoteEquipos(crudas);
+    const deEquipos = variable != null;
     const filas = deEquipos ? crudas.map(normalizarEquipo) : crudas.map(normalizarMuestra);
     const lote = deEquipos ? filas.filter((e) => idEquipo(e) && enAlcance(e)) : filas.filter((m) => m.reporte && m.recepcion && enAlcance(m));
     const col = deEquipos ? COL_EQUIPOS : COL_MUESTRAS;
@@ -144,7 +154,7 @@ export async function montarSalud2027(raiz) {
     const fuera = filas.length - lote.length;
     const ya = deEquipos ? new Set([...equipos.values()].map(idEquipo)) : new Set(muestras.map(idMuestra));
     const nuevas = lote.filter((m) => !ya.has(idDe(m))).length;
-    const que = deEquipos ? `equipos con CRG (${lote.filter((e) => e.CRG != null).length} calificados, ${lote.filter((e) => e.CRG == null).length} sin dato)` : 'muestras';
+    const que = deEquipos ? `equipos con ${variable} (${lote.filter((e) => e[variable] != null).length} calificados, ${lote.filter((e) => e[variable] == null).length} sin dato)` : 'muestras';
     q('previa').innerHTML = `<p>${esc(f.name)}: <b>${lote.length}</b> ${que} (${nuevas} nuevos, ${lote.length - nuevas} se actualizan)` +
       `${fuera ? ` · ${fuera} fuera de alcance o incompletas no se cargan` : ''}.</p>` +
       `<button type="button" class="btn btn-primary" data-s27="confirmar">Confirmar carga</button>`;
@@ -154,7 +164,9 @@ export async function montarSalud2027(raiz) {
         for (let i = 0; i < lote.length; i += 400) {
           const b = writeBatch(db);
           for (const m of lote.slice(i, i + 400)) {
-            b.set(doc(db, col, idDe(m)), { ...m, cargado_por: sesion.user.uid, cargado_en: serverTimestamp() });
+            // Equipos con merge: cada archivo trae UNA variable (CRG o EDAD) y no debe borrar la otra (`99 §255`).
+            const datos = { ...m, cargado_por: sesion.user.uid, cargado_en: serverTimestamp() };
+            if (deEquipos) b.set(doc(db, col, idDe(m)), datos, { merge: true }); else b.set(doc(db, col, idDe(m)), datos);
           }
           await b.commit();
         }
