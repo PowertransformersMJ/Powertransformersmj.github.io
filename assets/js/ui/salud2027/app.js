@@ -28,7 +28,7 @@ function chip(v) {
 const MARCO = `
   <div class="s27-carga" data-s27="carga" hidden>
     <h2>Cargar lote de certificados</h2>
-    <p class="s27-ayuda">Archivo <code>calificacion_aceite.csv</code> (muestras de aceite) o de un equipo: <code>crg_equipos.csv</code> (CRG desde Cargabilidad SCADA), <code>edad_equipos.csv</code> (EDAD desde la placa) <code>pyt_equipos.csv</code> (PYT del Excel) <code>fur_equipos.csv</code> (FUR del Excel + 2-FAL nuevo) o <code>her_equipos.csv</code> (HER, su Excel de hermeticidad) de Salud de Activos 2027. Primero se muestra; se guarda solo al confirmar.</p>
+    <p class="s27-ayuda">Archivo <code>calificacion_aceite.csv</code> (muestras de aceite) o de un equipo: <code>crg_equipos.csv</code> (CRG desde Cargabilidad SCADA), <code>edad_equipos.csv</code> (EDAD desde la placa) <code>pyt_equipos.csv</code> (PYT del Excel) <code>fur_equipos.csv</code> (FUR del Excel + 2-FAL nuevo) <code>her_equipos.csv</code> (HER, su Excel de hermeticidad) o <code>correcciones_equipos.csv</code> (su corrección de experto) de Salud de Activos 2027. Primero se muestra; se guarda solo al confirmar.</p>
     <input type="file" accept=".csv" data-s27="archivo">
     <div data-s27="previa" class="s27-previa"></div>
   </div>
@@ -90,7 +90,7 @@ export async function montarSalud2027(raiz) {
     return `${chip(e.HER)}<span class="s27-sub" title="${esc([e.her_fuente, e.her_nota].filter(Boolean).join(' · '))}">su Excel</span>`;
   };
   const celdaIndice = (m) => {
-    const r = indiceSalud(notasDe(m), { c2h2: m.n_c2h2 });
+    const r = indiceSalud(notasDe(m), { c2h2: m.n_c2h2, correccion: correccionDe(m) });
     if (r.condicion == null) return `<span class="s27-sin">incompleto: falta ${esc(r.faltan.join(', '))}</span>`;
     const hi = String(Math.round(r.hi * 100) / 100).replace('.', ',');
     return `${chip(r.condicion)}<span class="s27-sub" title="Índice ${hi} → condición ${r.porPesos}">${ETIQUETA_CONDICION[r.condicion]}</span>` +
@@ -121,10 +121,15 @@ export async function montarSalud2027(raiz) {
   /** Filtros de botones (`99 §258`): tipo de equipo y notas por variable; varias a la vez, se combinan. */
   const filtroTipo = new Set();
   const filtroNotas = Object.fromEntries(VARIABLES_FILTRO.map((k) => [k, new Set()]));
+  /** Corrección de experto del Ingeniero para el equipo (`99 §260`), si la hay. */
+  const correccionDe = (m) => {
+    const e = equipos.get(String(m.xl_matricula || '').trim());
+    return e && e.correccion_condicion != null ? { condicion: e.correccion_condicion, justificacion: e.correccion_justificacion } : null;
+  };
   const notasDe = (m) => {
     const e = equipos.get(String(m.xl_matricula || '').trim()) || {};
     const n = { DGA: m.DGA, ADFQ: m.ADFQ, EDAD: e.EDAD, FUR: e.FUR, CRG: e.CRG, PYT: e.PYT, HER: e.HER };
-    return { ...n, Salud: indiceSalud(n, { c2h2: m.n_c2h2 }).condicion };
+    return { ...n, Salud: indiceSalud(n, { c2h2: m.n_c2h2, correccion: correccionDe(m) }).condicion };
   };
   const boton = (clave, txt, on) =>
     `<button type="button" class="s27-chip${on ? ' s27-on' : ''}" data-s27-filtro="${clave}" aria-pressed="${on}">${txt}</button>`;

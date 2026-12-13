@@ -213,3 +213,15 @@ describe('Salud 2027 · HER e índice de salud con las 7 variables (`99 §259`)'
     assert.equal(FALTAN, '');
   });
 });
+
+describe('Salud 2027 · corrección de experto del Ingeniero (`99 §260`)', () => {
+  test('fija la condición, la justificación queda visible y el aviso de FUR ya no se repite', () => {
+    const n = { DGA: 3, ADFQ: 1, EDAD: 5, FUR: 5, CRG: 1, PYT: 1, HER: 1 };
+    const sin = indiceSalud(n);
+    assert.equal(sin.condicion, 4); assert.equal(sin.avisos.length, 1);
+    const con = indiceSalud(n, { correccion: { condicion: '5', justificacion: 'FUR en 5' } });
+    assert.equal(con.condicion, 5); assert.match(con.reclasificacion, /Corrección del Ingeniero: 4 → 5\. FUR en 5/);
+    assert.equal(con.avisos.length, 0);
+    assert.equal(variableLoteEquipos(leerCSV('matricula,correccion_condicion,correccion_justificacion\nX,5,y\n')), 'correccion_condicion');
+  });
+});
