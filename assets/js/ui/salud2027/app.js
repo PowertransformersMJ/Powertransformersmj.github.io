@@ -28,7 +28,7 @@ function chip(v) {
 const MARCO = `
   <div class="s27-carga" data-s27="carga" hidden>
     <h2>Cargar lote de certificados</h2>
-    <p class="s27-ayuda">Archivo <code>calificacion_aceite.csv</code> (muestras de aceite) o de un equipo: <code>crg_equipos.csv</code> (CRG desde Cargabilidad SCADA), <code>edad_equipos.csv</code> (EDAD desde la placa) o <code>pyt_equipos.csv</code> (PYT del Excel) de Salud de Activos 2027. Primero se muestra; se guarda solo al confirmar.</p>
+    <p class="s27-ayuda">Archivo <code>calificacion_aceite.csv</code> (muestras de aceite) o de un equipo: <code>crg_equipos.csv</code> (CRG desde Cargabilidad SCADA), <code>edad_equipos.csv</code> (EDAD desde la placa) <code>pyt_equipos.csv</code> (PYT del Excel) o <code>fur_equipos.csv</code> (FUR del Excel + 2-FAL nuevo) de Salud de Activos 2027. Primero se muestra; se guarda solo al confirmar.</p>
     <input type="file" accept=".csv" data-s27="archivo">
     <div data-s27="previa" class="s27-previa"></div>
   </div>
@@ -48,14 +48,15 @@ const MARCO = `
           <th>Subestación</th><th>Equipo</th><th>Tipo</th><th>Serie</th><th>Muestra</th>
           <th title="Promedio de TDGC, CO, CO2 y C2H2">DGA</th><th title="0,8 × rigidez + 0,2 × IC">ADFQ</th>
           <th title="Años desde la fabricación hasta el año de corte (placa)">EDAD</th>
+          <th title="Furanos (2-FAL): nota del Excel 2026; si hay 2-FAL nuevo, se acumula al del Excel y se califica">FUR</th>
           <th title="Cargabilidad SCADA, carga del periodo (solo cifra firme)">CRG</th>
           <th title="Protecciones y telecontrol: nota «ESTUDIOS PYT» del Excel 2026">PYT</th>
           <th>Índice de salud</th><th>Observaciones</th>
         </tr></thead>
-        <tbody data-s27="cuerpo"><tr><td colspan="12" class="s27-sin">Cargando…</td></tr></tbody>
+        <tbody data-s27="cuerpo"><tr><td colspan="13" class="s27-sin">Cargando…</td></tr></tbody>
       </table>
     </div>
-    <p class="s27-ayuda">El índice de salud se calcula cuando estén las 7 variables. Hoy hay DGA, ADFQ, EDAD, CRG y PYT; faltan ${FALTAN}.
+    <p class="s27-ayuda">El índice de salud se calcula cuando estén las 7 variables. Hoy hay DGA, ADFQ, EDAD, FUR, CRG y PYT; falta ${FALTAN}.
       EDAD: años desde la fabricación (placa) hasta el año de corte. CRG: carga del periodo de Cargabilidad SCADA (solo cifras
       firmes; las provisionales quedan «sin dato»).</p>
   </div>`;
@@ -72,6 +73,14 @@ export async function montarSalud2027(raiz) {
     if (!e || !('EDAD' in e)) return '<span class="s27-sin">sin dato</span>';
     if (e.EDAD == null) return `<span class="s27-sin" title="${esc(e.edad_nota)}">sin dato</span>`;
     return `${chip(e.EDAD)}<span class="s27-sub" title="${esc([e.edad_fuente, e.edad_nota].filter(Boolean).join(' · '))}">${e.edad_anos} años · ${e.ano_fab} → ${e.edad_corte}</span>`;
+  };
+  const celdaFUR = (m) => {
+    const e = equipos.get(String(m.xl_matricula || '').trim());
+    if (!e || e.FUR == null) return `<span class="s27-sin" title="${esc(e?.fur_nota || '')}">sin dato</span>`;
+    const sub = e.fur_acumulado_ppb != null
+      ? `${esc(e.fur_excel_ppb || '0')} + ${esc(e.fur_nuevo_ppb)} = ${String(e.fur_acumulado_ppb).replace('.', ',')} ppb`
+      : 'Excel 2026';
+    return `${chip(e.FUR)}<span class="s27-sub" title="${esc([e.fur_fuente, e.fur_reporte, e.fur_nota].filter(Boolean).join(' · '))}">${sub}</span>`;
   };
   const celdaPYT = (m) => {
     const e = equipos.get(String(m.xl_matricula || '').trim());
@@ -108,11 +117,12 @@ export async function montarSalud2027(raiz) {
         <td class="s27-num">${chip(m.DGA)}${m.DGA != null ? `<span class="s27-sub">TDGC ${m.n_tdgc} · CO ${m.n_co} · CO2 ${m.n_co2} · C2H2 ${m.n_c2h2}</span>` : ''}</td>
         <td class="s27-num">${chip(m.ADFQ)}${m.ADFQ != null ? `<span class="s27-sub">RD ${esc(m.RD)} kV · IC ${esc(m.IC)}</span>` : ''}</td>
         <td class="s27-num">${celdaEDAD(m)}</td>
+        <td class="s27-num">${celdaFUR(m)}</td>
         <td class="s27-num">${celdaCRG(m)}</td>
         <td class="s27-num">${celdaPYT(m)}</td>
         <td><span class="s27-sin">incompleto: faltan ${FALTAN}</span></td>
         <td class="s27-duda">${esc(m.dudas)}</td>
-      </tr>`).join('') || `<tr><td colspan="12" class="s27-sin">${muestras.length ? 'No hay muestras con este filtro.' : 'Aún no hay muestras cargadas.'}</td></tr>`;
+      </tr>`).join('') || `<tr><td colspan="13" class="s27-sin">${muestras.length ? 'No hay muestras con este filtro.' : 'Aún no hay muestras cargadas.'}</td></tr>`;
     q('resumen').innerHTML = Object.entries(VISTAS).map(([k, v]) => `
       <button type="button" class="s27-kpi${k === 'alerta' ? ' s27-alerta' : ''}${k === vista ? ' s27-activo' : ''}"
         data-s27-kpi="${k}" aria-pressed="${k === vista}" title="Ver el detalle en la tabla">
@@ -133,7 +143,7 @@ export async function montarSalud2027(raiz) {
 
   const sesion = await esperarSesion();
   const db = getDbSafe();
-  if (!sesion || !db) { q('cuerpo').innerHTML = '<tr><td colspan="12" class="s27-sin">Sin sesión.</td></tr>'; return; }
+  if (!sesion || !db) { q('cuerpo').innerHTML = '<tr><td colspan="13" class="s27-sin">Sin sesión.</td></tr>'; return; }
   const esAdmin = sesion.role === 'admin' && sesion.profile?.activo === true;
   q('carga').hidden = !esAdmin;
 
@@ -144,7 +154,7 @@ export async function montarSalud2027(raiz) {
       equipos = new Map(snapEq.docs.map((d) => normalizarEquipo(d.data())).map((e) => [String(e.matricula).trim(), e]));
       pintar();
     } catch (err) {
-      q('cuerpo').innerHTML = `<tr><td colspan="12" class="s27-sin">Sin acceso: ${esc(err.code || err.message)}</td></tr>`;
+      q('cuerpo').innerHTML = `<tr><td colspan="13" class="s27-sin">Sin acceso: ${esc(err.code || err.message)}</td></tr>`;
     }
   };
   await recargar();
@@ -171,7 +181,7 @@ export async function montarSalud2027(raiz) {
         for (let i = 0; i < lote.length; i += 400) {
           const b = writeBatch(db);
           for (const m of lote.slice(i, i + 400)) {
-            // Equipos con merge: cada archivo trae UNA variable (CRG, EDAD o PYT) y no debe borrar la otra (`99 §255`).
+            // Equipos con merge: cada archivo trae UNA variable (CRG, EDAD, PYT o FUR) y no debe borrar la otra (`99 §255`).
             const datos = { ...m, cargado_por: sesion.user.uid, cargado_en: serverTimestamp() };
             if (deEquipos) b.set(doc(db, col, idDe(m)), datos, { merge: true }); else b.set(doc(db, col, idDe(m)), datos);
           }
