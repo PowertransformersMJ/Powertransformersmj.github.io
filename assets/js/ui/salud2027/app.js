@@ -6,7 +6,7 @@ import { collection, getDocs, doc, writeBatch, serverTimestamp }
 import { getDbSafe } from '../../firebase-init.js';
 import {
   COL_MUESTRAS, COL_EQUIPOS, TIPOS, FALTAN, leerCSV, normalizarMuestra, idMuestra, enAlcance, banda, enAlerta, ordenPeorPrimero,
-  variableLoteEquipos, normalizarEquipo, idEquipo, VARIABLES_FILTRO, OPCIONES_NOTA, pasaFiltroNotas
+  variableLoteEquipos, normalizarEquipo, idEquipo, VARIABLES_FILTRO, OPCIONES_NOTA, pasaFiltroNotas, indiceSalud, ETIQUETA_CONDICION
 } from '../../domain/salud2027.js';
 
 function esperarSesion(ms = 30000) {
@@ -28,7 +28,7 @@ function chip(v) {
 const MARCO = `
   <div class="s27-carga" data-s27="carga" hidden>
     <h2>Cargar lote de certificados</h2>
-    <p class="s27-ayuda">Archivo <code>calificacion_aceite.csv</code> (muestras de aceite) o de un equipo: <code>crg_equipos.csv</code> (CRG desde Cargabilidad SCADA), <code>edad_equipos.csv</code> (EDAD desde la placa) <code>pyt_equipos.csv</code> (PYT del Excel) o <code>fur_equipos.csv</code> (FUR del Excel + 2-FAL nuevo) de Salud de Activos 2027. Primero se muestra; se guarda solo al confirmar.</p>
+    <p class="s27-ayuda">Archivo <code>calificacion_aceite.csv</code> (muestras de aceite) o de un equipo: <code>crg_equipos.csv</code> (CRG desde Cargabilidad SCADA), <code>edad_equipos.csv</code> (EDAD desde la placa) <code>pyt_equipos.csv</code> (PYT del Excel) <code>fur_equipos.csv</code> (FUR del Excel + 2-FAL nuevo) o <code>her_equipos.csv</code> (HER, su Excel de hermeticidad) de Salud de Activos 2027. Primero se muestra; se guarda solo al confirmar.</p>
     <input type="file" accept=".csv" data-s27="archivo">
     <div data-s27="previa" class="s27-previa"></div>
   </div>
@@ -51,12 +51,14 @@ const MARCO = `
           <th title="Furanos (2-FAL): nota del Excel 2026; si hay 2-FAL nuevo, se acumula al del Excel y se califica">FUR</th>
           <th title="Cargabilidad SCADA, carga del periodo (solo cifra firme)">CRG</th>
           <th title="Protecciones y telecontrol: nota «ESTUDIOS PYT» del Excel 2026">PYT</th>
+          <th title="Hermeticidad: nota del Excel de hermeticidad del Ingeniero">HER</th>
           <th>Índice de salud</th><th>Observaciones</th>
         </tr></thead>
-        <tbody data-s27="cuerpo"><tr><td colspan="13" class="s27-sin">Cargando…</td></tr></tbody>
+        <tbody data-s27="cuerpo"><tr><td colspan="14" class="s27-sin">Cargando…</td></tr></tbody>
       </table>
     </div>
-    <p class="s27-ayuda">El índice de salud se calcula cuando estén las 7 variables. Hoy hay DGA, ADFQ, EDAD, FUR, CRG y PYT; falta ${FALTAN}.
+    <p class="s27-ayuda">Índice de salud = 35 % DGA + 30 % EDAD + 15 % ADFQ + 5 % FUR, CRG, PYT y HER; la condición es el índice redondeado
+      hacia arriba. Solo se calcula con las 7 variables. CRG en 5 sube la condición a mínimo 4; FUR 4–5 y C2H2 en 5 van como aviso.
       EDAD: años desde la fabricación (placa) hasta el año de corte. CRG: carga del periodo de Cargabilidad SCADA (solo cifras
       firmes; las provisionales quedan «sin dato»).</p>
   </div>`;
@@ -82,6 +84,19 @@ export async function montarSalud2027(raiz) {
       : 'Excel 2026';
     return `${chip(e.FUR)}<span class="s27-sub" title="${esc([e.fur_fuente, e.fur_reporte, e.fur_nota].filter(Boolean).join(' · '))}">${sub}</span>`;
   };
+  const celdaHER = (m) => {
+    const e = equipos.get(String(m.xl_matricula || '').trim());
+    if (!e || e.HER == null) return `<span class="s27-sin" title="${esc(e?.her_nota || '')}">sin dato</span>`;
+    return `${chip(e.HER)}<span class="s27-sub" title="${esc([e.her_fuente, e.her_nota].filter(Boolean).join(' · '))}">su Excel</span>`;
+  };
+  const celdaIndice = (m) => {
+    const r = indiceSalud(notasDe(m), { c2h2: m.n_c2h2 });
+    if (r.condicion == null) return `<span class="s27-sin">incompleto: falta ${esc(r.faltan.join(', '))}</span>`;
+    const hi = String(Math.round(r.hi * 100) / 100).replace('.', ',');
+    return `${chip(r.condicion)}<span class="s27-sub" title="Índice ${hi} → condición ${r.porPesos}">${ETIQUETA_CONDICION[r.condicion]}</span>` +
+      (r.reclasificacion ? `<span class="s27-sub s27-reclas">${esc(r.reclasificacion)}</span>` : '') +
+      r.avisos.map((a) => `<span class="s27-sub s27-aviso27">${esc(a)}</span>`).join('');
+  };
   const celdaPYT = (m) => {
     const e = equipos.get(String(m.xl_matricula || '').trim());
     if (!e || e.PYT == null) return `<span class="s27-sin" title="${esc(e?.pyt_nota || '')}">sin dato</span>`;
@@ -99,6 +114,7 @@ export async function montarSalud2027(raiz) {
     todas: { txt: 'muestras de aceite', ok: () => true },
     equipo: { txt: 'con equipo asignado', ok: (m) => !!m.xl_matricula },
     alerta: { txt: 'con DGA o ADFQ en 4–5, o C2H2 en 5', ok: enAlerta },
+    indice: { txt: 'con índice de salud (las 7 variables)', ok: (m) => notasDe(m).Salud != null },
     obs: { txt: 'con observaciones', ok: (m) => !!m.dudas }
   };
 
@@ -107,7 +123,8 @@ export async function montarSalud2027(raiz) {
   const filtroNotas = Object.fromEntries(VARIABLES_FILTRO.map((k) => [k, new Set()]));
   const notasDe = (m) => {
     const e = equipos.get(String(m.xl_matricula || '').trim()) || {};
-    return { DGA: m.DGA, ADFQ: m.ADFQ, EDAD: e.EDAD, FUR: e.FUR, CRG: e.CRG, PYT: e.PYT };
+    const n = { DGA: m.DGA, ADFQ: m.ADFQ, EDAD: e.EDAD, FUR: e.FUR, CRG: e.CRG, PYT: e.PYT, HER: e.HER };
+    return { ...n, Salud: indiceSalud(n, { c2h2: m.n_c2h2 }).condicion };
   };
   const boton = (clave, txt, on) =>
     `<button type="button" class="s27-chip${on ? ' s27-on' : ''}" data-s27-filtro="${clave}" aria-pressed="${on}">${txt}</button>`;
@@ -137,9 +154,10 @@ export async function montarSalud2027(raiz) {
         <td class="s27-num">${celdaFUR(m)}</td>
         <td class="s27-num">${celdaCRG(m)}</td>
         <td class="s27-num">${celdaPYT(m)}</td>
-        <td><span class="s27-sin">incompleto: faltan ${FALTAN}</span></td>
+        <td class="s27-num">${celdaHER(m)}</td>
+        <td>${celdaIndice(m)}</td>
         <td class="s27-duda">${esc(m.dudas)}</td>
-      </tr>`).join('') || `<tr><td colspan="13" class="s27-sin">${muestras.length ? 'No hay muestras con este filtro.' : 'Aún no hay muestras cargadas.'}</td></tr>`;
+      </tr>`).join('') || `<tr><td colspan="14" class="s27-sin">${muestras.length ? 'No hay muestras con este filtro.' : 'Aún no hay muestras cargadas.'}</td></tr>`;
     q('resumen').innerHTML = Object.entries(VISTAS).map(([k, v]) => `
       <button type="button" class="s27-kpi${k === 'alerta' ? ' s27-alerta' : ''}${k === vista ? ' s27-activo' : ''}"
         data-s27-kpi="${k}" aria-pressed="${k === vista}" title="Ver el detalle en la tabla">
@@ -174,7 +192,7 @@ export async function montarSalud2027(raiz) {
 
   const sesion = await esperarSesion();
   const db = getDbSafe();
-  if (!sesion || !db) { q('cuerpo').innerHTML = '<tr><td colspan="13" class="s27-sin">Sin sesión.</td></tr>'; return; }
+  if (!sesion || !db) { q('cuerpo').innerHTML = '<tr><td colspan="14" class="s27-sin">Sin sesión.</td></tr>'; return; }
   const esAdmin = sesion.role === 'admin' && sesion.profile?.activo === true;
   q('carga').hidden = !esAdmin;
 
@@ -185,7 +203,7 @@ export async function montarSalud2027(raiz) {
       equipos = new Map(snapEq.docs.map((d) => normalizarEquipo(d.data())).map((e) => [String(e.matricula).trim(), e]));
       pintar();
     } catch (err) {
-      q('cuerpo').innerHTML = `<tr><td colspan="13" class="s27-sin">Sin acceso: ${esc(err.code || err.message)}</td></tr>`;
+      q('cuerpo').innerHTML = `<tr><td colspan="14" class="s27-sin">Sin acceso: ${esc(err.code || err.message)}</td></tr>`;
     }
   };
   await recargar();

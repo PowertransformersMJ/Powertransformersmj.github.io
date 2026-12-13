@@ -7,10 +7,10 @@ export const COL_MUESTRAS = 'salud2027_muestras_aceite';
 /** Alcance geográfico decidido por el Ingeniero (su 99 §6). */
 export const ZONAS = Object.freeze(['BOLIVAR', 'OCCIDENTE']);
 export const TIPOS = Object.freeze({ TX_Potencia: 'Potencia', TPT_Servicio: 'TPT de servicio', TX_Respaldo: 'Respaldo' });
-/** Variables POR EQUIPO (CRG desde Cargabilidad SCADA, `99 §252`; EDAD desde la placa, `99 §255`; PYT del Excel, `99 §256`; FUR del Excel + 2-FAL nuevo, `99 §257`; luego HER). */
+/** Variables POR EQUIPO (CRG desde Cargabilidad SCADA, `99 §252`; EDAD desde la placa, `99 §255`; PYT del Excel, `99 §256`; FUR del Excel + 2-FAL nuevo, `99 §257`; HER del Excel del Ingeniero, `99 §259`). */
 export const COL_EQUIPOS = 'salud2027_equipos';
-/** Variables del índice que aún no tienen dato cargado (su docs/40 §2). */
-export const FALTAN = 'HER';
+/** Variables del índice que aún no tienen dato cargado (su docs/40 §2): ya están las 7 (`99 §259`). */
+export const FALTAN = '';
 const NUMEROS = ['TDGC', 'n_tdgc', 'n_co', 'n_co2', 'n_c2h2', 'DGA', 'n_rd', 'n_ic', 'ADFQ'];
 
 /** CSV con comillas dobles (como lo escribe Python csv). Devuelve una lista de objetos por cabecera. */
@@ -48,14 +48,14 @@ export function normalizarMuestra(r) {
 /** Variable por equipo que trae un lote (por su cabecera): cada archivo trae UNA y solo toca sus campos (`99 §255`). */
 export function variableLoteEquipos(filas) {
   if (!filas.length || !('matricula' in filas[0]) || 'reporte' in filas[0]) return null;
-  return ['CRG', 'EDAD', 'PYT', 'FUR'].find((v) => v in filas[0]) ?? null;
+  return ['CRG', 'EDAD', 'PYT', 'FUR', 'HER'].find((v) => v in filas[0]) ?? null;
 }
 
-/** ¿El CSV es de variables por EQUIPO (CRG, EDAD, PYT o FUR) y no de muestras de aceite? Por su cabecera. */
+/** ¿El CSV es de variables por EQUIPO (CRG, EDAD, PYT, FUR o HER) y no de muestras de aceite? Por su cabecera. */
 export const esLoteEquipos = (filas) => variableLoteEquipos(filas) != null;
 
 /** Campos numéricos por equipo: vacío = null («sin dato», nunca 0). */
-const NUM_EQUIPO = ['CRG', 'crg_pct', 'EDAD', 'edad_anos', 'ano_fab', 'edad_corte', 'PYT', 'FUR', 'fur_acumulado_ppb'];
+const NUM_EQUIPO = ['CRG', 'crg_pct', 'EDAD', 'edad_anos', 'ano_fab', 'edad_corte', 'PYT', 'FUR', 'fur_acumulado_ppb', 'HER'];
 
 /** Equipo normalizado: notas enteras o null («sin dato»), números y zona en mayúsculas. Solo convierte los campos que el
  *  archivo TRAE: un lote de EDAD no debe dejar en null la CRG ya guardada (se guarda con merge, `99 §255`). */
@@ -88,11 +88,34 @@ export const enAlerta = (m) => (banda(m.DGA) ?? 0) >= 4 || (banda(m.ADFQ) ?? 0) 
 export const ordenPeorPrimero = (a, b) => (b.DGA ?? 0) + (b.ADFQ ?? 0) - (a.DGA ?? 0) - (a.ADFQ ?? 0);
 
 /** Filtros por nota (`99 §258`): cada variable con sus notas 1–5 y «sin dato»; se combinan entre sí y con el tipo. */
-export const VARIABLES_FILTRO = Object.freeze(['DGA', 'ADFQ', 'EDAD', 'FUR', 'CRG', 'PYT']);
+export const VARIABLES_FILTRO = Object.freeze(['DGA', 'ADFQ', 'EDAD', 'FUR', 'CRG', 'PYT', 'HER', 'Salud']);
 export const OPCIONES_NOTA = Object.freeze(['1', '2', '3', '4', '5', 'sin']);
 /** Nota de una variable como opción de filtro: la banda entera, o 'sin' si no hay dato. */
 export const notaFiltro = (v) => { const b = banda(v); return b == null ? 'sin' : String(b); };
 /** ¿Pasa los filtros de nota? `filtros` = { VAR: Set de opciones }; una variable sin opciones marcadas no filtra. */
 export function pasaFiltroNotas(notas, filtros) {
   return VARIABLES_FILTRO.every((k) => !filtros?.[k]?.size || filtros[k].has(notaFiltro(notas?.[k])));
+}
+
+/** Pesos de la Tabla 10 del Anexo (su docs/40 §2; suman 100 %). */
+export const PESOS = Object.freeze({ DGA: 0.35, EDAD: 0.30, ADFQ: 0.15, FUR: 0.05, CRG: 0.05, PYT: 0.05, HER: 0.05 });
+export const ETIQUETA_CONDICION = Object.freeze({ 1: 'Muy bueno', 2: 'Bueno', 3: 'Medio', 4: 'Pobre', 5: 'Muy pobre' });
+
+/** Índice de salud (su docs/40 §1 y §4; `99 §259`).
+ *  HI = Σ peso × nota (cada nota es la ENTERA que se ve). Condición = HI SIEMPRE hacia arriba.
+ *  Reclasificación que el documento manda: CRG en 5 ⇒ condición mínimo 4 (se dice por qué).
+ *  Las que el documento deja a juicio del Profesional NO se aplican; van como aviso: FUR 4–5 y C2H2 en 5.
+ *  Sin las 7 variables no hay índice: devuelve qué falta. */
+export function indiceSalud(notas, { c2h2 } = {}) {
+  const n = Object.fromEntries(Object.keys(PESOS).map((k) => [k, banda(notas?.[k])]));
+  const faltan = Object.keys(PESOS).filter((k) => n[k] == null);
+  if (faltan.length) return { hi: null, condicion: null, faltan, avisos: [], reclasificacion: '' };
+  const hi = Object.entries(PESOS).reduce((s, [k, w]) => s + w * n[k], 0);
+  const porPesos = banda(hi);
+  let condicion = porPesos, reclasificacion = '';
+  if (n.CRG === 5 && condicion < 4) { condicion = 4; reclasificacion = `CRG en 5 ⇒ mínimo 4 (por pesos: ${porPesos})`; }
+  const avisos = [];
+  if (n.FUR >= 4) avisos.push(`FUR en ${n.FUR}: el Anexo permite llevar la salud a ${n.FUR} a juicio del Profesional`);
+  if (c2h2 === 5) avisos.push('C2H2 en 5: monitoreo intensivo (semanal o quincenal)');
+  return { hi, condicion, faltan: [], avisos, reclasificacion, porPesos };
 }

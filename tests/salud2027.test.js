@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import {
   leerCSV, normalizarMuestra, banda, enAlcance, enAlerta, idMuestra, ordenPeorPrimero, COL_MUESTRAS,
   COL_EQUIPOS, esLoteEquipos, variableLoteEquipos, normalizarEquipo, idEquipo, FALTAN,
-  VARIABLES_FILTRO, pasaFiltroNotas, notaFiltro
+  VARIABLES_FILTRO, pasaFiltroNotas, notaFiltro, indiceSalud, PESOS
 } from '../assets/js/domain/salud2027.js';
 
 describe('Salud 2027 · CSV', () => {
@@ -153,10 +153,9 @@ describe('Salud 2027 · FUR por equipo: Excel + 2-FAL nuevo acumulado (`99 §257
     assert.equal(a.FUR, 5); assert.equal(a.fur_acumulado_ppb, 6234); assert.equal(b.FUR, null);
     assert.ok(!('CRG' in a) && !('EDAD' in a) && !('PYT' in a));
   });
-  test('la pantalla muestra FUR y solo falta HER', () => {
+  test('la pantalla muestra FUR', () => {
     const t = readFileSync('assets/js/ui/salud2027/app.js', 'utf8');
     assert.match(t, />FUR<\/th>/);
-    assert.equal(FALTAN, 'HER');
   });
 });
 
@@ -172,12 +171,45 @@ describe('Salud 2027 · filtros por tipo y por nota de cada variable (`99 §258`
     assert.ok(!pasaFiltroNotas(n, { EDAD: new Set(['5']), CRG: new Set(['3']) }));
   });
   test('las seis variables y la pantalla con botones de tipo, de nota y «Quitar filtros»', () => {
-    assert.deepEqual([...VARIABLES_FILTRO], ['DGA', 'ADFQ', 'EDAD', 'FUR', 'CRG', 'PYT']);
+    assert.deepEqual([...VARIABLES_FILTRO], ['DGA', 'ADFQ', 'EDAD', 'FUR', 'CRG', 'PYT', 'HER', 'Salud']);
     assert.equal(notaFiltro(null), 'sin'); assert.equal(notaFiltro(2.01), '3');
     const t = readFileSync('assets/js/ui/salud2027/app.js', 'utf8');
     assert.match(t, /data-s27-filtro=/);
     assert.match(t, /Quitar filtros/);
     assert.match(t, /pasaFiltroNotas\(notasDe\(m\), filtroNotas\)/);
     assert.ok(!/data-s27="hoja"/.test(t), 'el desplegable de tipo se reemplaza por botones');
+  });
+});
+
+describe('Salud 2027 · HER e índice de salud con las 7 variables (`99 §259`)', () => {
+  const todas = { DGA: 3, ADFQ: 1, EDAD: 5, FUR: 1, CRG: 2, PYT: 1, HER: 2 };
+  test('los pesos de la Tabla 10 suman 100 %', () => {
+    assert.equal(Math.round(Object.values(PESOS).reduce((a, b) => a + b, 0) * 1000), 1000);
+  });
+  test('HI = Σ peso × nota y la condición sube SIEMPRE hacia arriba', () => {
+    const r = indiceSalud(todas);
+    assert.equal(Math.round(r.hi * 100), 300); // .35*3 + .15*1 + .30*5 + .05*(1+2+1+2) = 3,00 (con ruido de coma flotante)
+    assert.equal(r.condicion, 3, '3,00 no sube a 4 por el ruido de la suma');
+    const r2 = indiceSalud({ ...todas, HER: 3 }); // 3,05
+    assert.equal(r2.condicion, 4, '3,05 sube a 4');
+    const uno = indiceSalud({ DGA: 2, ADFQ: 2, EDAD: 2, FUR: 2, CRG: 2, PYT: 2, HER: 2 });
+    assert.equal(uno.condicion, 2, '2,00 se queda en 2');
+  });
+  test('sin las 7 variables no hay índice y dice cuál falta', () => {
+    const r = indiceSalud({ ...todas, HER: null, PYT: undefined });
+    assert.equal(r.condicion, null); assert.deepEqual(r.faltan, ['PYT', 'HER']);
+  });
+  test('CRG en 5 ⇒ mínimo 4 (lo manda el documento); FUR 4–5 y C2H2 5 solo avisan', () => {
+    const r = indiceSalud({ DGA: 1, ADFQ: 1, EDAD: 1, FUR: 5, CRG: 5, PYT: 1, HER: 1 }, { c2h2: 5 });
+    assert.equal(r.porPesos, 2); assert.equal(r.condicion, 4);
+    assert.match(r.reclasificacion, /CRG en 5/);
+    assert.equal(r.avisos.length, 2);
+  });
+  test('un lote de HER se reconoce y la pantalla muestra HER e índice', () => {
+    assert.equal(variableLoteEquipos(leerCSV('matricula,zona,HER\nX,BOLIVAR,3\n')), 'HER');
+    const t = readFileSync('assets/js/ui/salud2027/app.js', 'utf8');
+    assert.match(t, />HER<\/th>/);
+    assert.match(t, /indiceSalud\(/);
+    assert.equal(FALTAN, '');
   });
 });
