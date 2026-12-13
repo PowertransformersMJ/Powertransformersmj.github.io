@@ -6,7 +6,7 @@ import { collection, getDocs, doc, writeBatch, serverTimestamp }
 import { getDbSafe } from '../../firebase-init.js';
 import {
   COL_MUESTRAS, COL_EQUIPOS, TIPOS, FALTAN, leerCSV, normalizarMuestra, idMuestra, enAlcance, banda, enAlerta, ordenPeorPrimero,
-  variableLoteEquipos, normalizarEquipo, idEquipo
+  variableLoteEquipos, normalizarEquipo, idEquipo, VARIABLES_FILTRO, OPCIONES_NOTA, pasaFiltroNotas
 } from '../../domain/salud2027.js';
 
 function esperarSesion(ms = 30000) {
@@ -37,11 +37,11 @@ const MARCO = `
     <p class="s27-aviso" data-s27="aviso" role="status" aria-live="polite"></p>
     <div class="s27-filtros">
       <label>Zona <select data-s27="zona"><option value="">Todas</option><option>BOLIVAR</option><option>OCCIDENTE</option></select></label>
-      <label>Tipo <select data-s27="hoja"><option value="">Todos</option><option value="TX_Potencia">Potencia</option>
-        <option value="TPT_Servicio">TPT de servicio</option><option value="TX_Respaldo">Respaldo</option></select></label>
       <label>Buscar <input type="search" data-s27="texto" placeholder="Subestación, matrícula o serie"></label>
       <label class="s27-check"><input type="checkbox" data-s27="alerta"> Solo con nota 4 o 5</label>
     </div>
+    <div class="s27-fnotas" data-s27="fnotas"></div>
+    <p class="s27-cuenta"><span data-s27="cuenta"></span> · <button type="button" class="s27-link" data-s27="limpiar">Quitar filtros</button></p>
     <div class="s27-tabla-env">
       <table class="s27-tabla">
         <thead><tr>
@@ -102,9 +102,26 @@ export async function montarSalud2027(raiz) {
     obs: { txt: 'con observaciones', ok: (m) => !!m.dudas }
   };
 
+  /** Filtros de botones (`99 §258`): tipo de equipo y notas por variable; varias a la vez, se combinan. */
+  const filtroTipo = new Set();
+  const filtroNotas = Object.fromEntries(VARIABLES_FILTRO.map((k) => [k, new Set()]));
+  const notasDe = (m) => {
+    const e = equipos.get(String(m.xl_matricula || '').trim()) || {};
+    return { DGA: m.DGA, ADFQ: m.ADFQ, EDAD: e.EDAD, FUR: e.FUR, CRG: e.CRG, PYT: e.PYT };
+  };
+  const boton = (clave, txt, on) =>
+    `<button type="button" class="s27-chip${on ? ' s27-on' : ''}" data-s27-filtro="${clave}" aria-pressed="${on}">${txt}</button>`;
+  const pintarFiltros = () => {
+    q('fnotas').innerHTML =
+      `<div class="s27-fila"><span class="s27-et">Tipo</span>${Object.entries(TIPOS).map(([k, v]) => boton(`tipo:${k}`, v, filtroTipo.has(k))).join('')}</div>` +
+      VARIABLES_FILTRO.map((v) => `<div class="s27-fila"><span class="s27-et">${v}</span>${OPCIONES_NOTA.map((o) =>
+        boton(`${v}:${o}`, o === 'sin' ? 'sin dato' : o, filtroNotas[v].has(o))).join('')}</div>`).join('');
+  };
   const pintar = () => {
-    const z = q('zona').value, h = q('hoja').value, t = q('texto').value.trim().toUpperCase(), a = q('alerta').checked;
-    const vis = muestras.filter((m) => VISTAS[vista].ok(m) && (!z || m.zona === z) && (!h || m.xl_hoja === h) && (!a || enAlerta(m)) &&
+    pintarFiltros();
+    const z = q('zona').value, t = q('texto').value.trim().toUpperCase(), a = q('alerta').checked;
+    const vis = muestras.filter((m) => VISTAS[vista].ok(m) && (!z || m.zona === z) && (!filtroTipo.size || filtroTipo.has(m.xl_hoja)) &&
+      pasaFiltroNotas(notasDe(m), filtroNotas) && (!a || enAlerta(m)) &&
       (!t || [m.xl_subestacion, m.ubicacion, m.xl_matricula, m.serie].join(' ').toUpperCase().includes(t)))
       .sort(ordenPeorPrimero);
     q('cuerpo').innerHTML = vis.map((m) => `
@@ -127,6 +144,7 @@ export async function montarSalud2027(raiz) {
       <button type="button" class="s27-kpi${k === 'alerta' ? ' s27-alerta' : ''}${k === vista ? ' s27-activo' : ''}"
         data-s27-kpi="${k}" aria-pressed="${k === vista}" title="Ver el detalle en la tabla">
         <b>${muestras.filter(v.ok).length}</b><span>${v.txt}</span></button>`).join('');
+    q('cuenta').textContent = `${vis.length} de ${muestras.length} muestras`;
     q('aviso').innerHTML = vista === 'todas' ? '' :
       `Mostrando: <b>${VISTAS[vista].txt}</b> (${vis.length}) · <button type="button" class="s27-link" data-s27-kpi="todas">Ver todas</button>`;
   };
@@ -139,7 +157,20 @@ export async function montarSalud2027(raiz) {
     const b = e.target.closest('[data-s27-kpi]');
     if (b && raiz.contains(b)) elegirVista(b.dataset.s27Kpi);
   });
-  ['zona', 'hoja', 'texto', 'alerta'].forEach((k) => q(k).addEventListener('input', pintar));
+  raiz.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-s27-filtro]');
+    if (!b || !raiz.contains(b)) return;
+    const [k, o] = b.dataset.s27Filtro.split(':');
+    const s = k === 'tipo' ? filtroTipo : filtroNotas[k];
+    if (s.has(o)) s.delete(o); else s.add(o);
+    pintar();
+  });
+  q('limpiar').addEventListener('click', () => {
+    filtroTipo.clear(); VARIABLES_FILTRO.forEach((k) => filtroNotas[k].clear());
+    q('zona').value = ''; q('texto').value = ''; q('alerta').checked = false; vista = 'todas';
+    pintar();
+  });
+  ['zona', 'texto', 'alerta'].forEach((k) => q(k).addEventListener('input', pintar));
 
   const sesion = await esperarSesion();
   const db = getDbSafe();

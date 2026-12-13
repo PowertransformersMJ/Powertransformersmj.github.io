@@ -86,3 +86,13 @@ export const enAlerta = (m) => (banda(m.DGA) ?? 0) >= 4 || (banda(m.ADFQ) ?? 0) 
 
 /** Peor primero (DGA + ADFQ). */
 export const ordenPeorPrimero = (a, b) => (b.DGA ?? 0) + (b.ADFQ ?? 0) - (a.DGA ?? 0) - (a.ADFQ ?? 0);
+
+/** Filtros por nota (`99 §258`): cada variable con sus notas 1–5 y «sin dato»; se combinan entre sí y con el tipo. */
+export const VARIABLES_FILTRO = Object.freeze(['DGA', 'ADFQ', 'EDAD', 'FUR', 'CRG', 'PYT']);
+export const OPCIONES_NOTA = Object.freeze(['1', '2', '3', '4', '5', 'sin']);
+/** Nota de una variable como opción de filtro: la banda entera, o 'sin' si no hay dato. */
+export const notaFiltro = (v) => { const b = banda(v); return b == null ? 'sin' : String(b); };
+/** ¿Pasa los filtros de nota? `filtros` = { VAR: Set de opciones }; una variable sin opciones marcadas no filtra. */
+export function pasaFiltroNotas(notas, filtros) {
+  return VARIABLES_FILTRO.every((k) => !filtros?.[k]?.size || filtros[k].has(notaFiltro(notas?.[k])));
+}

@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   leerCSV, normalizarMuestra, banda, enAlcance, enAlerta, idMuestra, ordenPeorPrimero, COL_MUESTRAS,
-  COL_EQUIPOS, esLoteEquipos, variableLoteEquipos, normalizarEquipo, idEquipo, FALTAN
+  COL_EQUIPOS, esLoteEquipos, variableLoteEquipos, normalizarEquipo, idEquipo, FALTAN,
+  VARIABLES_FILTRO, pasaFiltroNotas, notaFiltro
 } from '../assets/js/domain/salud2027.js';
 
 describe('Salud 2027 · CSV', () => {
@@ -156,5 +157,27 @@ describe('Salud 2027 · FUR por equipo: Excel + 2-FAL nuevo acumulado (`99 §257
     const t = readFileSync('assets/js/ui/salud2027/app.js', 'utf8');
     assert.match(t, />FUR<\/th>/);
     assert.equal(FALTAN, 'HER');
+  });
+});
+
+describe('Salud 2027 · filtros por tipo y por nota de cada variable (`99 §258`)', () => {
+  test('sin opciones marcadas no filtra; varias notas a la vez; «sin dato» es una opción', () => {
+    const n = { DGA: 3.25, ADFQ: 1, EDAD: 5, FUR: null, CRG: 2, PYT: 1 };
+    assert.ok(pasaFiltroNotas(n, {}));
+    assert.ok(pasaFiltroNotas(n, { DGA: new Set(['4', '5']) }), 'DGA 3,25 sube a banda 4');
+    assert.ok(!pasaFiltroNotas(n, { DGA: new Set(['3']) }));
+    assert.ok(pasaFiltroNotas(n, { FUR: new Set(['sin']) }));
+    assert.ok(!pasaFiltroNotas(n, { FUR: new Set(['1']) }));
+    assert.ok(pasaFiltroNotas(n, { EDAD: new Set(['5']), CRG: new Set(['1', '2']) }), 'se combinan');
+    assert.ok(!pasaFiltroNotas(n, { EDAD: new Set(['5']), CRG: new Set(['3']) }));
+  });
+  test('las seis variables y la pantalla con botones de tipo, de nota y «Quitar filtros»', () => {
+    assert.deepEqual([...VARIABLES_FILTRO], ['DGA', 'ADFQ', 'EDAD', 'FUR', 'CRG', 'PYT']);
+    assert.equal(notaFiltro(null), 'sin'); assert.equal(notaFiltro(2.01), '3');
+    const t = readFileSync('assets/js/ui/salud2027/app.js', 'utf8');
+    assert.match(t, /data-s27-filtro=/);
+    assert.match(t, /Quitar filtros/);
+    assert.match(t, /pasaFiltroNotas\(notasDe\(m\), filtroNotas\)/);
+    assert.ok(!/data-s27="hoja"/.test(t), 'el desplegable de tipo se reemplaza por botones');
   });
 });
