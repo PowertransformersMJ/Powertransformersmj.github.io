@@ -155,7 +155,7 @@ export async function montarSalud2027(raiz) {
         <td class="s27-num">${celdaCRG(m)}</td>
         <td class="s27-num">${celdaPYT(m)}</td>
         <td class="s27-num">${celdaHER(m)}</td>
-        <td>${celdaIndice(m)}</td>
+        <td class="s27-indice">${celdaIndice(m)}</td>
         <td class="s27-duda">${esc(m.dudas)}</td>
       </tr>`).join('') || `<tr><td colspan="14" class="s27-sin">${muestras.length ? 'No hay muestras con este filtro.' : 'Aún no hay muestras cargadas.'}</td></tr>`;
     q('resumen').innerHTML = Object.entries(VISTAS).map(([k, v]) => `
