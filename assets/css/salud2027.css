@@ -43,3 +43,6 @@
 .s27-chip:hover { border-color: var(--steel); }
 .s27-chip.s27-on { background: var(--steel-dark); border-color: var(--steel-dark); color: #fff; }
 .s27-cuenta { font-size: .85rem; color: var(--steel); margin: 0 0 .5rem; }
+/* Índice de salud (`99 §259`): reclasificación y avisos del Anexo bajo la condición. */
+.s27-reclas { color: #8a4a00; font-weight: 600; }
+.s27-aviso27 { color: #8a5a00; }
