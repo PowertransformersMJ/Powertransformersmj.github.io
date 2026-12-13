@@ -143,3 +143,18 @@ describe('Salud 2027 · PYT por equipo desde el Excel (`99 §256`)', () => {
     assert.ok(!/PYT/.test(FALTAN));
   });
 });
+
+describe('Salud 2027 · FUR por equipo: Excel + 2-FAL nuevo acumulado (`99 §257`)', () => {
+  test('reconoce el lote de FUR; nota entera o null; acumulado numérico; no trae otras variables', () => {
+    const f = leerCSV('matricula,zona,fur_excel_ppb,fur_nuevo_ppb,fur_acumulado_ppb,FUR\nT1-A/M-FIC,bolivar,5779,455,6234.0,5\nT2-A/M-FIC,BOLIVAR,,,,\n');
+    assert.equal(variableLoteEquipos(f), 'FUR');
+    const [a, b] = f.map(normalizarEquipo);
+    assert.equal(a.FUR, 5); assert.equal(a.fur_acumulado_ppb, 6234); assert.equal(b.FUR, null);
+    assert.ok(!('CRG' in a) && !('EDAD' in a) && !('PYT' in a));
+  });
+  test('la pantalla muestra FUR y solo falta HER', () => {
+    const t = readFileSync('assets/js/ui/salud2027/app.js', 'utf8');
+    assert.match(t, />FUR<\/th>/);
+    assert.equal(FALTAN, 'HER');
+  });
+});
