@@ -115,7 +115,7 @@ export function indiceSalud(notas, { c2h2 } = {}) {
   let condicion = porPesos, reclasificacion = '';
   if (n.CRG === 5 && condicion < 4) { condicion = 4; reclasificacion = `CRG en 5 ⇒ mínimo 4 (por pesos: ${porPesos})`; }
   const avisos = [];
-  if (n.FUR >= 4) avisos.push(`FUR en ${n.FUR}: el Anexo permite llevar la salud a ${n.FUR} a juicio del Profesional`);
-  if (c2h2 === 5) avisos.push('C2H2 en 5: monitoreo intensivo (semanal o quincenal)');
+  if (n.FUR >= 4) avisos.push(`FUR ${n.FUR}: puede llevarse a ${n.FUR} a su juicio`);
+  if (c2h2 === 5) avisos.push('C2H2 5: monitoreo intensivo');
   return { hi, condicion, faltan: [], avisos, reclasificacion, porPesos };
 }
