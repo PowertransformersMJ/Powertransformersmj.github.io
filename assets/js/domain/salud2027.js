@@ -48,14 +48,14 @@ export function normalizarMuestra(r) {
 /** Variable por equipo que trae un lote (por su cabecera): cada archivo trae UNA y solo toca sus campos (`99 §255`). */
 export function variableLoteEquipos(filas) {
   if (!filas.length || !('matricula' in filas[0]) || 'reporte' in filas[0]) return null;
-  return ['CRG', 'EDAD', 'PYT', 'FUR', 'HER'].find((v) => v in filas[0]) ?? null;
+  return ['CRG', 'EDAD', 'PYT', 'FUR', 'HER', 'correccion_condicion'].find((v) => v in filas[0]) ?? null;
 }
 
 /** ¿El CSV es de variables por EQUIPO (CRG, EDAD, PYT, FUR o HER) y no de muestras de aceite? Por su cabecera. */
 export const esLoteEquipos = (filas) => variableLoteEquipos(filas) != null;
 
 /** Campos numéricos por equipo: vacío = null («sin dato», nunca 0). */
-const NUM_EQUIPO = ['CRG', 'crg_pct', 'EDAD', 'edad_anos', 'ano_fab', 'edad_corte', 'PYT', 'FUR', 'fur_acumulado_ppb', 'HER'];
+const NUM_EQUIPO = ['CRG', 'crg_pct', 'EDAD', 'edad_anos', 'ano_fab', 'edad_corte', 'PYT', 'FUR', 'fur_acumulado_ppb', 'HER', 'correccion_condicion'];
 
 /** Equipo normalizado: notas enteras o null («sin dato»), números y zona en mayúsculas. Solo convierte los campos que el
  *  archivo TRAE: un lote de EDAD no debe dejar en null la CRG ya guardada (se guarda con merge, `99 §255`). */
@@ -105,8 +105,9 @@ export const ETIQUETA_CONDICION = Object.freeze({ 1: 'Muy bueno', 2: 'Bueno', 3:
  *  HI = Σ peso × nota (cada nota es la ENTERA que se ve). Condición = HI SIEMPRE hacia arriba.
  *  Reclasificación que el documento manda: CRG en 5 ⇒ condición mínimo 4 (se dice por qué).
  *  Las que el documento deja a juicio del Profesional NO se aplican; van como aviso: FUR 4–5 y C2H2 en 5.
+ *  Corrección de experto (`99 §260`): si el Ingeniero fijó la condición, manda la suya y se muestra su justificación.
  *  Sin las 7 variables no hay índice: devuelve qué falta. */
-export function indiceSalud(notas, { c2h2 } = {}) {
+export function indiceSalud(notas, { c2h2, correccion } = {}) {
   const n = Object.fromEntries(Object.keys(PESOS).map((k) => [k, banda(notas?.[k])]));
   const faltan = Object.keys(PESOS).filter((k) => n[k] == null);
   if (faltan.length) return { hi: null, condicion: null, faltan, avisos: [], reclasificacion: '' };
@@ -114,8 +115,14 @@ export function indiceSalud(notas, { c2h2 } = {}) {
   const porPesos = banda(hi);
   let condicion = porPesos, reclasificacion = '';
   if (n.CRG === 5 && condicion < 4) { condicion = 4; reclasificacion = `CRG en 5 ⇒ mínimo 4 (por pesos: ${porPesos})`; }
+  // Corrección de experto (Anexo §4; su docs/40 §4): el Profesional fija la condición con justificación escrita, siempre visible.
+  if (correccion && banda(correccion.condicion) != null) {
+    const antes = condicion; condicion = banda(correccion.condicion);
+    reclasificacion = [reclasificacion, `Corrección del Ingeniero: ${antes} → ${condicion}. ${correccion.justificacion || ''}`.trim()]
+      .filter(Boolean).join(' · ');
+  }
   const avisos = [];
-  if (n.FUR >= 4) avisos.push(`FUR ${n.FUR}: puede llevarse a ${n.FUR} a su juicio`);
+  if (n.FUR >= 4 && !correccion) avisos.push(`FUR ${n.FUR}: puede llevarse a ${n.FUR} a su juicio`);
   if (c2h2 === 5) avisos.push('C2H2 5: monitoreo intensivo');
   return { hi, condicion, faltan: [], avisos, reclasificacion, porPesos };
 }
