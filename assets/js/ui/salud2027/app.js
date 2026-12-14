@@ -136,10 +136,20 @@ export async function montarSalud2027(raiz) {
   const boton = (clave, txt, on) =>
     `<button type="button" class="s27-chip${on ? ' s27-on' : ''}" data-s27-filtro="${clave}" aria-pressed="${on}">${txt}</button>`;
   // Estado de salud (condición del índice, con la corrección de experto): fila propia, con nombre y cuántos equipos tiene.
+  // Aparece cuando el Ingeniero escoge PRIMERO el tipo (potencia, TPT de servicio o respaldo), y cuenta solo ese tipo
+  // (y la zona elegida): `ADR-267`.
   const filaEstado = () => {
-    const n = {};
-    for (const m of muestras) { const k = notaFiltroSalud(notasDe(m).Salud); n[k] = (n[k] || 0) + 1; }
-    return `<div class="s27-fila s27-fila-estado"><span class="s27-et">Estado de salud</span>${OPCIONES_NOTA.map((o) =>
+    if (!filtroTipo.size) {
+      return `<div class="s27-fila s27-fila-estado"><span class="s27-et">Estado de salud</span>
+        <span class="s27-sin">Escoja primero el tipo de transformador (Potencia, TPT de servicio o Respaldo).</span></div>`;
+    }
+    const z = q('zona').value, n = {};
+    for (const m of muestras) {
+      if (!filtroTipo.has(m.xl_hoja) || (z && m.zona !== z)) continue;
+      const k = notaFiltroSalud(notasDe(m).Salud); n[k] = (n[k] || 0) + 1;
+    }
+    const cual = [...filtroTipo].map((k) => TIPOS[k] || k).join(' + ');
+    return `<div class="s27-fila s27-fila-estado"><span class="s27-et" title="${esc(cual)}">Estado de salud</span>${OPCIONES_NOTA.map((o) =>
       boton(`Salud:${o}`, `${o === 'sin' ? 'sin índice' : `${o} · ${ETIQUETA_CONDICION[o]}`} <b>${n[o] || 0}</b>`, filtroNotas.Salud.has(o))).join('')}</div>`;
   };
   const pintarFiltros = () => {
@@ -196,6 +206,7 @@ export async function montarSalud2027(raiz) {
     const [k, o] = b.dataset.s27Filtro.split(':');
     const s = k === 'tipo' ? filtroTipo : filtroNotas[k];
     if (s.has(o)) s.delete(o); else s.add(o);
+    if (k === 'tipo' && !filtroTipo.size) filtroNotas.Salud.clear(); // sin tipo no hay fila de estado: no queda un filtro oculto
     pintar();
   });
   q('limpiar').addEventListener('click', () => {
