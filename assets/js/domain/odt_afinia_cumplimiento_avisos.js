@@ -233,6 +233,31 @@ export const situacion = (dias) => (dias === PLAZO_CIERRE_DIAS ? 'Vence hoy' : d
 export function pieCorreo(corte) {
   return 'Según el informe de Afinia con datos del ' + textoFechaDatos(corte) + ' · Responsable O.D.T.: ' + (limpiar(corte && corte.responsable) || '—') + ' · Mensaje generado por SGM · TRANSPOWER';
 }
+/** Firma de los correos (`99 §261`, elegida por el Ingeniero: «modelo 4 · subestación nocturna»). La imagen es un GIF
+ *  animado del sitio PÚBLICO (un transformador de potencia que la energía alimenta por sus bujes de AT); sin imágenes,
+ *  el correo se lee igual porque todo el texto es texto. */
+export const FIRMA_IMAGEN_URL = 'https://powertransformersmj.github.io/assets/img/icono-correo/transformador-bujes.gif';
+export const FIRMA = Object.freeze({
+  rotulo: 'EQUIPO TRANSFORMADORES AT',
+  nombre: 'Asistente',
+  linea1: 'Seguimiento de cierre de ODT · SGM · TRANSPOWER',
+  linea2: 'Correo automático generado a partir del informe de Afinia'
+});
+/** La firma en texto plano (la versión sin formato del correo). */
+export const firmaTexto = () => ['-- ', FIRMA.nombre + ' · Equipo Transformadores AT', FIRMA.linea1, FIRMA.linea2];
+/** La firma en HTML: tabla (lo que mejor respetan Gmail y Outlook), colores sólidos y la imagen por URL absoluta. */
+export function firmaHtml() {
+  return '<table cellpadding="0" cellspacing="0" role="presentation" style="border-collapse:separate;margin:20px 0 0;background:#0a0f24;border-radius:14px;border:1px solid #40ffc4">'
+    + '<tr><td style="padding:12px 4px 12px 14px;vertical-align:middle">'
+    + '<img src="' + FIRMA_IMAGEN_URL + '" width="80" height="80" alt="Transformador de potencia alimentado por sus bujes" style="display:block;border:0;width:80px;height:80px"></td>'
+    + '<td style="padding:12px 22px 12px 14px;vertical-align:middle;font-family:Arial,Helvetica,sans-serif">'
+    + '<div style="font-size:10px;letter-spacing:3px;color:#40ffc4;font-weight:bold">' + escapar(FIRMA.rotulo) + '</div>'
+    + '<div style="font-size:19px;color:#ffffff;font-weight:bold;margin-top:3px">' + escapar(FIRMA.nombre) + '</div>'
+    + '<div style="height:1px;line-height:1px;font-size:1px;width:240px;background:#40ffc4;margin:7px 0">&nbsp;</div>'
+    + '<div style="font-size:12px;color:#a9b6d6">' + escapar(FIRMA.linea1) + '</div>'
+    + '<div style="font-size:11px;color:#8794b5;margin-top:3px">' + escapar(FIRMA.linea2) + '</div>'
+    + '</td></tr></table>';
+}
 /** Las ODT de un correo agrupadas por contratista (por nombre; dentro, más días primero y luego N.º). */
 export function porContratista(evaluadas) {
   const m = new Map();
@@ -266,7 +291,7 @@ export function armarCorreo({ umbral, evaluadas, config, corte }) {
   const texto = [saludo, '', ...parrafos.flatMap((p) => [p, '']),
     ...grupos.flatMap((g) => [g.contratista + ' (' + num(g.odts.length) + ' ODT)',
       ...g.odts.map((e) => '  • ' + filaCorreo(umbral, e).map((v, i) => cols[i] + ': ' + v).join(' · ')), '']),
-    pie].join('\n');
+    ...firmaTexto(), '', pie].join('\n');
   const celda = (tag, v, extra = '') => '<' + tag + extra + ' style="padding:6px 8px;border:1px solid #c9d3e3;text-align:left;vertical-align:top">' + escapar(v) + '</' + tag + '>';
   const tabla = (g) => '<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:13px;margin:0 0 16px">'
     + '<caption style="text-align:left;font-weight:bold;padding:0 0 6px">' + escapar(g.contratista + ' (' + num(g.odts.length) + ' ODT)') + '</caption>'
@@ -275,6 +300,7 @@ export function armarCorreo({ umbral, evaluadas, config, corte }) {
   const html = '<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.45;color:#0d1f38">'
     + '<p>' + escapar(saludo) + '</p>' + parrafos.map((p) => '<p>' + escapar(p) + '</p>').join('')
     + grupos.map(tabla).join('')
+    + firmaHtml()
     + '<p style="font-size:12px;color:#4d6485;margin-top:18px">' + escapar(pie) + '</p></div>';
   return { asunto, texto, html };
 }
