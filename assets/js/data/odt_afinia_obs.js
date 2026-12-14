@@ -12,7 +12,11 @@
 //   · leer            la obs y sus puntos (list con limit ≤ 40), DEL SERVIDOR
 //   · previaDelNro    ¿el N.º ya tiene una obs? {obsId, estado, libre} (solo admin; lee el candado)
 //   · registrar       lote: obs + candado del N.º + puntos (solo admin; el AZT, de la lista blanca y habilitado)
-//   · cambiarPunto    lote atado: punto {estado, rev, rastro.<rev>} + obs {resumen.<k>, ultimo}
+//   · cambiarPunto    lote atado: punto {estado, rev, rastro.<rev>} + obs {resumen.<k>, ultimo}; desde el 2026-12-14,
+//                     con el rev que se VIO (opcional): si el punto cambió entretanto (su redacción se corrigió), no
+//                     escribe y pide recargar
+//   · corregirPunto   (2026-12-14) update del punto {texto, rev, rastro.<rev>} con el texto anterior en el rastro
+//                     (solo admin que no es el AZT asignado; punto PENDIENTE). Lo arma data/odt_afinia_obs_redaccion.js
 //   · agregarPunto    lote atado: punto nuevo + obs {resumen.<k>, ultimo} (solo admin)
 //   · resolver        update de la obs {estado:'RESUELTA', rev, resolucion} (solo admin)
 // Las lecturas que DECIDEN van al servidor. Un «sin permiso» se explica releyendo el servidor.
@@ -29,6 +33,9 @@ import { COL, CONFIG_FIRMANTES, esNro } from '../domain/odt_afinia_rutas.js';
 import { ErrorOdt, MENSAJES, errorDesdeFirebase, sesionGlobal, esIdOdt } from './odt_afinia_lotes.js';
 import { COL_OBS, ESTADOS_OBS, TOPES_OBS, esIdPunto } from '../domain/odt_afinia_obs.js';
 import { planRegistro, planCambioPunto, planAgregarPunto, cambiosResolver } from './odt_afinia_obs_lotes.js';
+// 2026-12-14 (corregir la redacción): solo de archivos NUEVOS, que ninguna caché tiene viejos (L-102).
+import { planCorreccionPunto } from './odt_afinia_obs_redaccion.js';
+import { MSG_PUNTO_CAMBIO, esCorreccion } from '../domain/odt_afinia_obs_redaccion.js';
 
 const CDN_FIRESTORE = 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 /** Perfiles de la plataforma (activo, rol): los relee el admin para explicar un «no». */
@@ -318,9 +325,11 @@ export function crearRepositorioObs(opciones = {}) {
      * Subsanar (AZT asignado), verificar o devolver (admin) UN punto.
      * @param {string} obsId @param {string} k  id del punto ('0'..'39')
      * @param {'subsanar'|'verificar'|'devolver'} accion @param {string} nota
+     * @param {number} [revVista]  el rev del punto que se pintó (2026-12-14): si el servidor ya tiene otro (por ejemplo,
+     *   se corrigió su redacción), no se escribe y se pide recargar. Una pantalla vieja no lo manda y todo sigue como antes.
      * @returns {Promise<{estado:'entro', puntoEstado:string}>}
      */
-    async cambiarPunto(obsId, k, accion, nota) {
+    async cambiarPunto(obsId, k, accion, nota, revVista) {
       const s = sesion();
       if (!esIdOdt(obsId) || !esIdPunto(String(k))) throw new ErrorOdt('no_existe', MSG_OBS_NO_EXISTE);
       return op(async () => {
@@ -328,12 +337,50 @@ export function crearRepositorioObs(opciones = {}) {
         // Se decide con lo que hay EN EL SERVIDOR ahora (no con lo que se pintó).
         const obs = await leerObsDoc(F, d, obsId, s);
         const punto = await leerPunto(F, d, obsId, String(k));
+        if (Number.isInteger(revVista) && (Number.isInteger(punto.rev) ? punto.rev : 0) !== revVista) {
+          throw new ErrorOdt('estado', MSG_PUNTO_CAMBIO);
+        }
         const plan = planCambioPunto({ obs, punto, accion, nota, sesion: s, ts: F.serverTimestamp() });
         await escribir(F, d, plan.operaciones, {
-          yaEntro: async () => (await leerPunto(F, d, obsId, String(k))).rev === plan.rev,
+          // Entró si la entrada de ese rev es LA PROPIA (desde el 2026-12-14 otra persona puede ocupar el mismo rev de
+          // un punto PENDIENTE al corregir su redacción; mirar solo el rev daría por hecho el cambio ajeno).
+          yaEntro: async () => {
+            const p = await leerPunto(F, d, obsId, String(k));
+            const e = p.rastro && p.rastro[String(plan.rev)];
+            return !!e && !esCorreccion(e) && !!e.por && e.por.uid === s.uid && e.a === plan.estado;
+          },
           causa: async () => repo.causaRechazoPunto(obsId, String(k), punto.rev)
         });
         return { estado: 'entro', puntoEstado: plan.estado };
+      });
+    },
+
+    /**
+     * Corregir la REDACCIÓN de un punto PENDIENTE (2026-12-14; admin con perfil que no es el AZT asignado).
+     * @param {string} obsId @param {string} k  id del punto ('0'..'39')
+     * @param {{texto:string, nota:string, antes:string, revVista?:number}} c
+     *   texto: el nuevo; nota: el motivo (3-500); antes: el texto que se VIO (la regla exige que sea el vigente);
+     *   revVista: el rev que se vio.
+     * @returns {Promise<{estado:'entro', rev:number, texto:string}>}
+     */
+    async corregirPunto(obsId, k, { texto, nota, antes, revVista } = {}) {
+      const s = exigirAdmin();
+      if (!esIdOdt(obsId) || !esIdPunto(String(k))) throw new ErrorOdt('no_existe', MSG_OBS_NO_EXISTE);
+      return op(async () => {
+        const F = await sdk(); const d = await db();
+        const obs = await leerObsDoc(F, d, obsId, s);
+        const punto = await leerPunto(F, d, obsId, String(k));
+        const plan = planCorreccionPunto({ obs, punto, antes, revVista, texto, nota, sesion: s, ts: F.serverTimestamp() });
+        await escribir(F, d, plan.operaciones, {
+          // Entró si la entrada de ese rev es ESTA corrección (no un «subsanado» del AZT que ocupó el mismo rev).
+          yaEntro: async () => {
+            const p = await leerPunto(F, d, obsId, String(k));
+            const e = p.rastro && p.rastro[String(plan.rev)];
+            return esCorreccion(e) && !!e.por && e.por.uid === s.uid && e.antes === plan.entrada.antes && e.nota === plan.entrada.nota;
+          },
+          causa: async () => repo.causaRechazoPunto(obsId, String(k), punto.rev)
+        });
+        return { estado: 'entro', rev: plan.rev, texto: plan.texto };
       });
     },
 

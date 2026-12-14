@@ -2982,6 +2982,9 @@ service cloud.firestore {
     //         RASTRO (nada se borra): cada cambio AGREGA rastro[rev] = {de, a, nota, por, en} con rev = rev + 1, en el MISMO
     //         documento: la regla ve el antes y el después, así que no hay cambio de estado sin su entrada y ninguna
     //         entrada anterior se cambia ni se quita (MapDiff). Hasta 50 cambios por punto.
+    //         REDACCIÓN (2026-12-14): un admin con perfil que no es el AZT asignado corrige el texto de un punto
+    //         PENDIENTE; el estado no cambia y el texto anterior queda en su entrada del rastro (`antes`). Ver
+    //         odtObsRedaccion.
     //       resumen[k] de la obs y el estado del punto k se mueven en el MISMO lote, atados en las dos direcciones
     //       (el punto exige getAfter(obs).resumen[k] == su estado nuevo; la obs, que resumen[ultimo] == getAfter(punto)).
     //   · odt_afinia_obs_nro/{nro}: candado «un N.º, una obs ABIERTA»: {obsId}; nace con la obs y solo se reasigna si la
@@ -3102,6 +3105,36 @@ service cloud.firestore {
         && n.resolucion.por == odtQuien()
         && n.resolucion.en == request.time;
     }
+    // ── Corregir la REDACCIÓN de un punto (decisión del Ingeniero del 2026-12-14): admin con perfil que NO es el AZT
+    //    asignado (separación de funciones: quien debe corregir no reescribe lo que se le pide), obs ABIERTA DESPUÉS
+    //    del lote (getAfter: un lote que la da por resuelta no corrige de paso un punto) y punto PENDIENTE (en SUBSANADO
+    //    el AZT ya respondió a esa redacción, y la última entrada del rastro debe seguir siendo la suya para la
+    //    separación de funciones de verificar y devolver). Cambian SOLO texto (5-600, distinto del anterior), rev (+1,
+    //    entero, hasta 48: después siempre caben un subsanar y un verificar) y UNA entrada nueva del rastro con 6 campos
+    //    {de, a, nota, por, en, antes}: de == a == 'PENDIENTE', antes == el texto anterior EXACTO, nota (el motivo) 3-500.
+    //    El estado, a quién le toca y la obs no cambian. Nada se borra: el texto anterior queda en el rastro. ──
+    function odtObsRedaccion(id) {
+      let obs = getAfter(odtObsRuta(id)).data;
+      let o = resource.data;
+      let n = request.resource.data;
+      let r = string(n.rev);
+      return hasProfile() && isAdmin()
+        && obs.estado == 'ABIERTA'
+        && !(request.auth.uid in obs.lectores)
+        && o.estado == 'PENDIENTE'
+        && n.diff(o).affectedKeys().hasOnly(['texto', 'rev', 'rastro'])
+        && odtTexto(n.texto, 5, 600) && n.texto.trim().size() >= 5 && n.texto != o.texto
+        && n.rev is int && n.rev == o.rev + 1 && n.rev <= 48
+        && !(r in o.rastro)
+        && n.rastro.diff(o.rastro).affectedKeys().hasOnly([r])
+        // de, a, nota, por, en, antes: todos se leen abajo.
+        && n.rastro[r].size() == 6
+        && n.rastro[r].de == 'PENDIENTE' && n.rastro[r].a == 'PENDIENTE'
+        && n.rastro[r].antes == o.texto
+        && odtTexto(n.rastro[r].nota, 3, 500) && n.rastro[r].nota.trim().size() >= 3
+        && n.rastro[r].por == odtQuien()
+        && n.rastro[r].en == request.time;
+    }
     // Lector de una obs (y de sus puntos): un admin con perfil, o el AZT asignado.
     function odtObsLector(id) {
       return isTeamMember() && hasProfile()
@@ -3120,7 +3153,7 @@ service cloud.firestore {
         allow get: if odtObsLector(id);
         allow list: if request.query.limit <= 40 && odtObsLector(id);
         allow create: if odtObsPuntoNuevo(id, k);
-        allow update: if odtObsSubsanado(id, k) || odtObsRevision(id, k);
+        allow update: if odtObsSubsanado(id, k) || odtObsRevision(id, k) || odtObsRedaccion(id);
         allow delete: if false;
       }
     }

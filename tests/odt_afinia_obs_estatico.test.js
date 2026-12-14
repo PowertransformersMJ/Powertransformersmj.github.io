@@ -25,7 +25,10 @@ const NUEVOS = [
   'assets/js/ui/odt-afinia/subsanar-detalle.js',
   'assets/js/ui/odt-afinia/subsanar-registrar.js',
   // El contador de la pestaña con palabras (2026-11-24): su exportación es nueva, va en un archivo nuevo (L-102 (3)).
-  'assets/js/domain/odt_afinia_obs_contador.js'
+  'assets/js/domain/odt_afinia_obs_contador.js',
+  // Corregir la redacción de un punto (2026-12-14): lo nuevo, en dos archivos nuevos (ver «L-102 (2026-12-14)» abajo).
+  'assets/js/domain/odt_afinia_obs_redaccion.js',
+  'assets/js/data/odt_afinia_obs_redaccion.js'
 ];
 const FUENTE = Object.fromEntries(NUEVOS.map((p) => [p, leer(p)]));
 /**
@@ -97,6 +100,93 @@ describe('L-102: lo nuevo en archivos NUEVOS; a los vecinos de antes, solo lo qu
   });
 });
 
+// ═════════════════════════════════════════════════════════════════════════════
+// L-102 (2026-12-14, «Corregir redacción»): los archivos de «Por subsanar» YA ESTÁN PUBLICADOS. La prueba de arriba se
+// salta los imports entre ellos (todos estaban en NUEVOS el día de su entrega); desde hoy, un navegador puede tener
+// cualquiera de ellos viejo en la caché. Así que lo que piden los dos archivos nuevos y los publicados que cambian en
+// esta entrega se compara con lo que cada vecino publicado EXPORTABA en ca11f65 (la entrega anterior): un nombre que no
+// estaba tumbaría la página a quien tenga el vecino viejo.
+describe('L-102 (2026-12-14): «Corregir redacción» pide a los vecinos publicados solo lo que ya exportaban', () => {
+  const NUEVOS_REDACCION = ['assets/js/domain/odt_afinia_obs_redaccion.js', 'assets/js/data/odt_afinia_obs_redaccion.js'];
+  const CAMBIADOS = [
+    'assets/js/ui/odt-afinia/subsanar-detalle.js',
+    'assets/js/data/odt_afinia_obs.js',
+    'assets/js/domain/odt_afinia_obs_excel.js',
+    'assets/js/domain/odt_afinia_obs_documento.js'
+  ];
+  /** Lo que exportaba cada vecino publicado en ca11f65 (congelado: no se actualiza al agregar exportaciones). */
+  const YA_PUBLICADO = {
+    'assets/js/domain/odt_afinia_obs.js': ['COL_OBS', 'ESTADOS_OBS', 'ESTADOS_PUNTO', 'ETIQUETA_OBS', 'ETIQUETA_PUNTO', 'QUIEN',
+      'ETIQUETA_QUIEN', 'LISTA_PARA_PUBLICAR', 'TOPES_OBS', 'ID_PUNTOS', 'esIdPunto', 'esQuien', 'ACCIONES', 'limpiarTexto', 'leerLinea',
+      'errorTextoPunto', 'parsearPuntos', 'erroresRegistro', 'esAztDe', 'estaAbierta', 'contar', 'listaParaPublicar', 'textoConteo',
+      'pendientesDeMiLado', 'ordenarLista', 'siguienteIdPunto', 'revisarIntegridad', 'rastroOrdenado', 'ultimaEntrada', 'textoCambio',
+      'motivoNoPuede', 'accionesPara', 'errorNota', 'transicionPunto', 'errorResolver'],
+    'assets/js/data/odt_afinia_lotes.js': ['ErrorOdt', 'MENSAJES', 'errorDesdeFirebase', 'esSinPermiso', 'sesionGlobal', 'esIdOdt',
+      'zonasParaGuardar', 'firmanteDesdeHabilitacion', 'documentoHabilitacion', 'planPublicacion', 'planFirma', 'cambiosAnulacion',
+      'documentoDevolucion', 'documentoDescarga'],
+    'assets/js/ui/odt-afinia/comun.js': ['h', 'vaciar', 'fechaHora', 'horaAutenticacion', 'huellaCorta', 'mensajeDe', 'cargarPdfLib',
+      'entregarBlob', 'bloquearCopia', 'aviso'],
+    'assets/js/domain/odt_afinia_rutas.js': ['COL', 'CONFIG_FIRMANTES', 'ESTADOS', 'LISTA_ESTADOS', 'ROLES', 'ETIQUETA_ROL', 'VERSIONES',
+      'COMPOSITOR', 'PROVEEDOR', 'TOPES', 'PDF_LIB', 'esNro', 'esHuella', 'esRol', 'esEstado', 'tieneFormaFechaDMA', 'rutaOdt', 'rutaParte',
+      'rutaActo', 'rutaFirmante', 'rutaNro', 'rutaFirmaPropia', 'rutaConfigFirmantes', 'idDevolucion', 'rutaDevolucion'],
+    'assets/js/data/odt_afinia_obs_lotes.js': ['documentoPunto', 'planRegistro', 'planCambioPunto', 'planAgregarPunto', 'cambiosResolver'],
+    'assets/js/domain/odt_afinia_textos.js': ['TEXTOS_APROBADOS', 'ROTULO_BORRADOR', 'HUECO', 'PLANTILLAS', 'literales', 'textoAcuerdo',
+      'declaracionAzt', 'declaracionResponsable', 'declaracion', 'ZONA_HORARIA', 'fechaBogota', 'esFechaDMA', 'ordenDMA',
+      'errorFechaCierre', 'nombreArchivo'],
+    'assets/js/domain/odt_afinia_obs_documento.js': ['DOCUMENTOS', 'ETIQUETA_DOCUMENTO', 'CATEGORIAS', 'ETIQUETA_CATEGORIA', 'SEPARADOR',
+      'normalizar', 'documentosDelPrefijo', 'documentosDe', 'clasificarPunto']
+  };
+  /** Lo que un archivo pide a un vecino publicado y que ese vecino NO exportaba en ca11f65 (vacío = bien). */
+  function pedidosAPublicados(ruta, texto) {
+    const out = [];
+    for (const [mod, nombres] of importsDe(ruta, texto)) {
+      if (NUEVOS_REDACCION.includes(mod)) continue;
+      const permitidos = YA_PUBLICADO[mod];
+      if (!permitidos) { out.push('vecino no previsto: ' + mod); continue; }
+      for (const n of nombres) if (!permitidos.includes(n)) out.push(n + ' a ' + mod);
+    }
+    return out;
+  }
+  test('los dos archivos nuevos existen y su cabecera dice que son nuevos a propósito', () => {
+    for (const p of NUEVOS_REDACCION) {
+      assert.ok(existsSync(resolve(RAIZ, p)), p);
+      assert.match(leer(p), /Archivo NUEVO a propósito \(L-102\)/, p);
+    }
+  });
+  test('los nuevos y los publicados que cambian piden a sus vecinos publicados solo lo que ya exportaban', () => {
+    for (const p of [...NUEVOS_REDACCION, ...CAMBIADOS]) assert.deepEqual(pedidosAPublicados(p, leer(p)), [], p);
+    // Mutación (L-144): un nombre que el dominio publicado no exportaba SÍ se ve, aunque el archivo esté en NUEVOS de arriba.
+    assert.deepEqual(pedidosAPublicados('assets/js/ui/odt-afinia/subsanar-detalle.js', "import { esCorreccion } from '../../domain/odt_afinia_obs.js';"),
+      ['esCorreccion a assets/js/domain/odt_afinia_obs.js']);
+    assert.deepEqual(pedidosAPublicados('assets/js/data/odt_afinia_obs.js', "import { porDe } from './odt_afinia_obs_lotes.js';"),
+      ['porDe a assets/js/data/odt_afinia_obs_lotes.js']);
+    // Y la prueba de arriba NO lo veía (por eso existe esta): entre archivos de NUEVOS no compara nada.
+    assert.deepEqual(pedidosNuevos('assets/js/ui/odt-afinia/subsanar-detalle.js', "import { esCorreccion } from '../../domain/odt_afinia_obs.js';"), []);
+  });
+  test('lo congelado sigue exportándose (control: nada se retiró en esta entrega, L-116)', async () => {
+    for (const [mod, nombres] of Object.entries(YA_PUBLICADO)) {
+      if (mod.includes('/ui/')) {
+        const t = codigo(leer(mod));
+        for (const n of nombres) assert.match(t, new RegExp('export (const|function|async function) ' + n + '\\b'), mod + ' · ' + n);
+        continue;
+      }
+      const m = await import('../' + mod);
+      for (const n of nombres) assert.ok(n in m, mod + ' · ' + n);
+    }
+  });
+  test('la acción nueva no se colgó de ACCIONES (rompería transicionPunto, errorNota y el contrato de odtObsCambio)', async () => {
+    const { ACCIONES } = await import('../assets/js/domain/odt_afinia_obs.js');
+    assert.deepEqual(Object.keys(ACCIONES).sort(), ['devolver', 'subsanar', 'verificar']);
+  });
+  test('la pantalla pregunta si el repositorio (que pudo quedar viejo) trae corregirPunto, y manda lo que se VIO', () => {
+    const d = codigo(FUENTE['assets/js/ui/odt-afinia/subsanar-detalle.js']);
+    assert.match(d, /if \(typeof repoObs\.corregirPunto !== 'function'\) \{ st\.textContent = t\.recargar; return; \}/);
+    assert.match(d, /repoObs\.corregirPunto\(obs\.id, String\(pt\.id\), \{ texto: taTexto\.value, nota: taNota\.value, antes, revVista \}\)/);
+    assert.match(d, /repoObs\.cambiarPunto\(obs\.id, String\(pt\.id\), accion, ta\.value, Number\.isInteger\(pt\.rev\) \? pt\.rev : 0\)/);
+    assert.match(d, /const err = errorCorreccion\(antes, taTexto\.value, taNota\.value\);\s*if \(err\) \{ st\.textContent = err; return; \}/);
+  });
+});
+
 describe('pasos escondidos de verdad (99 §232.9)', () => {
   const UI = ['assets/js/ui/odt-afinia/subsanar-detalle.js', 'assets/js/ui/odt-afinia/subsanar-registrar.js', 'assets/js/ui/odt-afinia/por-subsanar.js'];
   test('solo se esconden contenedores sin `display` propio (pasoUno, pasoDos, caja, pasoGuardar), nunca un botón', () => {
@@ -124,9 +214,9 @@ describe('pasos escondidos de verdad (99 §232.9)', () => {
   test('«NO repita»: ninguna escritura vuelve a habilitar su botón con un lote pendiente (seguirPendiente en cada una)', () => {
     const d = codigo(FUENTE['assets/js/ui/odt-afinia/subsanar-detalle.js']);
     const r = codigo(FUENTE['assets/js/ui/odt-afinia/subsanar-registrar.js']);
-    assert.equal((d.match(/if \(seguirPendiente\(e, /g) || []).length, 3, 'cambiar punto, agregar punto y dar por resuelta');
+    assert.equal((d.match(/if \(seguirPendiente\(e, /g) || []).length, 4, 'cambiar punto, corregir la redacción, agregar punto y dar por resuelta');
     assert.equal((r.match(/if \(seguirPendiente\(e, /g) || []).length, 1, 'guardar el registro');
-    for (const t of [d, r]) assert.equal((t.match(/repoObs\.(cambiarPunto|agregarPunto|resolver|registrar)\(/g) || []).length, (t.match(/if \(seguirPendiente\(e, /g) || []).length);
+    for (const t of [d, r]) assert.equal((t.match(/repoObs\.(cambiarPunto|corregirPunto|agregarPunto|resolver|registrar)\(/g) || []).length, (t.match(/if \(seguirPendiente\(e, /g) || []).length);
     // Mientras se guarda, el formulario no toca lo que se envía (copia de lo validado).
     assert.match(r, /const envio = listo;/);
     assert.match(r, /await repoObs\.registrar\(envio\)/);

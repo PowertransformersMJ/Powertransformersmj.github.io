@@ -8,6 +8,11 @@
 //   · Administrador, punto SUBSANADO: «Verificar» (nota opcional) o «Devolver» (motivo obligatorio);
 //     quien lo marcó subsanado no lo verifica ni lo devuelve (la regla también lo niega).
 //   · Administrador, ODT ABIERTA: «Agregar punto» y «Dar por resuelta» (con nota y confirmación).
+//   · Administrador que no es el AZT asignado, punto PENDIENTE, ODT ABIERTA (2026-12-14): «Corregir redacción» →
+//     texto (precargado con el actual) y motivo → «Guardar corrección». El texto anterior queda en el rastro; el estado
+//     no cambia. Debajo del texto, «Redacción corregida el …» si alguna vez se corrigió.
+//   · Cada escritura manda lo que se VIO (rev, y el texto en la corrección): si el punto cambió entretanto, se pide
+//     recargar en vez de responder a una redacción que ya no es la vigente.
 // Con todos los puntos verificados: «Lista para publicar» (se publica en «Publicar ODT»: aquí no).
 // «Agregar punto» recibe UN punto a la vez, con el formato de una línea del registro (varias líneas: se pide una).
 // Un cambio que no responde a tiempo («NO repita»): el botón sigue bloqueado y se espera su desenlace
@@ -21,8 +26,12 @@ import { h, vaciar, aviso, mensajeDe, fechaHora } from './comun.js';
 import {
   ESTADOS_PUNTO, ETIQUETA_OBS, ETIQUETA_PUNTO, ETIQUETA_QUIEN, LISTA_PARA_PUBLICAR, TOPES_OBS,
   accionesPara, contar, errorNota, errorResolver, errorTextoPunto, esAztDe, estaAbierta, leerLinea, listaParaPublicar,
-  motivoNoPuede, rastroOrdenado, revisarIntegridad, siguienteIdPunto, textoConteo, textoCambio
+  motivoNoPuede, rastroOrdenado, revisarIntegridad, siguienteIdPunto, textoConteo
 } from '../../domain/odt_afinia_obs.js';
+// 2026-12-14 (corregir la redacción): de un archivo NUEVO, que ninguna caché tiene viejo (L-102).
+import {
+  TEXTOS_CORRECCION, errorCorreccion, motivoNoCorregir, textoRastro, ultimaCorreccion
+} from '../../domain/odt_afinia_obs_redaccion.js';
 
 /** Etiqueta y clase del chip de una obs: «Lista para publicar», «Abierta» o «Resuelta». */
 export function chipObs(o) {
@@ -145,8 +154,14 @@ export async function montarDetalleObs(contenedor, p) {
   function filaPunto(pt) {
     const estado = String(pt.estado || '');
     const rastro = rastroOrdenado(pt);
+    const corregida = ultimaCorreccion(pt);
     const li = h('li', { class: 'odt-obs-punto', dataset: { punto: String(pt.id) } },
       h('p', { class: 'odt-obs-texto' }, h('b', { text: numero(pt) + '. ' }), pt.texto || '—'),
+      corregida ? h('p', {
+        class: 'odt-mini',
+        text: 'Redacción corregida' + (Number.isFinite(corregida.enMs) ? ' el ' + fechaHora(corregida.enMs) : '')
+          + (corregida.por && corregida.por.nombre ? ' por ' + corregida.por.nombre : '') + ' (el texto anterior está en el rastro).'
+      }) : null,
       h('div', { class: 'odt-obs-linea' },
         h('span', { class: 'odt-chip odt-chip--' + estado.toLowerCase(), text: ETIQUETA_PUNTO[estado] || estado || '—' }),
         h('span', { class: 'odt-mini', text: 'Le toca: ' + (ETIQUETA_QUIEN[pt.quien] || '—') })));
@@ -154,8 +169,7 @@ export async function montarDetalleObs(contenedor, p) {
       ? h('details', { class: 'odt-detalles odt-obs-rastro' },
         h('summary', { text: 'Rastro (' + rastro.length + (rastro.length === 1 ? ' cambio)' : ' cambios)') }),
         h('ol', { class: 'odt-obs-rastro-lista' }, rastro.map((e) => h('li', {
-          text: [Number.isFinite(e.enMs) ? fechaHora(e.enMs) : '—', (e.por && e.por.nombre) || '—', textoCambio(e)].join(' · ')
-            + (e.nota ? ' · «' + e.nota + '»' : '')
+          text: [Number.isFinite(e.enMs) ? fechaHora(e.enMs) : '—', (e.por && e.por.nombre) || '—', textoRastro(e)].join(' · ')
         }))))
       : h('p', { class: 'odt-mini', text: 'Sin cambios todavía.' }));
     const acciones = accionesPara(obs, pt, sesion);
@@ -164,7 +178,62 @@ export async function montarDetalleObs(contenedor, p) {
       const no = motivoNoPuede(obs, pt, 'verificar', sesion);
       if (no) li.appendChild(h('p', { class: 'odt-mini', text: no }));
     }
+    if (!motivoNoCorregir(obs, pt, sesion)) {
+      // Un repositorio viejo en la caché del navegador (L-102) no trae corregirPunto: se avisa ANTES de que se escriba nada.
+      li.appendChild(typeof repoObs.corregirPunto === 'function' ? bloqueCorregir(pt) : h('p', { class: 'odt-mini', text: TEXTOS_CORRECCION.recargar }));
+    } else if (sesion.esAdmin && !sesion.legacy && estaAbierta(obs) && estado === ESTADOS_PUNTO.PENDIENTE && esAztDe(obs, sesion.uid)) {
+      // Como en «Verificar»: la separación de funciones se explica, no solo se esconde.
+      li.appendChild(h('p', { class: 'odt-mini', text: motivoNoCorregir(obs, pt, sesion) }));
+    }
     return li;
+  }
+
+  /**
+   * «Corregir redacción» (2026-12-14), en dos pasos: el botón abre la caja con el texto actual precargado y el motivo;
+   * «Guardar corrección» escribe. Va con lo que se VIO (texto y rev): si el punto cambió entretanto, se pide recargar.
+   */
+  function bloqueCorregir(pt) {
+    const t = TEXTOS_CORRECCION;
+    const antes = typeof pt.texto === 'string' ? pt.texto : '';
+    const revVista = Number.isInteger(pt.rev) ? pt.rev : 0;
+    const st = h('p', { class: 'odt-estado', role: 'status', 'aria-live': 'polite' });
+    const idTexto = 'odtObsRedaccion' + pt.id;
+    const idNota = 'odtObsRedaccionNota' + pt.id;
+    const taTexto = h('textarea', { id: idTexto, class: 'odt-campo', rows: 4, maxLength: TOPES_OBS.textoMax + 20 });
+    const taNota = h('textarea', { id: idNota, class: 'odt-campo', rows: 2, maxLength: TOPES_OBS.notaMax });
+    const boton = h('button', { type: 'button', class: 'odt-btn', text: t.boton, dataset: { accion: 'corregir' } });
+    const confirmar = h('button', { type: 'button', class: 'odt-btn odt-btn--primario', text: t.confirmar });
+    const cancelar = h('button', { type: 'button', class: 'odt-btn', text: 'Cancelar' });
+    // Contenedores sin `display` propio (div sin clase, o la caja .odt-confirmar): `hidden` sí los esconde (99 §232.9).
+    const pasoUno = h('div', {}, h('div', { class: 'odt-acciones' }, boton));
+    const caja = h('div', { class: 'odt-confirmar', role: 'group', 'aria-label': t.boton + ' del punto ' + numero(pt), hidden: true },
+      h('div', { class: 'odt-campo-fila' }, h('label', { htmlFor: idTexto, text: t.etiquetaTexto }), taTexto),
+      h('div', { class: 'odt-campo-fila' }, h('label', { htmlFor: idNota, text: t.etiquetaNota }), taNota),
+      h('p', { class: 'odt-parrafo', text: t.linea }),
+      h('div', { class: 'odt-acciones' }, confirmar, cancelar));
+    boton.addEventListener('click', () => { st.textContent = ''; taTexto.value = antes; pasoUno.hidden = true; caja.hidden = false; });
+    cancelar.addEventListener('click', () => { st.textContent = ''; caja.hidden = true; pasoUno.hidden = false; });
+    let ocupado = false;
+    const liberar = () => { ocupado = false; confirmar.disabled = false; cancelar.disabled = false; };
+    confirmar.addEventListener('click', async () => {
+      if (ocupado || caja.hidden) return;
+      // Un repositorio viejo en la caché del navegador (L-102) no trae corregirPunto: se pide recargar.
+      if (typeof repoObs.corregirPunto !== 'function') { st.textContent = t.recargar; return; }
+      const err = errorCorreccion(antes, taTexto.value, taNota.value);
+      if (err) { st.textContent = err; return; }
+      ocupado = true; confirmar.disabled = true; cancelar.disabled = true;
+      try {
+        await repoObs.corregirPunto(obs.id, String(pt.id), { texto: taTexto.value, nota: taNota.value, antes, revVista });
+        await recargar(t.hecho(numero(pt)));
+      } catch (e) {
+        st.textContent = mensajeDe(e);
+        // «NO repita»: «Guardar corrección» y «Cancelar» siguen bloqueados hasta saber el desenlace del lote.
+        if (seguirPendiente(e, () => { if (sigueEn(st, contenedor)) recargar(t.hecho(numero(pt))); },
+          (x) => { st.textContent = mensajeDe(x); liberar(); })) return;
+        liberar();
+      }
+    });
+    return h('div', { class: 'odt-obs-accion' }, pasoUno, caja, st);
   }
 
   /** Los botones del primer paso (en un contenedor sin clase) y una caja de nota por acción. */
@@ -200,7 +269,8 @@ export async function montarDetalleObs(contenedor, p) {
         if (err) { st.textContent = err; return; }
         ocupado = true; confirmar.disabled = true; cancelar.disabled = true;
         try {
-          await repoObs.cambiarPunto(obs.id, String(pt.id), accion, ta.value);
+          // Con el rev que se pintó: si el punto cambió entretanto (su redacción se corrigió), se pide recargar.
+          await repoObs.cambiarPunto(obs.id, String(pt.id), accion, ta.value, Number.isInteger(pt.rev) ? pt.rev : 0);
           await recargar(t.hecho(numero(pt)));
         } catch (e) {
           st.textContent = mensajeDe(e);

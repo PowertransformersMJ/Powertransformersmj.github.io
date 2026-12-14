@@ -26,6 +26,12 @@ const NUEVOS = [
 ];
 const PRUEBAS = ['tests/odt_afinia_obs_documento.test.js', 'tests/odt_afinia_obs_excel.test.js', 'tests/odt_afinia_obs_excel_ui.test.js',
   'tests/odt_afinia_obs_excel_estatico.test.js'];
+/**
+ * Archivos NUEVOS de una entrega POSTERIOR que estos importan (ninguna caché los tiene viejos). Su propia revisión L-102
+ * (y la de lo que estos les piden a los publicados) vive en tests/odt_afinia_obs_estatico.test.js
+ * («L-102 (2026-12-14)»).
+ */
+const NUEVOS_DESPUES = ['assets/js/domain/odt_afinia_obs_redaccion.js'];
 const FUENTE = Object.fromEntries(NUEVOS.map((p) => [p, leer(p)]));
 /** Lo que los archivos nuevos pueden pedir a cada vecino de ANTES (nombres que ya exportaban antes de esta entrega). */
 const YA_EXISTIAN = {
@@ -42,7 +48,7 @@ function importsDe(ruta, texto) {
 function pedidosNuevos(ruta, texto) {
   const out = [];
   for (const [mod, nombres] of importsDe(ruta, texto)) {
-    if (NUEVOS.includes(mod)) continue;
+    if (NUEVOS.includes(mod) || NUEVOS_DESPUES.includes(mod)) continue;
     const permitidos = YA_EXISTIAN[mod];
     if (!permitidos) { out.push('vecino no previsto: ' + mod); continue; }
     for (const n of nombres) if (!permitidos.includes(n)) out.push(n + ' a ' + mod);
