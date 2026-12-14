@@ -39,6 +39,9 @@
 .s27-fnotas { display: grid; gap: .35rem; margin-bottom: .5rem; }
 .s27-fila { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
 .s27-et { min-width: 3.6rem; font-size: .8rem; color: var(--steel); font-weight: 600; }
+.s27-fila-estado { padding-bottom: .4rem; margin-bottom: .2rem; border-bottom: 1px solid rgba(0,0,0,.08); }
+.s27-fila-estado .s27-et { min-width: 7.5rem; }
+.s27-fila-estado .s27-chip b { margin-left: .25rem; font-weight: 700; }
 .s27-chip { font: inherit; font-size: .78rem; padding: .15rem .65rem; border-radius: 999px; border: 1px solid var(--bg-line); background: #fff; color: var(--steel-dark); cursor: pointer; }
 .s27-chip:hover { border-color: var(--steel); }
 .s27-chip.s27-on { background: var(--steel-dark); border-color: var(--steel-dark); color: #fff; }
