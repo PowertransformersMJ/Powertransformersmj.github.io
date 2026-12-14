@@ -49,7 +49,7 @@ const MARCO = `
           <th title="Promedio de TDGC, CO, CO2 y C2H2">DGA</th><th title="0,8 × rigidez + 0,2 × IC">ADFQ</th>
           <th title="Años desde la fabricación hasta el año de corte (placa)">EDAD</th>
           <th title="Furanos (2-FAL): nota del Excel 2026; si hay 2-FAL nuevo, se acumula al del Excel y se califica">FUR</th>
-          <th title="Cargabilidad SCADA, carga del periodo (solo cifra firme)">CRG</th>
+          <th title="Cargabilidad SCADA, carga del periodo (cifra firme, o provisional que el Ingeniero aceptó)">CRG</th>
           <th title="Protecciones y telecontrol: nota «ESTUDIOS PYT» del Excel 2026">PYT</th>
           <th title="Hermeticidad: nota del Excel de hermeticidad del Ingeniero">HER</th>
           <th>Índice de salud</th><th>Observaciones</th>
@@ -59,8 +59,8 @@ const MARCO = `
     </div>
     <p class="s27-ayuda">Índice de salud = 35 % DGA + 30 % EDAD + 15 % ADFQ + 5 % FUR, CRG, PYT y HER; la condición es el índice redondeado
       hacia arriba. Solo se calcula con las 7 variables. CRG en 5 sube la condición a mínimo 4; FUR 4–5 y C2H2 en 5 van como aviso.
-      EDAD: años desde la fabricación (placa) hasta el año de corte. CRG: carga del periodo de Cargabilidad SCADA (solo cifras
-      firmes; las provisionales quedan «sin dato»).</p>
+      EDAD: años desde la fabricación (placa) hasta el año de corte. CRG: carga del periodo de Cargabilidad SCADA (cifras firmes;
+      una provisional queda «sin dato», salvo que el Ingeniero la acepte para ese equipo: entonces se dice debajo).</p>
   </div>`;
 
 /** Monta la sección en `raiz`. */
@@ -106,7 +106,9 @@ export async function montarSalud2027(raiz) {
     const e = equipos.get(String(m.xl_matricula || '').trim());
     if (!e) return '<span class="s27-sin">sin dato</span>';
     if (e.CRG == null) return `<span class="s27-sin" title="${esc(e.crg_motivo)}">sin dato</span><span class="s27-sub">${esc(e.crg_clase)}</span>`;
-    return `${chip(e.CRG)}<span class="s27-sub">${String(e.crg_pct).replace('.', ',')} % · ${esc(String(e.crg_periodo || '').replace('_', ' a '))}</span>`;
+    const acep = String(e.crg_clase || '').startsWith('provisional aceptada')
+      ? `<span class="s27-sub" title="${esc(e.crg_motivo)}">provisional, aceptada por el Ingeniero</span>` : '';
+    return `${chip(e.CRG)}<span class="s27-sub">${String(e.crg_pct).replace('.', ',')} % · ${esc(String(e.crg_periodo || '').replace('_', ' a '))}</span>${acep}`;
   };
   /** Recuadro activo: 'todas' | 'equipo' | 'alerta' | 'obs'. Un clic filtra la tabla; otro clic, o «Ver todas», la devuelve. */
   let vista = 'todas';
