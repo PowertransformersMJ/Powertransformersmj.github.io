@@ -60,9 +60,14 @@ export const ETIQUETA_CATEGORIA = Object.freeze({
 export const SEPARADOR = ' + ';
 
 // ── Texto normalizado: minúsculas, sin tildes, espacios simples ────────────────
-/** «Registro FOTOGRÁFICO,  hoja 2» → «registro fotografico, hoja 2». */
+/**
+ * «Registro FOTOGRÁFICO,  hoja 2» → «registro fotografico, hoja 2».
+ * Desde el 2026-12-14 el punto de un título abreviado antes de un nombre («Ing. », «Sr. », «Dr. »…) se quita: no es fin
+ * de frase, y partía la frase o cortaba el prefijo («Control previo, firma del Ing. …:» salía «Otro»).
+ */
 export function normalizar(t) {
-  return (typeof t === 'string' ? t : '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+  return (typeof t === 'string' ? t : '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
+    .replace(/\b(ing|sr|sra|srta|dr|dra|arq|tec|lic|aux)\.(?= )/g, '$1');
 }
 
 // ── Piezas de las expresiones (sobre el texto normalizado) ─────────────────────

@@ -22,7 +22,7 @@ import assert from 'node:assert/strict';
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
 import {
   doc, setDoc, getDoc, getDocs, deleteDoc, updateDoc, collection, query, where, orderBy, limit, writeBatch,
-  serverTimestamp, arrayUnion
+  serverTimestamp, arrayUnion, deleteField
 } from 'firebase/firestore';
 
 let testEnv;
@@ -399,6 +399,127 @@ describe('RESUELTA — admin con perfil y nota; final: ningún punto ni el resum
     await assertFails(resolver('ob_admin', ID(100), { rev: 2 }));
     // Se sigue leyendo (nada se borra).
     await assertSucceeds(getDoc(doc(plano('ob_azt'), 'odt_afinia_obs', ID(100))));
+  });
+});
+
+// ═════════════════════════════════════════════════════════════════════════════
+// Corregir la REDACCIÓN de un punto (decisión del Ingeniero del 2026-12-14): admin con perfil que NO es el AZT asignado,
+// obs ABIERTA (después del lote), punto PENDIENTE; cambian solo texto, rev (+1, entero, ≤ 48) y UNA entrada del rastro
+// de 6 campos {de, a, nota, por, en, antes} con el texto anterior EXACTO. La obs no se toca. Ids desde ID(130).
+/**
+ * Lo que escribe la página al corregir: UN update del punto {texto, rev, rastro.<rev>}. Cada pieza se puede torcer:
+ * `entrada` pisa campos de la entrada, `sin` quita campos de ella, `punto` agrega campos al update, `rev` fija el rev.
+ */
+async function corregir(uid, id, k, { texto, nota = 'Se corrige la redacción', entrada = {}, sin = [], punto = {}, rev } = {}) {
+  const actual = await leer('odt_afinia_obs/' + id + '/puntos/' + k);
+  const r = rev ?? actual.rev + 1;
+  const e = { de: 'PENDIENTE', a: 'PENDIENTE', nota, por: QUIEN(uid), en: serverTimestamp(), antes: actual.texto, ...entrada };
+  for (const x of sin) delete e[x];
+  return updateDoc(doc(plano(uid), 'odt_afinia_obs', id, 'puntos', k), {
+    texto: texto ?? actual.texto + ' (corregido)', rev: r, ['rastro.' + r]: e, ...punto
+  });
+}
+
+describe('corregir la redacción — admin con perfil que no es el AZT, obs ABIERTA, punto PENDIENTE; el texto anterior queda en el rastro', () => {
+  test('el admin corrige (y otro admin otra vez); el AZT, otro técnico, un visitante, el admin de arranque sin perfil y un anónimo no', async () => {
+    await assertSucceeds(registrar('ob_admin', ID(130), NRO(130)));
+    const antes = (await leer('odt_afinia_obs/' + ID(130) + '/puntos/0')).texto;
+    for (const u of ['ob_azt', 'ob_tercero', 'ob_visit', 'ob_arranque']) await assertFails(corregir(u, ID(130), '0'));
+    await assertFails(updateDoc(doc(anon(), 'odt_afinia_obs', ID(130), 'puntos', '0'), { texto: 'Texto de un anónimo', rev: 1 }));
+    await assertSucceeds(corregir('ob_admin', ID(130), '0', { texto: 'Texto corregido por el admin' }));
+    const p = await leer('odt_afinia_obs/' + ID(130) + '/puntos/0');
+    assert.equal(p.texto, 'Texto corregido por el admin');
+    assert.equal(p.estado, 'PENDIENTE');
+    assert.equal(p.rev, 1);
+    assert.equal(p.rastro['1'].antes, antes);
+    assert.deepEqual(p.rastro['1'].por, QUIEN('ob_admin'));
+    assert.equal((await leer('odt_afinia_obs/' + ID(130))).resumen['0'], 'PENDIENTE', 'la obs no cambia');
+    // Otro admin corrige otra vez: el rastro conserva las dos.
+    await assertSucceeds(corregir('ob_admin2', ID(130), '0', { texto: 'Texto corregido otra vez' }));
+    const p2 = await leer('odt_afinia_obs/' + ID(130) + '/puntos/0');
+    assert.equal(p2.rastro['1'].antes, antes);
+    assert.equal(p2.rastro['2'].antes, 'Texto corregido por el admin');
+  });
+  test('separación de funciones: el admin que además es el AZT asignado no reescribe lo que se le pide; otro admin sí', async () => {
+    await assertSucceeds(registrar('ob_admin', ID(131), NRO(131), { azt: 'ob_admin2' }));
+    await assertFails(corregir('ob_admin2', ID(131), '0', { texto: 'El AZT se reescribe su punto' }));
+    await assertSucceeds(corregir('ob_admin', ID(131), '0', { texto: 'Otro admin corrige el punto' }));
+  });
+  test('forma exacta: ni estado ni a quién le toca; el texto anterior EXACTO; texto distinto y 5-600; motivo 3-500; 6 campos; quién y hora del servidor', async () => {
+    await assertSucceeds(registrar('ob_admin', ID(132), NRO(132)));
+    const c = (op) => corregir('ob_admin', ID(132), '0', op);
+    await assertFails(c({ punto: { estado: 'SUBSANADO' } }));
+    await assertFails(c({ punto: { quien: 'azt' } }));
+    await assertFails(c({ punto: { orden: 5 } }));
+    await assertFails(c({ entrada: { antes: 'Otro texto anterior' } }));
+    await assertFails(c({ texto: 'Punto de prueba número 0' }));          // el mismo texto
+    await assertFails(c({ texto: 'Mal' }));
+    await assertFails(c({ texto: '      ' }));
+    await assertFails(c({ texto: 'x'.repeat(601) }));
+    await assertFails(c({ nota: '' }));
+    await assertFails(c({ nota: 'ab' }));
+    await assertFails(c({ nota: '     ' }));
+    await assertFails(c({ nota: 'm'.repeat(501) }));
+    await assertFails(c({ sin: ['antes'] }));                              // 5 campos: sería un cambio de estado
+    await assertFails(c({ entrada: { extra: 1 } }));                       // 7 campos
+    await assertFails(c({ entrada: { a: 'SUBSANADO' } }));
+    await assertFails(c({ entrada: { de: 'SUBSANADO' } }));
+    await assertFails(c({ entrada: { por: QUIEN('ob_admin2') } }));
+    await assertFails(c({ entrada: { en: new Date(0) } }));
+    await assertFails(c({ rev: 2 }));                                       // saltar el rev
+    await assertFails(c({ rev: 0 }));
+    // Control: 600 caracteres y motivo de 500 pasan.
+    await assertSucceeds(c({ texto: 'x'.repeat(600), nota: 'm'.repeat(500) }));
+    // Nada se reescribe del rastro (con un texto VÁLIDO, para que se niegue por el rastro y no por el largo): tocar la
+    // entrada anterior, borrarla o agregar dos entradas a la vez, junto con la corrección siguiente, se niega.
+    const valido = 'Texto válido distinto';
+    await assertFails(c({ texto: valido, punto: { 'rastro.1.nota': 'Otra cosa' } }));
+    await assertFails(c({ texto: valido, punto: { 'rastro.1': deleteField() } }));
+    await assertFails(c({ texto: valido, punto: { 'rastro.3': { de: 'PENDIENTE', a: 'PENDIENTE', nota: 'De más', por: QUIEN('ob_admin'), en: serverTimestamp(), antes: 'x'.repeat(600) } } }));
+    // Control: la misma corrección, sin tocar lo anterior, pasa.
+    await assertSucceeds(c({ texto: valido }));
+    const p = await leer('odt_afinia_obs/' + ID(132) + '/puntos/0');
+    assert.deepEqual(Object.keys(p.rastro).sort(), ['1', '2']);
+    assert.equal(p.rastro['1'].nota, 'm'.repeat(500));
+  });
+  test('un lote que corrige el punto y da la obs por RESUELTA se niega (la obs se mira DESPUÉS del lote)', async () => {
+    await assertSucceeds(registrar('ob_admin', ID(133), NRO(133)));
+    const actual = await leer('odt_afinia_obs/' + ID(133) + '/puntos/0');
+    const d = plano('ob_admin'); const b = writeBatch(d);
+    b.update(doc(d, 'odt_afinia_obs', ID(133), 'puntos', '0'), {
+      texto: 'Texto corregido de paso', rev: 1,
+      'rastro.1': { de: 'PENDIENTE', a: 'PENDIENTE', nota: 'De paso', por: QUIEN('ob_admin'), en: serverTimestamp(), antes: actual.texto }
+    });
+    b.update(doc(d, 'odt_afinia_obs', ID(133)), { estado: 'RESUELTA', rev: 1, resolucion: { nota: 'La ODT ya no va', por: QUIEN('ob_admin'), en: serverTimestamp() } });
+    await assertFails(b.commit());
+    // Control: cada uno por su lado sí.
+    await assertSucceeds(corregir('ob_admin', ID(133), '0'));
+    await assertSucceeds(resolver('ob_admin', ID(133)));
+    // Y con la obs RESUELTA ya no se corrige nada.
+    await assertFails(corregir('ob_admin', ID(133), '1'));
+  });
+  test('solo en PENDIENTE: SUBSANADO y VERIFICADO no; devuelto (otra vez PENDIENTE) sí; después el AZT subsana y otro admin verifica', async () => {
+    await assertSucceeds(registrar('ob_admin', ID(134), NRO(134)));
+    await assertSucceeds(cambiar('ob_azt', ID(134), '0', 'SUBSANADO'));
+    await assertFails(corregir('ob_admin', ID(134), '0'));                // SUBSANADO
+    await assertSucceeds(cambiar('ob_admin', ID(134), '0', 'PENDIENTE', { nota: 'Falta la foto' }));
+    await assertSucceeds(corregir('ob_admin', ID(134), '0', { texto: 'Falta la foto de la placa del equipo' }));
+    // El AZT subsana sobre la redacción nueva y el admin verifica: la separación de funciones sigue mirando al AZT.
+    await assertSucceeds(cambiar('ob_azt', ID(134), '0', 'SUBSANADO'));
+    await assertSucceeds(cambiar('ob_admin', ID(134), '0', 'VERIFICADO', { nota: '' }));
+    await assertFails(corregir('ob_admin', ID(134), '0'));                // VERIFICADO
+    const p = await leer('odt_afinia_obs/' + ID(134) + '/puntos/0');
+    assert.deepEqual(Object.keys(p.rastro).sort(), ['1', '2', '3', '4', '5']);
+    assert.equal(p.rastro['3'].antes, 'Punto de prueba número 0');
+  });
+  test('tope: la corrección llega hasta el cambio 48 (después caben un subsanar y un verificar); la 49, no', async () => {
+    await assertSucceeds(registrar('ob_admin', ID(135), NRO(135)));
+    await sembrar(async (d) => { await updateDoc(doc(d, 'odt_afinia_obs', ID(135), 'puntos', '0'), { rev: 47 }); });
+    await assertSucceeds(corregir('ob_admin', ID(135), '0', { texto: 'Corrección número 48' }));
+    await assertFails(corregir('ob_admin', ID(135), '0', { texto: 'Corrección número 49' }));
+    // Y el AZT todavía subsana (49) y el admin verifica (50).
+    await assertSucceeds(cambiar('ob_azt', ID(135), '0', 'SUBSANADO'));
+    await assertSucceeds(cambiar('ob_admin', ID(135), '0', 'VERIFICADO', { nota: '' }));
   });
 });
 

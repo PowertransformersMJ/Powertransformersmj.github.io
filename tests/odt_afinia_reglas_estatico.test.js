@@ -481,11 +481,13 @@ describe('«Por subsanar · ODT Afinia»: presupuesto de lecturas (peor caso) y 
   // un cambio de punto = update del punto + update del resumen de la obs; agregar = punto nuevo + resumen; resolver = obs.
   const PUNTOS = Array.from({ length: 40 }, (_, i) => ['odtObsPuntoNuevo(id, k)', { k: `'${i}'` }]);
   const UPDATE_OBS = 'odtObsResumen(id) || odtObsResuelta()';
-  const UPDATE_PUNTO = 'odtObsSubsanado(id, k) || odtObsRevision(id, k)';
+  // 2026-12-14: el update de un punto suma la corrección de su redacción (tercera rama).
+  const UPDATE_PUNTO = 'odtObsSubsanado(id, k) || odtObsRevision(id, k) || odtObsRedaccion(id)';
   const LOTES_OBS = {
     'registrar (obs + candado nuevo + 40 puntos)': [['odtObsNueva(id)'], ['odtObsCandado(nro)'], ...PUNTOS],
     'registrar un N.º cuya obs está RESUELTA (obs + candado reasignado + 40 puntos)': [['odtObsNueva(id)'], ['odtObsCandado(nro) && odtObsCandadoLibre()'], ...PUNTOS],
     'cambiar un punto (punto + resumen de la obs)': [[UPDATE_PUNTO, { k: "'3'" }], [UPDATE_OBS]],
+    'corregir la redacción (solo el punto)': [[UPDATE_PUNTO, { k: "'3'" }]],
     'agregar un punto (punto nuevo + resumen de la obs)': [['odtObsPuntoNuevo(id, k)', { k: "'7'" }], [UPDATE_OBS]],
     'dar por resuelta (update de la obs)': [[UPDATE_OBS]]
   };
@@ -493,13 +495,14 @@ describe('«Por subsanar · ODT Afinia»: presupuesto de lecturas (peor caso) y 
     'registrar (obs + candado nuevo + 40 puntos)': 11,
     'registrar un N.º cuya obs está RESUELTA (obs + candado reasignado + 40 puntos)': 12,
     'cambiar un punto (punto + resumen de la obs)': 6,
+    'corregir la redacción (solo el punto)': 5,
     'agregar un punto (punto nuevo + resumen de la obs)': 5,
     'dar por resuelta (update de la obs)': 4
   };
 
   test('se encontraron el bloque, sus reglas y sus funciones', () => {
     assert.equal(ALLOWS_OBS.length, 15, 'allows: ' + ALLOWS_OBS.map((a) => a.ops).join(' | '));
-    for (const n of ['odtObsNueva', 'odtObsPuntoNuevo', 'odtObsCambio', 'odtObsSubsanado', 'odtObsRevision', 'odtObsResumen', 'odtObsResuelta',
+    for (const n of ['odtObsNueva', 'odtObsPuntoNuevo', 'odtObsCambio', 'odtObsSubsanado', 'odtObsRevision', 'odtObsRedaccion', 'odtObsResumen', 'odtObsResuelta',
       'odtObsLector', 'odtObsCandado', 'odtObsCandadoLibre', 'odtObsRuta', 'odtObsRutaPunto', 'odtObsRutaNro', 'odtObsIdPunto', 'odtObsIds']) assert.ok(FNS.has(n), n);
     // El bloque de la firma ya no incluye este (sus cuentas de arriba no cambian).
     assert.ok(!BLOQUE.includes('odt_afinia_obs'), 'el bloque de la firma terminó donde empieza «Por subsanar»');
@@ -517,6 +520,8 @@ describe('«Por subsanar · ODT Afinia»: presupuesto de lecturas (peor caso) y 
     assert.ok(llamadas('odtObsNueva(id)', FNS).has('get(odtRutaConfig())'), 'registrar lee la lista blanca de AZT');
     assert.equal(cuesta('odtObsPuntoNuevo(id, k)'), 4);
     assert.equal(cuesta(UPDATE_PUNTO), 5);
+    // La corrección de redacción lee lo mismo que subsanar y revisar (el perfil y la obs): no sube el update del punto.
+    assert.equal(cuesta('odtObsRedaccion(id)'), 4);
     assert.equal(cuesta(UPDATE_OBS), 4);
     assert.equal(cuesta('odtObsCandado(nro)'), 5);
     assert.equal(cuesta('odtObsCandado(nro) && odtObsCandadoLibre()'), 6);
@@ -600,12 +605,29 @@ describe('«Por subsanar · ODT Afinia»: presupuesto de lecturas (peor caso) y 
     for (const x of ["o.estado == 'ABIERTA'", "n.diff(o).affectedKeys().hasOnly(['resumen', 'ultimo'])", 'odtObsIdPunto(n.ultimo)',
       'n.resumen.diff(o.resumen).affectedKeys().hasOnly([n.ultimo])', 'n.resumen[n.ultimo] == getAfter(odtObsRutaPunto(id, n.ultimo)).data.estado']) assert.ok(res.includes(norm(x)), x);
   });
+  test('corregir la redacción (2026-12-14): admin con perfil que no es el AZT, obs ABIERTA después del lote, punto PENDIENTE; solo texto, rev y UNA entrada de 6 campos con el texto anterior', () => {
+    const c = cuerpo('odtObsRedaccion');
+    for (const x of ['let obs = getAfter(odtObsRuta(id)).data;', 'hasProfile() && isAdmin()', "obs.estado == 'ABIERTA'",
+      '!(request.auth.uid in obs.lectores)', "o.estado == 'PENDIENTE'", "n.diff(o).affectedKeys().hasOnly(['texto', 'rev', 'rastro'])",
+      'odtTexto(n.texto, 5, 600) && n.texto.trim().size() >= 5 && n.texto != o.texto', 'n.rev is int && n.rev == o.rev + 1 && n.rev <= 48',
+      '!(r in o.rastro)', 'n.rastro.diff(o.rastro).affectedKeys().hasOnly([r])', 'n.rastro[r].size() == 6',
+      "n.rastro[r].de == 'PENDIENTE' && n.rastro[r].a == 'PENDIENTE'", 'n.rastro[r].antes == o.texto',
+      'odtTexto(n.rastro[r].nota, 3, 500) && n.rastro[r].nota.trim().size() >= 3', 'n.rastro[r].por == odtQuien()',
+      'n.rastro[r].en == request.time']) assert.ok(c.includes(norm(x)), x);
+    // get(obs) dejaría pasar un lote que corrige el punto y da la obs por resuelta: solo getAfter.
+    assert.ok(!/\bget\(odtObsRuta/.test(c.replace(/getAfter\(odtObsRuta/g, '')), 'lee la obs con get(): debe ser getAfter()');
+    assert.match(sinComentarios(BLOQUE_OBS), /allow update: if odtObsSubsanado\(id, k\) \|\| odtObsRevision\(id, k\) \|\| odtObsRedaccion\(id\);/);
+    // Mutación (L-144): sin la separación de funciones (el AZT asignado no corrige), la prueba lo ve.
+    const mut = REGLAS.replace('        && !(request.auth.uid in obs.lectores)\n', '');
+    assert.notEqual(mut, REGLAS, 'la mutación no encontró su ancla');
+    assert.ok(!norm(funcionesDe(mut).get('odtObsRedaccion').cuerpo).includes(norm('!(request.auth.uid in obs.lectores)')));
+  });
   test('RESUELTA: admin con perfil, solo desde ABIERTA, con nota 3-500; no tiene salida; candado libre solo con la anterior RESUELTA', () => {
     const r = cuerpo('odtObsResuelta');
     for (const x of ['hasProfile() && isAdmin()', "o.estado == 'ABIERTA'", "n.diff(o).affectedKeys().hasOnly(['estado', 'rev', 'resolucion'])",
       "n.estado == 'RESUELTA' && n.rev == o.rev + 1", 'n.resolucion.size() == 3', 'odtTexto(n.resolucion.nota, 3, 500)',
       'n.resolucion.por == odtQuien()', 'n.resolucion.en == request.time']) assert.ok(r.includes(norm(x)), x);
-    for (const f of ['odtObsResumen', 'odtObsResuelta', 'odtObsSubsanado', 'odtObsRevision', 'odtObsPuntoNuevo']) {
+    for (const f of ['odtObsResumen', 'odtObsResuelta', 'odtObsSubsanado', 'odtObsRevision', 'odtObsRedaccion', 'odtObsPuntoNuevo']) {
       assert.ok(!cuerpo(f).includes(norm("o.estado == 'RESUELTA'")), f + ' parte de RESUELTA');
     }
     assert.ok(cuerpo('odtObsCandadoLibre').includes(norm("get(odtObsRuta(resource.data.obsId)).data.estado == 'RESUELTA'")));

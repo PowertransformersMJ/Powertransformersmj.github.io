@@ -23,6 +23,9 @@
 import { ESTADOS_OBS, ESTADOS_PUNTO, ETIQUETA_OBS, ETIQUETA_QUIEN, rastroOrdenado } from './odt_afinia_obs.js';
 import { ZONA_HORARIA, esFechaDMA, fechaBogota } from './odt_afinia_textos.js';
 import { clasificarPunto, CATEGORIAS } from './odt_afinia_obs_documento.js';
+// 2026-12-14 (corregir la redacción): de un archivo NUEVO, que ninguna caché tiene viejo (L-102). La MISMA función que
+// usa la pantalla para reconocer una corrección en el rastro.
+import { esCorreccion } from './odt_afinia_obs_redaccion.js';
 
 export const NOMBRE_HOJA = Object.freeze({ detalle: 'Detalle', resumen: 'Resumen' });
 /** Formatos de número de Excel (el código del archivo; Excel lo muestra según su idioma). */
@@ -126,19 +129,27 @@ const ordenDe = (p) => (Number.isFinite(p && p.orden) ? p.orden : Number(p && p.
 /**
  * La nota con que el AZT marcó el punto «subsanado» (la última) y su fecha: «Se cambió la foto (15/11/2026 10:30)».
  * Si lo último que pasó fue una DEVOLUCIÓN del administrador, se agrega: «· Devuelto el 16/11/2026 08:00: <motivo>».
+ * Las correcciones de redacción (2026-12-14) no cuentan como «lo último que pasó»; si hubo una DESPUÉS de esa nota, se
+ * agrega «· Redacción del punto corregida después, el …» (la nota respondía al texto anterior, que está en el rastro).
  * null si el punto nunca se marcó subsanado.
  */
 export function notaDelAzt(punto) {
   const rastro = rastroOrdenado(punto);
-  const sub = [...rastro].reverse().find((e) => e.a === ESTADOS_PUNTO.SUBSANADO);
+  const hechos = rastro.filter((e) => !esCorreccion(e));
+  const sub = [...hechos].reverse().find((e) => e.a === ESTADOS_PUNTO.SUBSANADO);
   if (!sub) return null;
   const partes = [];
   const f = textoFechaHora(sub.enMs);
   partes.push(texto(sub.nota) + (f ? ' (' + f + ')' : ''));
-  const ultima = rastro[rastro.length - 1];
+  const ultima = hechos[hechos.length - 1];
   if (ultima && ultima !== sub && ultima.de === ESTADOS_PUNTO.SUBSANADO && ultima.a === ESTADOS_PUNTO.PENDIENTE) {
     const fd = textoFechaHora(ultima.enMs);
     partes.push('Devuelto' + (fd ? ' el ' + fd : '') + (texto(ultima.nota) ? ': ' + ultima.nota : ''));
+  }
+  const corr = rastro.filter((e) => esCorreccion(e) && e.rev > sub.rev).pop();
+  if (corr) {
+    const fc = textoFechaHora(corr.enMs);
+    partes.push('Redacción del punto corregida después' + (fc ? ', el ' + fc : ''));
   }
   return partes.join(' · ').trim() || null;
 }
