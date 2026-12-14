@@ -221,7 +221,7 @@ describe('99 §236: el script de Google (functions/apps-script)', () => {
     assert.match(gs, /ScriptApp\.getIdentityToken\(\)/);
     assert.match(gs, /MailApp\.getRemainingDailyQuota\(\)/);
     assert.match(gs, /name: NOMBRE_REMITENTE/);
-    assert.match(gs, /const NOMBRE_REMITENTE = 'SGM · TRANSPOWER';/);
+    assert.match(gs, /const NOMBRE_REMITENTE = 'Asistente Equipo Transformadores AT';/); // 99 §262
   });
   test('el despliegue de las funciones no sube la carpeta del script', () => {
     const fb = JSON.parse(leer('firebase.json'));

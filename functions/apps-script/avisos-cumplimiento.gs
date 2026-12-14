@@ -20,7 +20,7 @@
 // ══════════════════════════════════════════════════════════════
 
 const URL_FUNCION = 'https://southamerica-east1-lordpowertransformersmj.cloudfunctions.net/avisosCorreoRemitente';
-const NOMBRE_REMITENTE = 'SGM · TRANSPOWER';
+const NOMBRE_REMITENTE = 'Asistente Equipo Transformadores AT';  // 99 §262 (antes «SGM · TRANSPOWER»)
 const FUNCION_DISPARADOR = 'enviarPendientes';
 const CADA_MINUTOS = 10;
 const CLAVE_SIN_REPORTAR = 'sgm_resultados_sin_reportar';
