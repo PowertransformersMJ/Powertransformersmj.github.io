@@ -50,3 +50,8 @@
 .s27-reclas { color: #8a4a00; font-weight: 600; }
 .s27-aviso27 { color: #8a5a00; }
 .s27-indice { min-width: 12rem; }
+
+/* Macroactividades (ADR-268) */
+.s27-macro { min-width: 22rem; max-width: 30rem; font-size: .78rem; }
+.s27-macro-lista { margin: 0; padding-left: 1rem; }
+.s27-macro-lista li { margin: 0 0 .25rem; }
