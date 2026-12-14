@@ -6,7 +6,7 @@ import { collection, getDocs, doc, writeBatch, serverTimestamp }
 import { getDbSafe } from '../../firebase-init.js';
 import {
   COL_MUESTRAS, COL_EQUIPOS, TIPOS, FALTAN, leerCSV, normalizarMuestra, idMuestra, enAlcance, banda, enAlerta, ordenPeorPrimero,
-  variableLoteEquipos, normalizarEquipo, idEquipo, VARIABLES_FILTRO, OPCIONES_NOTA, pasaFiltroNotas, indiceSalud, ETIQUETA_CONDICION
+  variableLoteEquipos, normalizarEquipo, idEquipo, VARIABLES_FILTRO, OPCIONES_NOTA, pasaFiltroNotas, notaFiltro as notaFiltroSalud, indiceSalud, ETIQUETA_CONDICION
 } from '../../domain/salud2027.js';
 
 function esperarSesion(ms = 30000) {
@@ -133,10 +133,18 @@ export async function montarSalud2027(raiz) {
   };
   const boton = (clave, txt, on) =>
     `<button type="button" class="s27-chip${on ? ' s27-on' : ''}" data-s27-filtro="${clave}" aria-pressed="${on}">${txt}</button>`;
+  // Estado de salud (condición del índice, con la corrección de experto): fila propia, con nombre y cuántos equipos tiene.
+  const filaEstado = () => {
+    const n = {};
+    for (const m of muestras) { const k = notaFiltroSalud(notasDe(m).Salud); n[k] = (n[k] || 0) + 1; }
+    return `<div class="s27-fila s27-fila-estado"><span class="s27-et">Estado de salud</span>${OPCIONES_NOTA.map((o) =>
+      boton(`Salud:${o}`, `${o === 'sin' ? 'sin índice' : `${o} · ${ETIQUETA_CONDICION[o]}`} <b>${n[o] || 0}</b>`, filtroNotas.Salud.has(o))).join('')}</div>`;
+  };
   const pintarFiltros = () => {
     q('fnotas').innerHTML =
       `<div class="s27-fila"><span class="s27-et">Tipo</span>${Object.entries(TIPOS).map(([k, v]) => boton(`tipo:${k}`, v, filtroTipo.has(k))).join('')}</div>` +
-      VARIABLES_FILTRO.map((v) => `<div class="s27-fila"><span class="s27-et">${v}</span>${OPCIONES_NOTA.map((o) =>
+      filaEstado() +
+      VARIABLES_FILTRO.filter((v) => v !== 'Salud').map((v) => `<div class="s27-fila"><span class="s27-et">${v}</span>${OPCIONES_NOTA.map((o) =>
         boton(`${v}:${o}`, o === 'sin' ? 'sin dato' : o, filtroNotas[v].has(o))).join('')}</div>`).join('');
   };
   const pintar = () => {
