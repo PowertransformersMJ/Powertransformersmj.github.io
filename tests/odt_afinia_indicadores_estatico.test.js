@@ -225,7 +225,9 @@ describe('pantalla: pasos escondidos de verdad, sin HTML y sin salidas del docum
       const permitidas = ['https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js', 'http://www.w3.org/2000/svg',
         ...(p === 'assets/js/data/odt_afinia_cumplimiento.js' ? ['https://www.gstatic.com/firebasejs/10.14.1/firebase-functions.js'] : []),
         // El emisor de los tokens de identidad de Google (un texto que se compara, no algo que se carga; 99 §236).
-        ...(p === 'assets/js/domain/odt_afinia_cumplimiento_remitente.js' ? ['https://accounts.google.com'] : [])];
+        ...(p === 'assets/js/domain/odt_afinia_cumplimiento_remitente.js' ? ['https://accounts.google.com'] : []),
+        // La imagen de la firma de los correos, en el propio sitio (no es una librería; 99 §261).
+        ...(p === 'assets/js/domain/odt_afinia_cumplimiento_avisos.js' ? ['https://powertransformersmj.github.io/assets/img/icono-correo/transformador-bujes.gif'] : [])];
       for (const u of urls) assert.ok(permitidas.includes(u), p + ': ' + u);
     }
   });

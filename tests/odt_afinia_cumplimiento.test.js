@@ -21,6 +21,7 @@
 //     configuración, tabla por contratista, «Situación» en el de 20, pie con la fecha de Colombia y el responsable.
 // Datos INVENTADOS (personas, contratistas, correos @prueba.test y N.º que empiezan por 9).
 import { test, describe } from 'node:test';
+import { existsSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import * as D from '../assets/js/domain/odt_afinia_indicadores.js';
 import * as C from '../assets/js/domain/odt_afinia_cumplimiento.js';
@@ -404,6 +405,12 @@ describe('los correos: asunto, texto, tabla por contratista y pie', () => {
     const pie = 'Según el informe de Afinia con datos del 21/11/2026 10:00 · Responsable O.D.T.: ' + RESP_A + ' · Mensaje generado por SGM · TRANSPOWER';
     assert.equal(A.pieCorreo(corte), pie, 'la hora de Colombia del corte');
     assert.ok(c.texto.endsWith(pie));
+    // Firma (99 §261): en el HTML con la imagen pública y el texto; en texto plano, sus líneas antes del pie.
+    assert.ok(c.html.includes('src="' + A.FIRMA_IMAGEN_URL + '"') && A.FIRMA_IMAGEN_URL.startsWith('https://powertransformersmj.github.io/'));
+    assert.ok(c.html.includes('EQUIPO TRANSFORMADORES AT') && c.html.includes('>Asistente<'));
+    assert.ok(c.html.indexOf('EQUIPO TRANSFORMADORES AT') < c.html.indexOf('Según el informe de Afinia'), 'la firma va antes del pie');
+    assert.ok(c.texto.includes('Asistente · Equipo Transformadores AT\nSeguimiento de cierre de ODT · SGM · TRANSPOWER'));
+    assert.ok(existsSync('assets/img/icono-correo/transformador-bujes.gif'), 'la imagen de la firma está en el sitio');
     assert.deepEqual(A.columnasCorreo(10), ['N.º ODT', 'Subestación', 'Equipo', 'Contratista', 'Fecha de ejecución', 'Días transcurridos', 'Fecha límite (ejecución + 20 días)']);
     assert.ok(c.html.includes('>Equipo</th>') && c.html.includes('>EQUIPO FICTICIO UNO</td>'), 'la columna «Equipo» en la tabla del HTML');
     const sinEquipo = C.evaluarOdt(o3('90000605', { ejecucion: C.sumarDias(CORTE, -12), equipo: '' }), CORTE);
