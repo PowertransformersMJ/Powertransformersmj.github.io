@@ -31,6 +31,7 @@ import { crearRepositorioMensajes, ErrorChat } from '../assets/js/data/mensajes.
 import { idConversacion, fusionarMensajes, masViejo, vistoPorOtro, archivoAgregadoDespues, idAcuerdo } from '../assets/js/domain/mensajes.js';
 import { ACUERDO_CHAT, TEXTOS_CHAT } from '../assets/js/domain/mensajes_textos.js';
 import { contarPendientes } from '../assets/js/ui/mensajes/aviso-campana.js';
+import { tieneConversacion } from '../assets/js/ui/mensajes/burbuja.js';   // 99 §269: el botón de abajo a la derecha
 import { esRolVisitante } from '../assets/js/domain/acceso_por_rol.js';
 
 const {
@@ -294,6 +295,28 @@ describe('leer: POR EL ID (get) y por miembros con tope (list)', () => {
     const k = await assertSucceeds(contar(otro, 50));
     assert.equal(k.data().count, 1);
     await assertFails(contar(otro, 0));
+  });
+
+  // 99 §269 · el botón de abajo a la derecha pregunta «¿tiene alguna conversación?» con UN conteo (limit 1).
+  const tiene = (u, quien = u, n = 1) => getCountFromServer(query(collection(db(u), 'chat_conv'), where('miembros', 'array-contains', quien), ...(n ? [limit(n)] : [])));
+  test('99 §269 · «¿tiene alguna conversación?» (miembros array-contains uid + limit 1): el miembro sí (1; 0 quien no tiene ninguna); sin limit o las de otro, no', async () => {
+    const otro = pareja(); await sembrarConv('msjAdmin', otro);
+    assert.equal((await assertSucceeds(tiene(otro))).data().count, 1);
+    const nadie = pareja();   // activo y con acuerdo, sin conversaciones
+    assert.equal((await assertSucceeds(tiene(nadie))).data().count, 0);
+    await assertFails(tiene(otro, otro, 0));          // sin limit
+    await assertFails(tiene('msjTec', otro));         // las de otro
+    // La función REAL del botón (burbuja.js) contra las reglas.
+    assert.equal(await tieneConversacion({ uid: otro }, { sdk: FS, db: db(otro) }), true);
+    assert.equal(await tieneConversacion({ uid: nadie }, { sdk: FS, db: db(nadie) }), false);
+  });
+  test('99 §269 · el mismo conteo: visitante, desactivado, admin de arranque sin perfil y anónimo, negado aunque estén en una conversación', async () => {
+    for (const u of ['msjVisit', 'msjInact']) await sembrarConv('msjAdmin', u);
+    await sembrarConv(ARRANQUE, 'msjAzt');
+    await assertSucceeds(tiene('msjAdmin'));          // control: el otro miembro sí
+    for (const u of ['msjVisit', 'msjInact', ARRANQUE]) await assertFails(tiene(u), u);
+    await assertFails(tiene(null, 'msjVisit'));
+    await assert.rejects(tieneConversacion({ uid: 'msjVisit' }, { sdk: FS, db: db('msjVisit') }), (e) => !!e && e.codigo === 'sin_permiso');
   });
 
   test('mensajes: get y list (limit ≤ 50) solo los miembros', async () => {

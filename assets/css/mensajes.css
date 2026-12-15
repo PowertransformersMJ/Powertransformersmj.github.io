@@ -111,6 +111,8 @@
 .msj-acuerdo-texto p { margin: 0 0 8px; overflow-wrap: anywhere; }
 /* El acuerdo que vuelve a pedirse (un envío falló por el acuerdo): al subir a él, no queda bajo la barra fija. */
 .msj-acuerdo-otra-vez { scroll-margin-top: 80px; }
+/* Dentro de la ventana de abajo a la derecha (99 §269) no está la barra fija de 64 px de SGM. */
+.msj-raiz--embebida .msj-acuerdo-otra-vez { scroll-margin-top: 8px; }
 
 /* ── Armazón: lista + conversación ────────────────────────────────────────── */
 .msj-app { display: grid; grid-template-columns: minmax(240px, 320px) minmax(0, 1fr); gap: 16px; align-items: start; }
@@ -302,6 +304,7 @@
 /* ── Avisos de la página (un envío que falló con su conversación cerrada) ─── */
 .msj-avisos-pagina { position: sticky; top: 72px; z-index: 7; display: grid; gap: 6px; }
 .msj-avisos-pagina:not(:empty) { margin: 0 0 10px; }
+.msj-raiz--embebida .msj-avisos-pagina { top: 0; }
 .msj-aviso-pagina { padding: 8px 12px; border-radius: var(--msj-r, 10px); border: 1px solid transparent; box-shadow: var(--msj-sombra); }
 .msj-aviso-pagina--error { background: var(--msj-mal-fondo, #fdecea); color: var(--msj-mal, #b3140e); border-color: #f3b4ae; }
 .msj-aviso-pagina--aviso { background: var(--msj-aviso-fondo, #fff4e0); color: var(--msj-aviso, #7a4200); border-color: #f0c27a; }

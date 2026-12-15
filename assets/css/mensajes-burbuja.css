@@ -1,0 +1,95 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   SGM · TRANSPOWER — MENSAJES · BOTÓN ABAJO A LA DERECHA (99 §269) · prefijo .msj-flot-
+   ---------------------------------------------------------------------------
+   Piel del botón redondo de Mensajes y de su ventana (assets/js/ui/mensajes/burbuja.js,
+   que inyecta esta hoja con <link> y muestra el botón solo cuando la hoja cargó).
+   Archivo NUEVO a propósito (L-102).
+
+   CONVENCIÓN — toda regla vive bajo .msj-flot- o html.msj-flot-activa (OJO: .msj-burbuja
+   ya existe en mensajes.css: son las burbujas de cada mensaje). Nada sobre body, *, ni
+   las clases de AQUA. Usa los TOKENS de aqua-tokens.css con su valor de respaldo.
+
+   CAPAS — botón z 35 y ventana z 38: los dos DEBAJO de toda capa que abre la página
+   (velo y cajón de fichas 40/50, modales 80-9999, menú 190-210, avisos 130-1000): si la
+   página abre un modal, un cajón o un aviso con la ventana abierta, queda ENCIMA de ella
+   y no tapada. Encima del contenido y de las barras fijas (≤ 20). Los mapas (Leaflet
+   pone sus paneles en 400 y sus controles en 1000) se encierran en su propia capa con
+   `isolation` para que no tapen la ventana.
+
+   OCULTAR — lo que burbuja.js esconde con el atributo `hidden` (el botón, su número, la
+   ventana, «Abriendo…», el aviso de fallo y el iframe) NO fija `display` aquí: si lo
+   fijara, ganaría el `display` de la clase y no se escondería. La caja flexible de la
+   ventana es un HIJO (.msj-flot-caja), y el ícono se centra en .msj-flot-cara.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* ── Botón: 56 px, fondo liso --brand-deep (#0051d5: blanco encima ≈ 6,7:1) ── */
+.msj-flot-boton {
+  position: fixed; right: 20px; bottom: 20px; bottom: calc(20px + env(safe-area-inset-bottom, 0px)); z-index: 35;
+  width: 56px; height: 56px; margin: 0; padding: 0; box-sizing: border-box;
+  border: 0; border-radius: 50%; background: var(--brand-deep, #0051d5); color: #fff;
+  box-shadow: 0 6px 18px rgba(0, 40, 90, .28), 0 2px 4px rgba(0, 40, 90, .16);
+  cursor: pointer; text-decoration: none; -webkit-tap-highlight-color: transparent;
+  transition: background-color var(--dur-fast, 180ms) ease, box-shadow var(--dur-fast, 180ms) ease;
+}
+.msj-flot-boton:hover { background: #0046b8; box-shadow: 0 8px 22px rgba(0, 40, 90, .32), 0 2px 6px rgba(0, 40, 90, .18); }
+.msj-flot-boton:focus-visible { outline: 3px solid var(--ink-1, #0d1f38); outline-offset: 3px; }
+/* Celular y tableta: es un enlace a la página completa; a 16 px de los bordes. */
+.msj-flot-boton--pagina { right: 16px; bottom: 16px; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
+.msj-flot-cara { display: grid; place-items: center; width: 100%; height: 100%; border-radius: 50%; }
+.msj-flot-icono { width: 26px; height: 26px; }
+/* El número rojo (#c62828 con borde blanco ≈ 5,6:1): conversaciones con algo sin leer, «50+» como tope. */
+.msj-flot-cuenta {
+  position: absolute; top: -4px; right: -4px; min-width: 22px; height: 22px; padding: 0 6px; box-sizing: border-box;
+  border: 2px solid #fff; border-radius: 11px; background: #c62828; color: #fff;
+  font: 700 12px/18px var(--font-sans, -apple-system, sans-serif); text-align: center; white-space: nowrap;
+}
+
+/* ── Ventana (computador): abajo a la derecha, 380 × 600 como mucho; nunca llega a la barra de 64 px ── */
+.msj-flot-ventana {
+  position: fixed; right: 20px; bottom: 20px; bottom: calc(20px + env(safe-area-inset-bottom, 0px)); z-index: 38;
+  width: 380px; width: min(380px, 100vw - 32px);
+  height: 600px; height: min(600px, 100vh - 104px); height: min(600px, 100dvh - 104px);
+}
+.msj-flot-caja {
+  display: flex; flex-direction: column; width: 100%; height: 100%; box-sizing: border-box; overflow: hidden;
+  background: #fff; border: 1px solid rgba(0, 40, 90, .14); border-radius: var(--r-lg, 20px);
+  box-shadow: var(--sh-xl, 0 30px 70px rgba(0, 40, 90, .18), 0 10px 20px rgba(0, 40, 90, .10));
+}
+.msj-flot-cabecera {
+  display: flex; align-items: center; gap: 4px; flex: 0 0 auto; min-height: 52px; padding: 4px 6px 4px 16px; box-sizing: border-box;
+  border-bottom: 1px solid rgba(0, 40, 90, .12); background: #f7f9fc;
+}
+.msj-flot-titulo { flex: 1 1 auto; min-width: 0; margin: 0; font: 700 17px/1.2 var(--font-sans, -apple-system, sans-serif); color: var(--ink-1, #0d1f38); }
+.msj-flot-titulo:focus { outline: none; }
+.msj-flot-titulo:focus-visible { outline: 3px solid var(--brand-deep, #0051d5); outline-offset: 2px; border-radius: 4px; }
+.msj-flot-completa, .msj-flot-cerrar {
+  display: inline-flex; align-items: center; min-height: 44px; padding: 0 10px; box-sizing: border-box; border-radius: 10px;
+  font: 600 14px/1.2 var(--font-sans, -apple-system, sans-serif); color: var(--brand-deep, #0051d5); white-space: nowrap;
+}
+.msj-flot-completa { text-decoration: underline; text-underline-offset: 2px; }
+.msj-flot-cerrar { margin: 0; border: 1px solid rgba(0, 40, 90, .18); background: #fff; cursor: pointer; }
+.msj-flot-cerrar:hover, .msj-flot-completa:hover { background: rgba(0, 81, 213, .08); }
+.msj-flot-completa:focus-visible, .msj-flot-cerrar:focus-visible, .msj-flot-fallo-enlace:focus-visible {
+  outline: 3px solid var(--brand-deep, #0051d5); outline-offset: 2px;
+}
+.msj-flot-cargando { flex: 0 0 auto; margin: 0; padding: 12px 16px; font: 14px/1.4 var(--font-sans, -apple-system, sans-serif); color: var(--ink-3, #4d6485); }
+.msj-flot-fallo { flex: 1 1 auto; padding: 20px 16px; font: 15px/1.45 var(--font-sans, -apple-system, sans-serif); color: var(--ink-1, #0d1f38); }
+.msj-flot-fallo-texto { margin: 0 0 12px; font-weight: 600; }
+.msj-flot-fallo-enlace { color: var(--brand-deep, #0051d5); font-weight: 600; text-decoration: underline; }
+/* El chat real (dentro del iframe el fondo es transparente: aqua-components.css, body.is-embedded). */
+.msj-flot-marco { flex: 1 1 auto; width: 100%; min-height: 0; margin: 0; border: 0; background: #fff; }
+
+/* ── Con el botón en la página, lo último de ella no queda debajo del botón ── */
+html.msj-flot-activa .app-main { padding-bottom: 104px; }
+
+/* ── Mapas: sus paneles (400) y controles (1000) quedan en su propia capa, debajo de la ventana ── */
+html.msj-flot-activa .leaflet-container { isolation: isolate; }
+
+@media (prefers-reduced-motion: reduce) {
+  .msj-flot-boton { transition: none; }
+}
+
+@media print {
+  .msj-flot-boton, .msj-flot-ventana { display: none !important; }
+  html.msj-flot-activa .app-main { padding-bottom: 0; }
+}

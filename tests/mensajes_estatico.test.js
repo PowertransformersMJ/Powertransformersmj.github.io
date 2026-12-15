@@ -4,8 +4,10 @@
 //   · sin innerHTML ni sus parientes, sin getDownloadURL (L-76), sin window.open, sin confirm()/alert() nativos (L-152),
 //     sin print; createObjectURL en UNA sola función que exige el tipo validado por bytes (comité §266);
 //   · el SDK es el MISMO CDN que firebase-init.js; ninguna escucha sin limit; pagehide/pageshow;
-//   · la página copia la estructura de firma-odt-afinia.html (page-guard, AQUA + mensajes.css?v=266, import() con
-//     try/catch y «Cmd + Shift + R», lucide/aqua/aqua-shell con defer), pasa html-validate y NO está en el menú (fase 2);
+//   · la página copia la estructura de firma-odt-afinia.html (page-guard, AQUA + mensajes.css?v=269, import() con
+//     try/catch y «Cmd + Shift + R», lucide/aqua/aqua-shell con defer), pasa html-validate y, publicada (99 §269), se
+//     entra por el botón de abajo a la derecha (aqua-shell.js carga SOLO ui/mensajes/burbuja.js); dentro de esa
+//     ventana (?embebido=1 en un iframe) va sin cabecera ni franja;
 //   · CSS solo con el prefijo .msj-, la vista del celular cambia con una clase del contenedor (nunca <body>);
 //   · repo público: sin apellidos del equipo, sin correos reales, sin números de 8 a 10 cifras; texto en NFC.
 import { test, describe } from 'node:test';
@@ -60,7 +62,9 @@ const JS = { ...UI, ...DATOS };
 const PAGINA = leer('pages/mensajes.html');
 const CSS = leer('assets/css/mensajes.css');
 const CSS_SIN = CSS.replace(/\/\*[\s\S]*?\*\//g, '');
-const MIS_PRUEBAS = ['tests/mensajes_ui.test.js', 'tests/mensajes_estatico.test.js'];
+// La hoja del botón de abajo a la derecha (99 §269): también entra en las revisiones de L-102 y de repo público.
+const CSS_BURBUJA = leer('assets/css/mensajes-burbuja.css');
+const MIS_PRUEBAS = ['tests/mensajes_ui.test.js', 'tests/mensajes_estatico.test.js', 'tests/mensajes_burbuja.test.js'];
 
 /** Imports estáticos de un texto: [{nombres:[...], desde, todo:boolean}] (también `export … from`). */
 function importsDe(texto) {
@@ -97,20 +101,20 @@ describe('el lector de código (control)', () => {
 });
 
 describe('L-102: archivos NUEVOS y lo que se pide a los publicados', () => {
-  test('están las piezas de la pantalla (app, lista, conversación, adjuntos, nueva, aviso de la campana)', () => {
-    for (const n of ['app.js', 'lista.js', 'conversacion.js', 'adjuntos.js', 'nueva.js', 'aviso-campana.js', 'envios.js']) {
+  test('están las piezas de la pantalla (app, lista, conversación, adjuntos, nueva, aviso de la campana, botón de abajo a la derecha)', () => {
+    for (const n of ['app.js', 'lista.js', 'conversacion.js', 'adjuntos.js', 'nueva.js', 'aviso-campana.js', 'envios.js', 'burbuja.js']) {
       assert.ok(UI[UI_DIR + '/' + n], n);
     }
   });
   test('cada archivo del módulo lo dice en su cabecera: «Archivo NUEVO a propósito (L-102)»', () => {
-    const todos = { ...JS, 'pages/mensajes.html': PAGINA, 'assets/css/mensajes.css': CSS };
+    const todos = { ...JS, 'pages/mensajes.html': PAGINA, 'assets/css/mensajes.css': CSS, 'assets/css/mensajes-burbuja.css': CSS_BURBUJA };
     for (const [n, t] of Object.entries(todos)) {
       assert.ok(t.slice(0, 2500).includes('Archivo NUEVO a propósito (L-102)'), n);
     }
   });
   test('ninguno de esos archivos estaba en el commit de partida (son nuevos de verdad)', (t) => {
     if (enPartida('assets/js/firebase-init.js') === null) { t.skip('sin git o sin el commit de partida'); return; }
-    for (const n of [...Object.keys(JS), 'pages/mensajes.html', 'assets/css/mensajes.css']) assert.equal(enPartida(n), null, n);
+    for (const n of [...Object.keys(JS), 'pages/mensajes.html', 'assets/css/mensajes.css', 'assets/css/mensajes-burbuja.css']) assert.equal(enPartida(n), null, n);
   });
   test('la pantalla solo importa (estático) archivos del propio módulo, y los nombres existen', () => {
     for (const [n, t] of Object.entries(UI)) {
@@ -132,6 +136,7 @@ describe('L-102: archivos NUEVOS y lo que se pide a los publicados', () => {
     }
     assert.ok(exportsDe(leer('assets/js/firebase-init.js')).has('getDbSafe'));
     assert.match(codigo(UI[UI_DIR + '/aviso-campana.js']), /fb\.getDbSafe\(\)/);
+    assert.match(codigo(UI[UI_DIR + '/burbuja.js']), /fb\.getDbSafe\(\)/);
   });
   test('la capa de datos y el dominio piden a los publicados SOLO nombres que ya existían (en b6475a4)', (t) => {
     const esperado = {
@@ -225,6 +230,7 @@ describe('SDK, escuchas y ciclo de vida', () => {
     assert.ok(codigo(DATOS['assets/js/data/mensajes.js']).includes("'" + fs + "'"));
     assert.ok(codigo(DATOS['assets/js/data/mensajes.js']).includes("'" + st + "'"));
     assert.ok(codigo(UI[UI_DIR + '/aviso-campana.js']).includes("'" + fs + "'"));
+    assert.ok(codigo(UI[UI_DIR + '/burbuja.js']).includes("'" + fs + "'"));
   });
   test('ninguna escucha ni conteo sin limit; la pantalla no escucha por su cuenta (todo pasa por el repositorio)', () => {
     /** Cada onSnapshot/getCountFromServer: su consulta (el F.query más cercano antes) lleva F.limit(. */
@@ -242,6 +248,8 @@ describe('SDK, escuchas y ciclo de vida', () => {
     const datos = codigo(DATOS['assets/js/data/mensajes.js']);
     assert.equal((datos.match(/F\.onSnapshot\(/g) || []).length, 2, 'dos escuchas: la lista y los mensajes');
     assert.match(codigo(UI[UI_DIR + '/aviso-campana.js']), /F\.getCountFromServer\(q\)/);
+    // «¿Tiene alguna conversación?» (burbuja.js, 99 §269): conteo con limit 1.
+    assert.match(codigo(UI[UI_DIR + '/burbuja.js']), /F\.where\('miembros', 'array-contains', s\.uid\), F\.limit\(1\)\);[\s\S]*?F\.getCountFromServer\(q\)/);
     for (const [n, t] of Object.entries(UI)) assert.ok(!/onSnapshot/.test(codigo(t)), n + ': escucha directa');
     // Mutación (L-144): una escucha sin limit se ve.
     assert.deepEqual(sinLimite("const q = F.query(F.collection(d, 'x'), F.where('a', '==', 1));\nF.onSnapshot(q, () => {});").length, 1);
@@ -249,7 +257,10 @@ describe('SDK, escuchas y ciclo de vida', () => {
   test('pagehide desuscribe y pageshow con persisted vuelve a suscribir; la vista no toca <body>', () => {
     const app = codigo(UI[UI_DIR + '/app.js']);
     assert.match(app, /addEventListener\('pagehide', \(\) => \{ dejarLista\(\); if \(vista\) vista\.pausar\(\); \}\)/);
-    assert.match(app, /addEventListener\('pageshow', \(e\) => \{ if \(e && e\.persisted\) \{ escucharLista\(\); if \(vista\) vista\.reanudar\(\); \} \}\)/);
+    // 99 §269: con la ventana de abajo a la derecha CERRADA, volver de la caché no vuelve a escuchar (ventanaVisible()
+    // es siempre true fuera de la ventana).
+    assert.match(app, /addEventListener\('pageshow', \(e\) => \{ if \(e && e\.persisted && ventanaVisible\(\)\) \{ escucharLista\(\); if \(vista\) vista\.reanudar\(\); \} \}\)/);
+    assert.match(app, /const ventanaVisible = \(\) => \{\s*if \(!embebida\) return true;/);
     assert.match(app, /ponerClase\(app, 'msj-app--lista', cual === 'lista'\)/);
     assert.match(app, /ponerClase\(app, 'msj-app--conv', cual === 'conv'\)/);
     for (const [n, t] of Object.entries(UI)) assert.ok(!/document\.body\.(classList|className)|body\.classList/.test(codigo(t)), n + ': clase en <body>');
@@ -259,25 +270,34 @@ describe('SDK, escuchas y ciclo de vida', () => {
     assert.ok(!/window\.\w+\s*=|globalThis\.\w+\s*=/.test(script));
     for (const [n, t] of Object.entries(UI)) assert.ok(!/(window|globalThis)\.__\w+\s*=/.test(codigo(t)), n);
   });
-  test('el aviso de la campana NO se cablea en esta fase (aqua-shell.js ni home.html lo cargan)', () => {
-    for (const f of ['assets/js/aqua-shell.js', 'home.html']) {
-      const t = leer(f);
-      assert.ok(!/aviso-campana|pages\/mensajes\.html|ui\/mensajes\//.test(t), f);
-    }
+  test('99 §269: aqua-shell.js carga SOLO ui/mensajes/burbuja.js (dirección absoluta con uAbs, ?v=269, import() con catch); home.html no nombra nada de Mensajes', () => {
+    const shell = codigo(leer('assets/js/aqua-shell.js'));
+    assert.deepEqual([...new Set([...shell.matchAll(/ui\/mensajes\/[\w.-]+/g)].map((m) => m[0]))], ['ui/mensajes/burbuja.js']);
+    assert.match(shell, /const uAbs = \(p\) => new URL\(u\(p\), location\.href\)\.href;/);
+    assert.match(shell, /import\(uAbs\('assets\/js\/ui\/mensajes\/burbuja\.js\?v=269'\)\)\.then\(\(m\) => m\.montarBurbuja\(sess\)\)\.catch\(\(e\) => console\.warn\('\[SGM\] mensajes', e\)\);/);
+    assert.ok(!/aviso-campana|ui\/mensajes\/app\.js|pages\/mensajes\.html/.test(shell), 'ni la campana ni la pantalla ni la página');
+    assert.ok(!/aviso-campana|pages\/mensajes\.html|ui\/mensajes\//.test(leer('home.html')), 'home.html');
+    // Control (L-144): el import() con u() (relativo: se resuelve contra aqua-shell.js) no pasaría.
+    assert.ok(!/import\(uAbs\('assets\/js\/ui\/mensajes\/burbuja\.js\?v=269'\)\)/.test("import(u('assets/js/ui/mensajes/burbuja.js?v=269'))"));
   });
 });
 
 describe('página (molde firma-odt-afinia.html)', () => {
-  test('guard, estilos AQUA y del módulo (con ?v=266), noindex', () => {
+  test('guard, estilos AQUA y del módulo (con ?v=269), noindex', () => {
     assert.match(PAGINA, /<script type="module" src="\.\.\/assets\/js\/auth\/page-guard\.js"><\/script>/);
     for (const css of ['aqua-tokens.css', 'aqua-components.css']) assert.ok(PAGINA.includes('../assets/css/' + css), css);
-    assert.ok(PAGINA.includes('<link rel="stylesheet" href="../assets/css/mensajes.css?v=266"/>'));
+    assert.ok(PAGINA.includes('<link rel="stylesheet" href="../assets/css/mensajes.css?v=269"/>'));
     assert.match(PAGINA, /<meta name="robots" content="noindex, nofollow"\/>/);
   });
   test('el módulo entra por import() dentro de try/catch y, si falla, pide recargar con Cmd + Shift + R', () => {
     const m = /<script type="module">([\s\S]*?)<\/script>/.exec(PAGINA);
     assert.ok(m);
-    assert.match(m[1], /try\s*\{[\s\S]*await import\('\.\.\/assets\/js\/ui\/mensajes\/app\.js'\)[\s\S]*montarMensajes\(raiz, \{ franja: document\.getElementById\('msjFranja'\) \}\)[\s\S]*\}\s*catch\s*\(err\)\s*\{[\s\S]*Cmd \+ Shift \+ R/);
+    assert.match(m[1], /try\s*\{[\s\S]*await import\('\.\.\/assets\/js\/ui\/mensajes\/app\.js\?v=\d+'\)[\s\S]*montarMensajes\(raiz, embebida \? \{ embebida \} : \{ franja: document\.getElementById\('msjFranja'\) \}\)[\s\S]*\}\s*catch\s*\(err\)\s*\{[\s\S]*Cmd \+ Shift \+ R/);
+    // 99 §269: en la ventana de abajo a la derecha (?embebido=1 y SOLO dentro de un iframe) se QUITAN la cabecera y la
+    // franja (`hidden` no basta: su clase fija display) y la raíz lleva msj-raiz--embebida.
+    assert.match(m[1], /const embebida = new URLSearchParams\(location\.search\)\.get\('embebido'\) === '1' && window\.self !== window\.top;/);
+    assert.match(m[1], /if \(embebida\) \{\s*document\.querySelector\('\.page-header'\)\?\.remove\(\);\s*document\.getElementById\('msjFranja'\)\?\.remove\(\);\s*raiz\.classList\.add\('msj-raiz--embebida'\);\s*\}/);
+    assert.ok(m[1].indexOf('if (embebida)') < m[1].indexOf('await import('), 'se quitan ANTES de montar');
     assert.match(m[1], /raiz\.textContent = /, 'el aviso de recarga va con textContent');
   });
   test('franja de estado y raíz .msj-raiz; lucide, aqua y aqua-shell con defer al final', () => {
@@ -290,11 +310,11 @@ describe('página (molde firma-odt-afinia.html)', () => {
     }
     assert.ok(finModulo > 0);
   });
-  test('ESTADO_PAGINA: vista previa (sin menú); «publicado» exigiría los textos aprobados', async () => {
+  test('ESTADO_PAGINA: publicado (99 §269: se entra por el botón de abajo a la derecha, sin franja); exige los textos aprobados', async () => {
     const t = await import('../assets/js/domain/mensajes_textos.js');
     assert.ok(['vista_previa', 'publicado'].includes(t.ESTADO_PAGINA));
     if (t.ESTADO_PAGINA === 'publicado') assert.equal(t.TEXTOS_CHAT_APROBADOS, true, 'publicado exige TEXTOS_CHAT_APROBADOS = true');
-    assert.equal(t.ESTADO_PAGINA, 'vista_previa', 'fase 1: la página va sin menú');
+    assert.equal(t.ESTADO_PAGINA, 'publicado', '99 §269: publicada');
     assert.match(codigo(UI[UI_DIR + '/app.js']), /if \(ESTADO_PAGINA === 'vista_previa'\) \{[\s\S]*?TEXTOS_CHAT\.franjaVistaPrevia/);
     // Mientras no estén aprobados, el acuerdo y el aviso fijo llevan el rótulo de borrador.
     assert.match(codigo(UI[UI_DIR + '/app.js']), /TEXTOS_CHAT_APROBADOS \? null : h\('p', \{ class: 'msj-borrador', text: ROTULO_BORRADOR_CHAT \}\)/);
@@ -475,6 +495,13 @@ describe('CSS (prefijo .msj-, celular, rendimiento)', () => {
       assert.ok(Number.isFinite(z) && barra < z, 'la barra (' + barra + ') debajo de ' + n + ' (' + z + ')');
     }
   });
+  test('99 §269: dentro de la ventana de abajo a la derecha (.msj-raiz--embebida) no está la barra de 64 px: avisos arriba del todo y el acuerdo casi pegado', () => {
+    assert.match(CSS_SIN, /\n\.msj-raiz--embebida \.msj-avisos-pagina \{ top: 0; \}/);
+    assert.match(CSS_SIN, /\n\.msj-raiz--embebida \.msj-acuerdo-otra-vez \{ scroll-margin-top: 8px; \}/);
+    // Y fuera de la ventana sigue lo de siempre (debajo de la barra fija).
+    assert.match(CSS_SIN, /\n\.msj-avisos-pagina \{ position: sticky; top: 72px;/);
+    assert.match(CSS_SIN, /\n\.msj-acuerdo-otra-vez \{ scroll-margin-top: 80px; \}/);
+  });
   test('pantalla-5: en el computador el hilo mide lo que cabe en la ventana (resta lo de arriba y la caja)', () => {
     assert.match(CSS_SIN, /\.msj-hilo \{\s*max-height: max\(220px, min\(62vh, 640px, calc\(100vh - 300px\)\)\);/);
   });
@@ -497,11 +524,19 @@ describe('CSS (prefijo .msj-, celular, rendimiento)', () => {
     for (const c of ['msj-anteriores', 'msj-reintentar', 'msj-confirmar', 'msj-envio', 'msj-elegidos-cuenta', 'msj-ver-elegidos-paso']) assert.ok(escondidas.has(c), 'el lector ve ' + c);
     escondidas.add('msj-vacio');   // vacioHilo.hidden
     for (const c of escondidas) assert.ok(!conDisplay.has(c), c + ' fija display en mensajes.css');
+    // M1 (99 §269): lo mismo con la hoja del botón de abajo a la derecha (fuera de print; display: none sí esconde).
+    const hojaB = CSS_BURBUJA.replace(/\/\*[\s\S]*?\*\//g, '').replace(/@media print \{[\s\S]*?\n\}/, '');
+    const conDisplayB = new Set([...hojaB.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+      .filter((m) => /(^|;|\s)display\s*:(?!\s*none)/.test(m[2])).flatMap((m) => [...m[1].matchAll(/\.([\w-]+)/g)].map((x) => x[1])));
+    assert.ok(conDisplayB.has('msj-flot-caja'), 'control: el lector ve los display de la hoja nueva');
+    const escondidasB = [...escondidas].filter((c) => c.startsWith('msj-flot-')).concat(['msj-flot-boton', 'msj-flot-cargando', 'msj-flot-marco']);
+    for (const c of ['msj-flot-cuenta', 'msj-flot-fallo', 'msj-flot-ventana']) assert.ok(escondidasB.includes(c), 'el lector ve ' + c);
+    for (const c of escondidasB) assert.ok(!conDisplayB.has(c), c + ' fija display en mensajes-burbuja.css');
   });
 });
 
 describe('repo público', () => {
-  const archivos = { ...JS, 'pages/mensajes.html': PAGINA, 'assets/css/mensajes.css': CSS, ...Object.fromEntries(MIS_PRUEBAS.map((p) => [p, leer(p)])) };
+  const archivos = { ...JS, 'pages/mensajes.html': PAGINA, 'assets/css/mensajes.css': CSS, 'assets/css/mensajes-burbuja.css': CSS_BURBUJA, ...Object.fromEntries(MIS_PRUEBAS.map((p) => [p, leer(p)])) };
   test('sin apellidos del equipo (la lista de scripts/guardia-firmas.mjs), ni en comentarios', () => {
     const guardia = leer('scripts/guardia-firmas.mjs');
     const m = /const SOSPECHOSO = \/\(([^)]+)\)\/i;/.exec(guardia);

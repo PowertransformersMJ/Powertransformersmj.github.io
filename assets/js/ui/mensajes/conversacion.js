@@ -85,13 +85,15 @@ export function textoResumen(a) {
  * Monta una conversación en `caja`.
  * @param {HTMLElement} caja
  * @param {{repo:object, conv:object, yo:{uid,nombre}, alVolver?:Function, wakeLock?:object, crearObservador?:Function,
- *   envios?:object, ventana?:object}} op
+ *   envios?:object, ventana?:object, enPausa?:boolean}} op
  *   conv: el objeto de la pantalla (domain normalizarConversacion, con `otro`). wakeLock: navigator.wakeLock
  *   (inyectable). crearObservador(cb): IntersectionObserver (inyectable). envios: la memoria de envíos de esta
  *   conversación (envios.js; app.js la guarda para que sobreviva a cerrar la vista). ventana: window (inyectable).
+ *   enPausa: arranca SIN escuchar ni marcar «Visto» (la ventana de abajo a la derecha está cerrada, 99 §269);
+ *   escucha con reanudar().
  * @returns {{id:string, actualizarConv(c):void, marcar():Promise<void>, pausar():void, reanudar():void, cerrar():void}}
  */
-export function montarConversacion(caja, { repo, conv, yo, alVolver, wakeLock, crearObservador, envios: enviosDados, ventana } = {}) {
+export function montarConversacion(caja, { repo, conv, yo, alVolver, wakeLock, crearObservador, envios: enviosDados, ventana, enPausa = false } = {}) {
   const convId = conv.id;
   const w = ventana || globalThis.window || null;
   let convActual = conv;
@@ -752,7 +754,7 @@ export function montarConversacion(caja, { repo, conv, yo, alVolver, wakeLock, c
   ponerCaja();
   pintarEnvio();
   arrancada = true;
-  suscribir();
+  if (!enPausa) suscribir();   // en pausa: marcar() sale solo (no hay escucha)
   pintar();
   marcar();
 

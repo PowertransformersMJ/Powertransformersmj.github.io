@@ -655,7 +655,7 @@ function archivosDelModulo() {
   for (const dir of ['assets/js/domain', 'assets/js/data', 'assets/js/ui']) {
     for (const n of readdirSync(resolve(RAIZ, dir)).sort()) if (n.startsWith('mensajes')) recorrer(dir + '/' + n);
   }
-  for (const f of ['pages/mensajes.html', 'assets/css/mensajes.css', 'tests-rules/mensajes.rules.test.js']) recorrer(f);
+  for (const f of ['pages/mensajes.html', 'assets/css/mensajes.css', 'assets/css/mensajes-burbuja.css', 'tests-rules/mensajes.rules.test.js']) recorrer(f);
   for (const n of readdirSync(resolve(RAIZ, 'tests')).sort()) if (n.startsWith('mensajes_')) recorrer('tests/' + n);
   return out;
 }
@@ -672,7 +672,8 @@ describe('convenciones-4 · ningún archivo del módulo Mensajes trae CRUDOS U+2
   test('todos los archivos del módulo, escapados', () => {
     const lista = archivosDelModulo();
     for (const f of ['assets/js/domain/mensajes.js', 'assets/js/domain/mensajes_textos.js', 'assets/js/data/mensajes.js', 'pages/mensajes.html',
-      'assets/css/mensajes.css', 'tests/mensajes_dominio.test.js', 'tests/mensajes_dobles.js', 'tests-rules/mensajes.rules.test.js']) {
+      'assets/css/mensajes.css', 'assets/css/mensajes-burbuja.css', 'assets/js/ui/mensajes/burbuja.js', 'tests/mensajes_burbuja.test.js',
+      'tests/mensajes_dominio.test.js', 'tests/mensajes_dobles.js', 'tests-rules/mensajes.rules.test.js']) {
       assert.ok(lista.includes(f), 'la lista no ve ' + f);
     }
     assert.ok(lista.some((f) => f.startsWith('assets/js/ui/mensajes/')), 'la lista no ve la carpeta ui/mensajes');

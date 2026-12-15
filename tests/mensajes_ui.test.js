@@ -227,16 +227,18 @@ function sembrarMensaje(base, i, { de = SESIONES.admin, texto = 'Mensaje ' + i, 
  * posicionCaja: si se da, la ventana falsa trae getComputedStyle y la caja para escribir (.msj-composer) tiene esa
  * `position` ('sticky' = celular, caja fija; 'static' = computador). Sin él, no hay getComputedStyle.
  */
-async function montarApp({ como = 'admin', base = crearFirestoreChat(), alm = crearStorageChat(), acuerdo = true, hash = '', wakeLock = null, crearObservador, repoExtra, envolverRepo, posicionCaja } = {}) {
+async function montarApp({ como = 'admin', base = crearFirestoreChat(), alm = crearStorageChat(), acuerdo = true, hash = '', wakeLock = null, crearObservador, repoExtra, envolverRepo, posicionCaja, embebida, visible } = {}) {
   const s = SESIONES[como];
   if (acuerdo) sembrarAcuerdo(base, s.uid);
   const real = repoDe(base, alm, s, repoExtra);
   const repo = typeof envolverRepo === 'function' ? envolverRepo(real) : real;
   const w = ventanaFalsa(s, hash);
   if (posicionCaja) w.getComputedStyle = (el) => ({ position: String(el.className).split(/\s+/).includes('msj-composer') ? posicionCaja : 'static' });
+  // visible: el <iframe> de la ventana de abajo a la derecha (99 §269) con su data-msj-visible ('1' abierta, '0' cerrada).
+  if (visible !== undefined) w.frameElement = { dataset: { msjVisible: visible } };
   globalThis.window = w;
   const raiz = caja(); const franja = caja();
-  const ctl = await montarMensajes(raiz, { franja, repo, ventana: w, wakeLock, crearObservador });
+  const ctl = await montarMensajes(raiz, embebida ? { embebida, repo, ventana: w, wakeLock, crearObservador } : { franja, repo, ventana: w, wakeLock, crearObservador });
   await esperarAvisos(); await esperarAvisos();
   return { base, alm, repo, raiz, franja, ctl, w, s };
 }
@@ -253,15 +255,16 @@ async function escribirYEnviar(raiz, texto) {
 
 // ═════════════════════════════════════════════════════════════════════════════
 describe('arranque: franja, sesión y acuerdo de uso', () => {
-  test('sin acuerdo: franja «VISTA PREVIA · sin menú», el texto aprobado (sin rótulo de borrador) y «Acepto» en DOS pasos', async () => {
+  test('sin acuerdo: franja vacía (publicada, 99 §269), el texto aprobado (sin rótulo de borrador) y «Acepto» en DOS pasos', async () => {
     const base = crearFirestoreChat(); const alm = crearStorageChat();
     const s = SESIONES.tecnico;
     const repo = repoDe(base, alm, s);
     const w = ventanaFalsa(s); globalThis.window = w;
     const raiz = caja(); const franja = caja();
+    franja.appendChild(document.createTextNode('resto de antes'));
     const p = montarMensajes(raiz, { franja, repo, ventana: w });
     await hasta(() => boton(raiz, TEXTOS_CHAT.acepto));
-    assert.match(franja.textContent, /VISTA PREVIA · sin menú/);
+    assert.equal(franja.textContent, '', 'publicada: sin «VISTA PREVIA · sin menú» (la franja se vacía)');
     assert.match(raiz.textContent, new RegExp(ACUERDO_CHAT.titulo));
     assert.ok(!raiz.textContent.includes(ROTULO_BORRADOR_CHAT), 'el Ingeniero aprobó el acuerdo el 2026-12-14: ya no lleva rótulo de borrador');
     for (const linea of ACUERDO_CHAT.texto.split('\n')) assert.ok(raiz.textContent.includes(linea), 'línea del acuerdo: ' + linea.slice(0, 30));
@@ -942,6 +945,123 @@ describe('ciclo de vida y ancla', () => {
     assert.deepEqual(w.pasos, ['reemplazar'], 'no se empujó: se quita el ancla sin ir atrás');
     assert.equal(w.location.hash, '');
     assert.match(porClase(raiz, 'msj-app')[0].className, /msj-app--lista/);
+    ctl.cerrar();
+  });
+});
+
+describe('embebida: dentro de la ventana de abajo a la derecha (burbuja.js, 99 §269)', () => {
+  test('el ancla #c= siempre REEMPLAZA (el historial de la pestaña es conjunto) y «Volver» también; sin embebida, abrir agrega como siempre', async () => {
+    const base = crearFirestoreChat();
+    sembrarConv(base);
+    const { raiz, ctl, w } = await montarApp({ como: 'tecnico', base, embebida: true, visible: '1' });
+    await hasta(() => porClase(raiz, 'msj-conv-btn').length === 1);
+    w.pasos.length = 0;
+    await porClase(raiz, 'msj-conv-btn')[0].disparar('click');
+    await esperarAvisos();
+    assert.equal(w.location.hash, '#c=' + C, 'por replaceState (el doble deja el «#»)');
+    assert.deepEqual(w.pasos, ['reemplazar'], 'sin entrada nueva en el historial');
+    await boton(raiz, TEXTOS_CHAT.volver).disparar('click');
+    await esperarAvisos();
+    assert.deepEqual(w.pasos, ['reemplazar', 'reemplazar'], '«Volver» reemplaza (no va atrás)');
+    assert.equal(w.location.hash, '');
+    assert.match(porClase(raiz, 'msj-app')[0].className, /msj-app--lista/);
+    revisarVista(raiz);
+    ctl.cerrar();
+    // Control: sin embebida, abrir desde la lista ASIGNA el ancla (una entrada nueva: «atrás» vuelve a la lista).
+    const base2 = crearFirestoreChat();
+    sembrarConv(base2);
+    const r2 = await montarApp({ como: 'tecnico', base: base2 });
+    await hasta(() => porClase(r2.raiz, 'msj-conv-btn').length === 1);
+    r2.w.pasos.length = 0;
+    await porClase(r2.raiz, 'msj-conv-btn')[0].disparar('click');
+    await esperarAvisos();
+    assert.equal(r2.w.location.hash, 'c=' + C, 'asignado directo (sin replaceState)');
+    assert.deepEqual(r2.w.pasos, []);
+    r2.ctl.cerrar();
+  });
+
+  test('A1 · con la ventana CERRADA deja de escuchar (lista y conversación) y lo que llega NO se marca «Visto»; al abrirla vuelve a escuchar y marca', async () => {
+    const base = crearFirestoreChat();
+    sembrarConv(base);
+    sembrarMensaje(base, 1, { de: SESIONES.admin, texto: 'Primero' });
+    const { raiz, ctl, w } = await montarApp({ como: 'tecnico', base, hash: '#c=' + C, embebida: true, visible: '1' });
+    await hasta(() => burbujasDe(raiz).length === 1);
+    await hasta(() => marcasLeido(base).length === 1);   // abierta, con foco y el final a la vista: marca
+    assert.deepEqual(ctl.estado(), { lista: true, conversacion: true, abierta: C });
+    // Se cierra: burbuja.js pone el atributo y DESPUÉS avisa.
+    w.frameElement.dataset.msjVisible = '0';
+    await w.disparar('msj:ventana');
+    assert.deepEqual(ctl.estado(), { lista: false, conversacion: false, abierta: C }, 'como con pagehide');
+    assert.equal(base.oyentesActivos(), 0);
+    sembrarMensaje(base, 2, { de: SESIONES.admin, texto: 'Llega con la ventana cerrada' });
+    await esperarAvisos(); await esperarAvisos();
+    await w.disparar('focus');
+    await document.dispararEn('visibilitychange');
+    await ctl.abrir(C);                                    // tocar la que ya está abierta (marcar) tampoco
+    await esperarAvisos();
+    assert.equal(marcasLeido(base).length, 1, 'cerrada: NO se marca «Visto»');
+    assert.equal(base.leer(RUTA_C).pendientePara, T, 'sigue sin leer para el técnico (el número rojo lo cuenta)');
+    assert.equal(burbujasDe(raiz).length, 1, 'ni se pinta: no escucha');
+    // La página de abajo vuelve de la caché (atrás/adelante) con la ventana cerrada: sigue en pausa.
+    await w.disparar('pageshow', { persisted: true });
+    await esperarAvisos(); await esperarAvisos();
+    assert.deepEqual(ctl.estado(), { lista: false, conversacion: false, abierta: C }, 'pageshow con la ventana cerrada: sigue en pausa');
+    assert.equal(marcasLeido(base).length, 1);
+    // Se abre: vuelve a escuchar, trae el nuevo y lo marca.
+    w.frameElement.dataset.msjVisible = '1';
+    await w.disparar('msj:ventana');
+    await hasta(() => burbujasDe(raiz).length === 2);
+    await hasta(() => marcasLeido(base).length === 2);
+    assert.deepEqual(ctl.estado(), { lista: true, conversacion: true, abierta: C });
+    ctl.cerrar();
+  });
+
+  test('montada con la ventana ya cerrada (el aviso llegó antes que la escucha): queda en pausa al terminar de montar', async () => {
+    const base = crearFirestoreChat();
+    sembrarConv(base);
+    sembrarMensaje(base, 1, { de: SESIONES.admin, texto: 'Hola' });
+    const { ctl, w } = await montarApp({ como: 'tecnico', base, hash: '#c=' + C, embebida: true, visible: '0' });
+    await esperarAvisos(); await esperarAvisos();
+    assert.deepEqual(ctl.estado(), { lista: false, conversacion: false, abierta: C });
+    assert.equal(base.oyentesActivos(), 0);
+    w.frameElement.dataset.msjVisible = '1';
+    await w.disparar('msj:ventana');
+    await hasta(() => base.oyentesActivos() === 2);
+    ctl.cerrar();
+  });
+
+  test('una conversación que TERMINA de abrir con la ventana ya cerrada queda en pausa (sin escuchar ni marcar «Visto»); al abrir la ventana, escucha', async () => {
+    const base = crearFirestoreChat();
+    sembrarConv(base, { pendientePara: T });
+    sembrarMensaje(base, 1, { de: SESIONES.admin, texto: 'Hola' });
+    const { ctl, w } = await montarApp({ como: 'tecnico', base, embebida: true, visible: '1' });
+    await hasta(() => base.oyentesActivos() === 1);          // solo la lista: ninguna conversación abierta
+    // La persona cierra la ventana; la apertura que estaba en camino termina DESPUÉS.
+    w.frameElement.dataset.msjVisible = '0';
+    await w.disparar('msj:ventana');
+    await ctl.abrir(C);
+    await esperarAvisos(); await esperarAvisos();
+    assert.deepEqual(ctl.estado(), { lista: false, conversacion: false, abierta: C }, 'abierta pero en pausa');
+    assert.equal(base.oyentesActivos(), 0, 'sin oyentes escondidos (no cobra lecturas)');
+    assert.equal(marcasLeido(base).length, 0, 'cerrada: NO se marca «Visto»');
+    w.frameElement.dataset.msjVisible = '1';
+    await w.disparar('msj:ventana');
+    await hasta(() => base.oyentesActivos() === 2);
+    assert.deepEqual(ctl.estado(), { lista: true, conversacion: true, abierta: C });
+    ctl.cerrar();
+  });
+
+  test('sin embebida (la página normal) el aviso msj:ventana no hace nada, aunque la página esté dentro de un iframe cualquiera', async () => {
+    const base = crearFirestoreChat();
+    sembrarConv(base);
+    const { ctl, w } = await montarApp({ como: 'tecnico', base, hash: '#c=' + C, visible: '0' });
+    await esperarAvisos();
+    assert.equal(base.oyentesActivos(), 2, 'la lista y la conversación');
+    await w.disparar('msj:ventana');
+    await w.disparar('pagehide');
+    await w.disparar('pageshow', { persisted: true });
+    await esperarAvisos();
+    assert.equal(base.oyentesActivos(), 2, 'como siempre: pageshow vuelve a escuchar');
     ctl.cerrar();
   });
 });

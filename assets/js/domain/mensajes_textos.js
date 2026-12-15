@@ -32,8 +32,11 @@
 // Repo público: aquí no va ningún nombre, correo ni número de una persona real.
 // ══════════════════════════════════════════════════════════════════════════════
 
-/** 'vista_previa' mientras el Ingeniero no dé su «procede»; después, 'publicado' (con la línea del menú). */
-export const ESTADO_PAGINA = 'vista_previa';
+/**
+ * 'vista_previa' mientras el Ingeniero no dé su «procede»; después, 'publicado'. Publicado desde 99 §269: se entra por
+ * el botón de abajo a la derecha de cada página (assets/js/ui/mensajes/burbuja.js), sin franja.
+ */
+export const ESTADO_PAGINA = 'publicado';
 
 /**
  * ¿El Ingeniero ya aprobó el acuerdo y el aviso fijo? SÍ: los aprobó en la vista previa el 2026-12-14
