@@ -106,6 +106,10 @@
   }
 
   const u = (p) => base + p.replace(/^\/+/, '');
+  // Para import() dinámico: en un script clásico, import('x') se resuelve contra la dirección de ESTE archivo
+  // (/assets/js/aqua-shell.js) y no la de la página; con u() solo pedía /assets/assets/js/… (404) y «Cerrar
+  // sesión» no cerraba la sesión (99 §269). uAbs arma la URL absoluta desde la página.
+  const uAbs = (p) => new URL(u(p), location.href).href;
 
   /* ─── Escena de fondo (DOMINANTE: torre + cables + transformador) ── */
   function injectScene() {
@@ -604,11 +608,11 @@
     if (!btn) return;
     btn.addEventListener('click', async () => {
       try {
-        const mod = await import(u('assets/js/admin/admin-auth.js'));
+        const mod = await import(uAbs('assets/js/admin/admin-auth.js'));
         if (mod && mod.logoutAdmin) await mod.logoutAdmin();
       } catch (_) {
         try {
-          const fb = await import(u('assets/js/firebase-init.js'));
+          const fb = await import(uAbs('assets/js/firebase-init.js'));
           const { signOut } = await import('https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js');
           const auth = fb.getAuthSafe?.();
           if (auth) await signOut(auth);
