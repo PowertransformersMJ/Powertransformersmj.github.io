@@ -561,6 +561,19 @@
       document.querySelectorAll('.sb-admin').forEach((el) => el.style.display = 'none');
     }
     if (restringido) aplicarAccesoRestringido(sess.acceso);
+    cargarMensajes(sess);
+  }
+
+  /* ─── Mensajes: botón abajo a la derecha (`99 §269`) ─────────────────────
+     Módulo aparte (L-102), con dirección ABSOLUTA (uAbs: en un script clásico, import('x') se resuelve contra
+     la dirección de ESTE archivo y no la de la página). Si falla, la página sigue igual. Visitantes y la propia
+     página de Mensajes no cargan nada. Quién ve el botón lo decide burbuja.js. */
+  let mensajesCargado = false;
+  function cargarMensajes(sess) {
+    if (mensajesCargado || !sess || (sess.acceso && sess.acceso.restringido)) return;
+    if (/\/pages\/mensajes(\.html)?$/.test(location.pathname)) return;
+    mensajesCargado = true;
+    import(uAbs('assets/js/ui/mensajes/burbuja.js?v=269')).then((m) => m.montarBurbuja(sess)).catch((e) => console.warn('[SGM] mensajes', e));
   }
 
   /* Rol «visitante» (`99 §198`): el menú queda en las páginas que le permite el guardián (la lista

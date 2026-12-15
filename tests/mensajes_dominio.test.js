@@ -434,8 +434,8 @@ describe('textos (borrador del Ingeniero)', () => {
     }
     assert.ok(Object.isFrozen(ACUERDO_CHAT));
   });
-  test('vista previa, borrador marcado, aviso fijo y textos de la pantalla', () => {
-    assert.equal(ESTADO_PAGINA, 'vista_previa');
+  test('publicada (99 §269: se entra por el botón de abajo a la derecha), borrador marcado, aviso fijo y textos de la pantalla', () => {
+    assert.equal(ESTADO_PAGINA, 'publicado');
     assert.equal(TEXTOS_CHAT_APROBADOS, true, 'el Ingeniero aprobó el acuerdo y el aviso fijo el 2026-12-14');
     assert.match(AVISO_FIJO, /no se borra/);
     assert.match(AVISO_FIJO, /cédulas/);

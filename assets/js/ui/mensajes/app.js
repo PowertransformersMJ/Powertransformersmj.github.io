@@ -22,7 +22,8 @@
 // caché de atrás/adelante) las vuelve a abrir (molde ui/mapa/mapa-colombia.js).
 // «Visto»: al volver el foco a la ventana (focus), la pestaña a la vista o al tocar en la lista la conversación
 // que ya está abierta, ella intenta marcar leído (revisa que el final del hilo esté en pantalla).
-// ESTADO_PAGINA = 'vista_previa' (domain/mensajes_textos.js) → franja «VISTA PREVIA · sin menú».
+// ESTADO_PAGINA (domain/mensajes_textos.js): 'vista_previa' → franja «VISTA PREVIA · sin menú»; 'publicado' → vacía.
+// `embebida` (99 §269, ventana de burbuja.js): ancla que reemplaza y, cerrada, sin escuchas (sin «Visto»).
 // No se expone nada en window (ni repositorio ni cuenta).
 // Archivo NUEVO a propósito (L-102).
 // ══════════════════════════════════════════════════════════════════════════════
@@ -131,11 +132,12 @@ function revisarAcuerdo(raiz, repo) {
 
 /**
  * @param {HTMLElement} raiz
- * @param {{franja?:HTMLElement, repo?:object, ventana?:object, wakeLock?:object, crearObservador?:Function}} [op]
+ * @param {{franja?:HTMLElement, embebida?:boolean, repo?:object, ventana?:object, wakeLock?:object, crearObservador?:Function}} [op]
+ *   embebida: dentro de la ventana de abajo a la derecha (pages/mensajes.html?embebido=1 en un iframe, 99 §269).
  *   repo, ventana (window), wakeLock y crearObservador: inyectables (pruebas y vista previa); la página no los pasa.
  * @returns {Promise<{abrir(convId):Promise<void>, volver():void, cerrar():void}|null>}
  */
-export async function montarMensajes(raiz, { franja, repo: repoInyectado, ventana, wakeLock, crearObservador } = {}) {
+export async function montarMensajes(raiz, { franja, embebida = false, repo: repoInyectado, ventana, wakeLock, crearObservador } = {}) {
   const w = ventana || globalThis.window || null;
   vaciar(raiz);
   raiz.appendChild(h('p', { class: 'msj-cargando', text: TEXTOS_APP.verificando }));
@@ -288,7 +290,8 @@ export async function montarMensajes(raiz, { franja, repo: repoInyectado, ventan
     const actual = convDelAncla(l.hash);
     if (actual === id) return;
     const hs = hist();
-    if (actual && hs && typeof hs.replaceState === 'function') { sinFallar(() => hs.replaceState(null, '', sinAncla(l) + '#c=' + id)); return; }
+    // En la ventana (embebida) siempre se reemplaza: el historial de la pestaña es CONJUNTO con el de la página.
+    if ((actual || embebida) && hs && typeof hs.replaceState === 'function') { sinFallar(() => hs.replaceState(null, '', sinAncla(l) + '#c=' + id)); return; }
     sinFallar(() => { l.hash = 'c=' + id; });
     empujada = true;
   }
@@ -354,7 +357,10 @@ export async function montarMensajes(raiz, { franja, repo: repoInyectado, ventan
     vaciar(avisoLista);
     quitarAvisoPagina(convId);
     vista = montarConversacion(colConv, {
-      repo, conv, yo, alVolver: () => volver(), wakeLock, crearObservador, envios: memoriaDe(conv), ventana: w
+      repo, conv, yo, alVolver: () => volver(), wakeLock, crearObservador, envios: memoriaDe(conv), ventana: w,
+      // Terminó de abrir con la ventana ya CERRADA (la red tardó y la persona cerró antes): arranca en pausa, sin
+      // escuchar ni marcar «Visto»; al abrir la ventana, alMostrar() la reanuda.
+      enPausa: embebida && !ventanaVisible()
     });
     ponerAncla(convId);
     repintarLista();
@@ -378,10 +384,21 @@ export async function montarMensajes(raiz, { franja, repo: repoInyectado, ventan
     montarNueva(colConv, { repo, alAbrir: (id, conv) => abrir(id, conv), alCancelar: () => volver() });
   }
 
+  // Ventana de abajo a la derecha (burbuja.js, 99 §269): cerrada = como pagehide; abierta = como pageshow. La fuente
+  // de verdad es el atributo data-msj-visible del iframe (burbuja.js lo pone ANTES de avisar con msj:ventana). Fuera
+  // de la ventana (la página normal) siempre «visible».
+  const ventanaVisible = () => {
+    if (!embebida) return true;
+    try { const f = w && w.frameElement; return !f || !f.dataset || f.dataset.msjVisible !== '0'; } catch (_) { return true; }
+  };
+  const alOcultar = () => { dejarLista(); if (vista) vista.pausar(); };
+  const alMostrar = () => { escucharLista(); if (vista) vista.reanudar(); };
+
   // ── Escuchas, ancla y ciclo de vida de la página ───────────────────────────
   if (w && typeof w.addEventListener === 'function') {
     w.addEventListener('pagehide', () => { dejarLista(); if (vista) vista.pausar(); });
-    w.addEventListener('pageshow', (e) => { if (e && e.persisted) { escucharLista(); if (vista) vista.reanudar(); } });
+    // Volver de la caché con la ventana CERRADA no vuelve a escuchar (si no, podría marcar «Visto» escondida).
+    w.addEventListener('pageshow', (e) => { if (e && e.persisted && ventanaVisible()) { escucharLista(); if (vista) vista.reanudar(); } });
     w.addEventListener('hashchange', () => {
       const l = loc();
       const id = l ? convDelAncla(l.hash) : null;
@@ -392,6 +409,9 @@ export async function montarMensajes(raiz, { franja, repo: repoInyectado, ventan
     // La ventana recupera el foco: la conversación abierta marca leído si el final del hilo se ve.
     w.addEventListener('focus', () => { if (vista) vista.marcar(); });
   }
+  if (embebida && w && typeof w.addEventListener === 'function') {
+    w.addEventListener('msj:ventana', () => (ventanaVisible() ? alMostrar() : alOcultar()));
+  }
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
     document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'hidden' && vista) vista.marcar(); });
   }
@@ -401,6 +421,8 @@ export async function montarMensajes(raiz, { franja, repo: repoInyectado, ventan
   repintarLista();
   const inicial = loc() ? convDelAncla(loc().hash) : null;
   if (inicial) await abrir(inicial);
+  // Si la ventana se cerró antes de terminar de montar (el aviso llegó antes que la escucha), se pausa ahora.
+  if (embebida && !ventanaVisible()) alOcultar();
 
   return {
     abrir: (id) => abrir(id),

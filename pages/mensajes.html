@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="../assets/css/aqua-tokens.css"/>
   <link rel="stylesheet" href="../assets/css/aqua-components.css"/>
-  <link rel="stylesheet" href="../assets/css/mensajes.css?v=266"/>
+  <link rel="stylesheet" href="../assets/css/mensajes.css?v=269"/>
 </head>
 <body class="aqua">
 <main class="app-main page-container">
@@ -28,7 +28,8 @@
     </p>
   </div>
 
-  <!-- Franja de estado: app.js la llena solo en «vista previa»; publicada (en el menú), queda vacía. -->
+  <!-- Franja de estado: app.js la llena solo en «vista previa»; publicada (se entra por el botón de abajo a la
+       derecha, 99 §269), queda vacía. -->
   <div id="msjFranja" class="msj-franja" role="status" aria-live="polite"></div>
 
   <!-- El módulo se monta aquí: todo su marcado vive bajo el prefijo .msj- -->
@@ -41,10 +42,18 @@
   // La sesión la confirma el guard (page-guard.js); app.js espera el evento
   // `sgm:session-ready` antes de leer Firestore (lección ADR-054).
   const raiz = document.getElementById('msjApp');
+  // Dentro de la ventana de abajo a la derecha (burbuja.js, 99 §269): sin cabecera ni franja. Se QUITAN: `hidden` no
+  // basta (aqua-components.css fija display en .page-header y mensajes.css en .msj-franja). Solo dentro de un iframe.
+  const embebida = new URLSearchParams(location.search).get('embebido') === '1' && window.self !== window.top;
+  if (embebida) {
+    document.querySelector('.page-header')?.remove();
+    document.getElementById('msjFranja')?.remove();
+    raiz.classList.add('msj-raiz--embebida');
+  }
   try {
-    const { montarMensajes } = await import('../assets/js/ui/mensajes/app.js');
+    const { montarMensajes } = await import('../assets/js/ui/mensajes/app.js?v=269');
     // Nada queda en window (ni repositorio ni cuenta).
-    await montarMensajes(raiz, { franja: document.getElementById('msjFranja') });
+    await montarMensajes(raiz, embebida ? { embebida } : { franja: document.getElementById('msjFranja') });
   } catch (err) {
     console.error('[mensajes] no se pudo cargar el módulo:', err);
     raiz.textContent = 'No se pudo cargar Mensajes. '
