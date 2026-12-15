@@ -2311,6 +2311,213 @@ service cloud.firestore {
     }
 
     // ══════════════════════════════════════════════════════════════
+    // Mensajes · chat directo de SGM (99 §266, pedido del Ingeniero del 2026-12-14; bloque ADITIVO)
+    // Conversaciones de DOS personas: un administrador con perfil abre la conversación con una persona del equipo (activa
+    // y no visitante) y desde ahí los dos se escriben y se mandan archivos (los archivos van en Storage, ruta
+    // chat/{convId}/{autor}/{msgId}/{archivoId}: aquí solo su descripción). Nadie más la ve, ni otro usuario ni otro
+    // administrador. La pertenencia está en el ID: convId = uidA + '__' + uidB con uidA < uidB (uids alfanuméricos). Por
+    // eso leer se decide por el ID, sin `resource`: un getDoc de una conversación que todavía no existe le responde «no
+    // existe» al miembro y «sin permiso» a cualquier otro; y Storage la comprueba sin leer Firestore.
+    //   · chat_conv/{convId} (8 campos exactos): miembros [uidA, uidB], nombres {uid: nombre} (copia de los perfiles: el
+    //     técnico no lee /usuarios), creadoPor {uid, nombre}, creadoEn, actualizadoEn, ultimo (null | {msgId, por (uid),
+    //     resumen, en}), pendientePara (null | uid de quien tiene algo sin leer), leido ({} | {uid: {msgId, en}}).
+    //       Crear: solo un admin con perfil que es uno de los dos; el otro, con perfil activo y no visitante; nombres y
+    //       creadoPor iguales a los de los perfiles; nace sin mensajes (ultimo y pendientePara null, leido {}) con la
+    //       hora del servidor en creadoEn y actualizadoEn.
+    //       Cambiar al ENVIAR (en el MISMO lote que el mensaje; atados en las dos direcciones): solo actualizadoEn (hora
+    //       del servidor, como mucho un mensaje por segundo en la conversación), ultimo (apunta a un mensaje que NACE en
+    //       ese lote y es de quien envía; resumen '' o el texto EXACTO del mensaje si tiene 140 o menos), pendientePara
+    //       (el otro) y leido (solo la clave propia: el mensaje enviado).
+    //       Cambiar al MARCAR LEÍDO (cualquiera de los dos): solo leido (la clave propia pasa al último mensaje, si no lo
+    //       tenía ya) y pendientePara (null si era quien lee; si no, sin cambio).
+    //       Borrar: nunca.
+    //   · chat_conv/{convId}/mensajes/{msgId} (msgId de 20 alfanuméricos; 4 campos exactos): por {uid, nombre del
+    //     perfil}, en (hora del servidor), texto (0 a 4000), adjuntos (0 a 10 descripciones {id, nombre, tipo, bytes,
+    //     mini}, revisadas UNA POR UNA, sin bucles: las 6 primeras en el mensaje y las 4 últimas en la conversación del
+    //     mismo lote, por el tope de expresiones; ver chatAdjuntos0a5). Texto con algo más que espacios, o al menos un
+    //     adjunto. Lo crea un miembro que ya aceptó el acuerdo VIGENTE (chat_acuerdos/{uid}__{versión vigente}) y SOLO en
+    //     el lote donde la conversación queda con ultimo = este mensaje. Nunca cambia ni se borra («nada se borra»).
+    //   · chat_acuerdos/{uid}__{versión} (3 campos exactos; UN documento POR VERSIÓN): version (la vigente,
+    //     chatAcuerdoVigente), texto (IGUAL, carácter a carácter, al literal vigente chatAcuerdoTexto: el que vio), en. Lo
+    //     crea y lo lee solo su dueño, con perfil activo y no visitante; nadie lo lista, lo cambia ni lo borra. Pasar a v2:
+    //     se cambian chatAcuerdoVigente y chatAcuerdoTexto a la vez que ACUERDO_CHAT (domain/mensajes_textos.js; una
+    //     prueba amarra los dos); quien aceptó v1 CREA {uid}__chat-acuerdo-v2 (el de v1 queda igual): nadie queda atrapado.
+    // Lecturas de documentos (peor caso, por texto): leer 2 (el perfil); crear la conversación 4 (perfil, /admins del
+    // arranque y el perfil del otro); el mensaje 4 y la conversación al enviar 4, el lote 6; aceptar el acuerdo 2. Las
+    // cuenta tests/mensajes_reglas_estatico.test.js; el emulador (tests-rules/mensajes.rules.test.js) mide además el
+    // presupuesto de expresiones con 10 adjuntos al tope. Índices: {miembros CONTAINS, actualizadoEn DESC} (la lista) y
+    // {miembros CONTAINS, pendientePara ASC} (el contador de pendientes).
+    // ══════════════════════════════════════════════════════════════
+    function chatRutaConv(c) { return /databases/$(database)/documents/chat_conv/$(c); }
+    function chatRutaMsg(c, m) { return /databases/$(database)/documents/chat_conv/$(c)/mensajes/$(m); }
+    function chatRutaAcuerdo(id) { return /databases/$(database)/documents/chat_acuerdos/$(id); }
+    // El acuerdo de uso VIGENTE (molde de odtAcuerdo): la versión y el texto EXACTO, con sus saltos de línea escritos '\n'.
+    // Son los de ACUERDO_CHAT en assets/js/domain/mensajes_textos.js: tests/mensajes_reglas_estatico.test.js los amarra
+    // (si cambia uno sin el otro, falla). BORRADOR mientras el Ingeniero no lo apruebe (TEXTOS_CHAT_APROBADOS).
+    function chatAcuerdoVigente() { return 'chat-acuerdo-v1'; }
+    function chatAcuerdoId(u) { return u + '__' + chatAcuerdoVigente(); }
+    function chatAcuerdoTexto() {
+      return 'Mensajes es un canal de SGM para coordinar el trabajo del contrato de mantenimiento de transformadores de potencia con AFINIA. Al pulsar «Acepto», usted declara que entiende y acepta lo siguiente:\n'
+        + '1. Quién ve los mensajes: cada conversación es entre dos personas. Solo esas dos personas ven lo que se escribe y se envía en ella; ningún otro usuario ni administrador de SGM puede verlo. Solo el responsable técnico de la plataforma puede entrar a la base de datos, para soporte o para retirar algo enviado por error.\n'
+        + '2. Qué se guarda: los mensajes, fotos, videos y archivos que se envían, con la fecha, la hora y quién los envió, y cuándo cada persona leyó la conversación por última vez («Visto»).\n'
+        + '3. Lo enviado no se borra ni se edita.\n'
+        + '4. No envíe cédulas, datos de salud ni fotos de personas, salvo que hagan falta para el trabajo y la persona lo haya autorizado.\n'
+        + '5. Las fotos se envían sin la ubicación GPS, salvo que usted elija «Enviar fotos como archivo original» o que el navegador no pueda abrir la foto para limpiarla (por ejemplo, una foto HEIC del iPhone en Chrome): en esos casos va el archivo original, que puede llevar la ubicación. Los videos pueden llevar el lugar donde se grabaron.\n'
+        + '6. Si envió algo por error, escriba al administrador de SGM para pedir que se retire.';
+    }
+    // Perfil activo y no visitante (exists + get del MISMO usuarios/{uid}).
+    function chatPerfil() {
+      return hasProfile() && profile().activo == true && !esRolVisitante(profile().get('rol', ''));
+    }
+    function chatIdConv(c) { return c.matches('^[A-Za-z0-9]{1,128}__[A-Za-z0-9]{1,128}$'); }
+    function chatIdMsg(m) { return m is string && m.matches('^[A-Za-z0-9]{20}$'); }
+    // Miembro POR EL ID (sin leer la conversación): sirve aunque la conversación todavía no exista.
+    function chatMiembro(c) { return chatPerfil() && chatIdConv(c) && request.auth.uid in c.split('__'); }
+    function chatOtroDe(c) {
+      let m = c.split('__');
+      return m[0] == request.auth.uid ? m[1] : m[0];
+    }
+    function chatYo() { return {'uid': request.auth.uid, 'nombre': profile().get('nombre', '')}; }
+    // El otro miembro, al crear: perfil activo y no visitante, y su nombre tal cual el de su perfil.
+    function chatOtroValido(uid, nombre) {
+      let u = get(/databases/$(database)/documents/usuarios/$(uid)).data;
+      return u.get('activo', false) == true && !esRolVisitante(u.get('rol', '')) && nombre == u.get('nombre', '');
+    }
+
+    // ── Crear la conversación: solo un admin con perfil que es uno de los dos ──
+    function chatConvNueva(c) {
+      let d = request.resource.data;
+      let m = c.split('__');
+      let o = chatOtroDe(c);
+      return hasProfile() && isAdmin() && chatIdConv(c) && m[0] < m[1] && request.auth.uid in m
+        && d.size() == 8
+        && d.keys().hasAll(['miembros', 'nombres', 'creadoPor', 'creadoEn', 'actualizadoEn', 'ultimo', 'pendientePara', 'leido'])
+        && d.miembros == m
+        && d.nombres is map && d.nombres.size() == 2 && d.nombres.keys().hasAll(m)
+        && d.nombres[request.auth.uid] == profile().get('nombre', '')
+        && chatOtroValido(o, d.nombres[o])
+        && d.creadoPor == chatYo()
+        && d.creadoEn == request.time && d.actualizadoEn == request.time
+        && d.ultimo == null && d.pendientePara == null && d.leido == {};
+    }
+
+    // ── Un adjunto: 5 campos exactos (un campo que falte o de otro tipo es un error de evaluación: niega). id: 20
+    //    alfanuméricos (con él la página arma la ruta de Storage). nombre: 1 a 180 sin caracteres de control, sin los
+    //    que cambian la dirección del texto (U+200E, U+200F, U+202A a U+202E, U+2066 a U+2069: disfrazan la extensión) y
+    //    sin barras. tipo: el mime DECLARADO (solo informativo: la página decide por los bytes), ASCII imprimible, 0 a
+    //    100. bytes: entero de 1 a 100 MiB. mini: sí/no (si hay miniatura JPEG en Storage). ──
+    function chatAdj(l, k) {
+      let x = l[k];
+      return x.size() == 5
+        && x.id.matches('^[A-Za-z0-9]{20}$')
+        && x.nombre.matches('^[^\\p{Cc}\\x{200E}\\x{200F}\\x{202A}-\\x{202E}\\x{2066}-\\x{2069}/\\\\]{1,180}$')
+        && x.tipo.matches('^[ -~]{0,100}$')
+        && x.bytes is int && x.bytes >= 1 && x.bytes <= 100 * 1024 * 1024
+        && x.mini is bool;
+    }
+    // Los 10 posibles, UNO POR UNO (desenrollado: las reglas no tienen bucles). Revisar los 10 en el mismo documento
+    // pasa el tope de 1000 expresiones (medido: con 10 adjuntos al tope quedaba 24 % libre y se exige 30 %). Cada
+    // documento de un lote tiene su propio tope, así que se reparten: el MENSAJE revisa los 6 primeros (0 a 5) y la
+    // CONVERSACIÓN, al enviar, los 4 últimos (6 a 9) sobre getAfter del mensaje, que ya lee (sin lecturas de más). Como
+    // el mensaje solo nace en el lote que actualiza la conversación así (atados), ninguno de los 10 se salta.
+    function chatAdjuntos0a5(l) {
+      return l is list && l.size() <= 10
+        && (l.size() < 1 || chatAdj(l, 0)) && (l.size() < 2 || chatAdj(l, 1))
+        && (l.size() < 3 || chatAdj(l, 2)) && (l.size() < 4 || chatAdj(l, 3))
+        && (l.size() < 5 || chatAdj(l, 4)) && (l.size() < 6 || chatAdj(l, 5));
+    }
+    function chatAdjuntos6a9(l) {
+      return (l.size() < 7 || chatAdj(l, 6)) && (l.size() < 8 || chatAdj(l, 7))
+        && (l.size() < 9 || chatAdj(l, 8)) && (l.size() < 10 || chatAdj(l, 9));
+    }
+
+    // ── Enviar (a): la conversación sigue al mensaje que nace en el MISMO lote (freno de 1 s por conversación) ──
+    function chatConvEnvio(c) {
+      let o = resource.data;
+      let n = request.resource.data;
+      let u = n.ultimo;
+      let yo = request.auth.uid;
+      return chatMiembro(c)
+        && n.diff(o).affectedKeys().hasOnly(['actualizadoEn', 'ultimo', 'pendientePara', 'leido'])
+        && n.actualizadoEn == request.time
+        && request.time > o.actualizadoEn + duration.value(1, 's')
+        && u is map && u.size() == 4 && u.keys().hasAll(['msgId', 'por', 'resumen', 'en'])
+        && chatIdMsg(u.msgId) && u.por == yo && u.en == request.time
+        && !exists(chatRutaMsg(c, u.msgId))
+        && getAfter(chatRutaMsg(c, u.msgId)).data.por.uid == yo
+        && chatAdjuntos6a9(getAfter(chatRutaMsg(c, u.msgId)).data.adjuntos)
+        && (u.resumen == '' || (u.resumen == getAfter(chatRutaMsg(c, u.msgId)).data.texto
+                                && getAfter(chatRutaMsg(c, u.msgId)).data.texto.size() <= 140))
+        && n.pendientePara == chatOtroDe(c)
+        && n.leido.diff(o.leido).affectedKeys().hasOnly([yo])
+        && n.leido[yo] == {'msgId': u.msgId, 'en': request.time};
+    }
+
+    // ── Marcar leído (b): solo la clave propia de leido (al último mensaje, si no lo tenía) y pendientePara ──
+    function chatConvLeido(c) {
+      let o = resource.data;
+      let n = request.resource.data;
+      let yo = request.auth.uid;
+      return chatMiembro(c)
+        && n.diff(o).affectedKeys().hasOnly(['leido', 'pendientePara'])
+        && o.ultimo != null
+        && (!(yo in o.leido) || o.leido[yo].msgId != o.ultimo.msgId)
+        && n.leido.diff(o.leido).affectedKeys().hasOnly([yo])
+        && n.leido[yo] == {'msgId': o.ultimo.msgId, 'en': request.time}
+        && n.pendientePara == (o.pendientePara == yo ? null : o.pendientePara);
+    }
+
+    // ── Un mensaje: un miembro con el acuerdo aceptado, y SOLO en el lote que deja la conversación apuntándole ──
+    function chatMensajeNuevo(c, m) {
+      let d = request.resource.data;
+      let u = getAfter(chatRutaConv(c)).data.ultimo;
+      return chatMiembro(c) && chatIdMsg(m)
+        && exists(chatRutaAcuerdo(chatAcuerdoId(request.auth.uid)))
+        && d.size() == 4 && d.keys().hasAll(['por', 'en', 'texto', 'adjuntos'])
+        && d.por == chatYo() && d.en == request.time
+        && d.texto is string && d.texto.size() <= 4000
+        && chatAdjuntos0a5(d.adjuntos)
+        && (d.texto.trim().size() > 0 || d.adjuntos.size() > 0)
+        && u.msgId == m && u.en == request.time;
+    }
+
+    // ── El acuerdo de uso del chat: la versión VIGENTE y su texto exacto, una vez por versión y desde la propia cuenta ──
+    function chatAcuerdoNuevo(id) {
+      let d = request.resource.data;
+      return chatPerfil() && id == chatAcuerdoId(request.auth.uid)
+        && d.size() == 3 && d.keys().hasAll(['version', 'texto', 'en'])
+        && d.version == chatAcuerdoVigente()
+        && d.texto == chatAcuerdoTexto()
+        && d.en == request.time;
+    }
+
+    match /chat_conv/{convId} {
+      allow get: if chatMiembro(convId);
+      // La lista de la página: where('miembros', 'array-contains', uid) + orderBy('actualizadoEn', 'desc') + limit ≤ 50;
+      // el contador de pendientes: + where('pendientePara', '==', uid).
+      allow list: if request.query.limit <= 50 && chatPerfil() && request.auth.uid in resource.data.miembros;
+      allow create: if chatConvNueva(convId);
+      allow update: if chatConvEnvio(convId) || chatConvLeido(convId);
+      allow delete: if false;
+
+      match /mensajes/{msgId} {
+        allow get: if chatMiembro(convId);
+        allow list: if request.query.limit <= 50 && chatMiembro(convId);
+        allow create: if chatMensajeNuevo(convId, msgId);
+        allow update: if false;
+        allow delete: if false;
+      }
+    }
+    // id = uid + '__' + versión: el dueño lee los suyos (aunque no existan: «¿ya lo aceptó?»); nadie más.
+    match /chat_acuerdos/{id} {
+      allow get: if chatPerfil() && id.split('__')[0] == request.auth.uid;
+      allow list: if false;
+      allow create: if chatAcuerdoNuevo(id);
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // ══════════════════════════════════════════════════════════════
     // Cumplimiento del cierre · ODT Afinia (99 §236, pedido del Ingeniero del 2026-11-26; bloque ADITIVO)
     // Toda ODT debe quedar CERRADA a más tardar 20 días calendario después de su EJECUCIÓN. Al guardar un corte de
     // Indicadores (versión 3), una Cloud Function deja en cola los avisos por correo de los 10, 15 y 20 días (los envía

@@ -1,0 +1,361 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   SGM · TRANSPOWER — MENSAJES (chat directo de SGM, 99 §266) · pantalla (prefijo .msj-)
+   ---------------------------------------------------------------------------
+   Piel de `pages/mensajes.html`: acuerdo de uso, lista de conversaciones, la
+   conversación (burbujas, adjuntos, visor) y la caja para escribir.
+   Archivo NUEVO a propósito (L-102).
+
+   CONVENCIÓN — toda regla vive bajo el prefijo `.msj-`. No hay reglas sobre
+   body, *, h1 ni sobre las clases de AQUA (.btn, .input, .chip…): este archivo
+   no despeina el sitio ni el sitio a él (L-74). Usa los TOKENS de aqua-tokens.css.
+
+   CELULAR (375 px): una sola columna. La vista (lista o conversación) cambia con
+   una clase en el contenedor .msj-app (msj-app--lista | msj-app--conv), NUNCA en
+   <body>. La caja para escribir queda fija abajo (sticky) y NUNCA pasa de ≈ 55 % del
+   alto visible (dvh, con respaldo en vh); con un error a la vista, de ≈ 65 % como mucho
+   (y en el celular acostado deja ≈ 90 px del hilo bajo la barra de 64 px de SGM).
+   Lo de arriba («No cierre…», la línea de resumen del envío, los errores con su
+   «Reintentar») se ve ENTERO; lo único que se encoge es la lista compacta de elegidos
+   (o el avance por archivo), con su propio desplazamiento. Con un error, la lista se
+   recoge a su línea de resumen. Si aun así no cabe, la caja entera se desplaza por
+   dentro, ANCLADA ABAJO (nada se recorta ni se pinta fuera de ella).
+   La pregunta de cédula NO va en la caja: es una ventana encima de toda la pantalla
+   (.msj-pregunta-capa), como el visor de imágenes.
+
+   COMPUTADOR: el hilo mide lo que cabe en la ventana (resta lo de arriba y la caja), para
+   que al abrir se vean la caja y el último mensaje.
+
+   OCULTAR: lo que la pantalla esconde con el atributo `hidden` son contenedores que
+   aquí NO fijan `display` (si lo fijaran, el `display` de la clase ganaría y no se
+   esconderían): .msj-anteriores, .msj-vacio, .msj-reintentar, .msj-confirmar, .msj-envio,
+   .msj-envio-cancelar, .msj-progresos-zona, .msj-fallidos-zona, .msj-elegidos-cuenta,
+   .msj-ver-elegidos-paso, .msj-adj-tarde, .msj-conv-hora, .msj-nuevo, .msj-contenido,
+   .msj-acuerdo-otra-vez.
+
+   RENDIMIENTO (CLAUDE.md §3.1): sin `transition: all` y sin `backdrop-filter`.
+═══════════════════════════════════════════════════════════════════════════ */
+
+.msj-raiz {
+  --msj-sup: #ffffff;
+  --msj-sup-suave: #f6f8fc;
+  --msj-linea: rgba(0, 40, 90, .12);
+  --msj-linea-fuerte: rgba(0, 40, 90, .22);
+  --msj-tinta: var(--ink-1, #0d1f38);
+  --msj-tinta-2: var(--ink-2, #1f3656);
+  --msj-tenue: var(--ink-3, #4d6485);
+  --msj-marca: var(--brand, #007aff);
+  --msj-marca-hondo: var(--brand-deep, #0051d5);
+  --msj-propia: #dcebff;
+  --msj-ok: #00733b;
+  --msj-ok-fondo: #e6f7ee;
+  --msj-aviso: #7a4200;
+  --msj-aviso-fondo: #fff4e0;
+  --msj-mal: #b3140e;
+  --msj-mal-fondo: #fdecea;
+  --msj-info: #0b3d91;
+  --msj-info-fondo: #eaf2ff;
+  --msj-r: var(--r-sm, 10px);
+  --msj-sombra: var(--sh-md, 0 6px 18px rgba(0, 40, 90, .10));
+  --msj-dur: var(--dur-fast, 180ms);
+  display: block;
+  color: var(--msj-tinta-2);
+  font-size: 14.5px;
+  line-height: 1.5;
+}
+
+/* ── Utilidades ───────────────────────────────────────────────────────────── */
+.msj-cargando { margin: 8px 0; padding: 14px 16px; background: #fff; border-radius: var(--r-md, 14px); color: var(--ink-3, #4d6485); }
+.msj-oculto { position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.msj-mini { margin: 4px 0; font-size: 12.5px; color: var(--msj-tenue, #4d6485); }
+.msj-vacio { margin: 0; padding: 18px; color: var(--msj-tenue, #4d6485); background: var(--msj-sup-suave, #f6f8fc); border-radius: var(--msj-r, 10px); }
+.msj-subtitulo { margin: 0 0 8px; font-size: 16px; color: var(--msj-tinta, #0d1f38); }
+.msj-borrador { margin: 0 0 8px; padding: 4px 10px; border-radius: 999px; background: var(--msj-aviso-fondo, #fff4e0); color: var(--msj-aviso, #7a4200); font-size: 12.5px; font-weight: 700; }
+.msj-acciones { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.msj-estado { margin: 6px 0; }
+
+/* ── Franja de estado (vista previa) ──────────────────────────────────────── */
+.msj-franja { margin: 0 0 14px; display: grid; gap: 6px; }
+.msj-franja-fila { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; padding: 10px 14px; border-radius: 12px; font-size: 13px; line-height: 1.45; }
+.msj-franja-fila b { white-space: nowrap; letter-spacing: .06em; }
+.msj-franja--previa { background: #c62828; color: #fff; border: 1px solid #a31515; }
+
+/* ── Avisos ───────────────────────────────────────────────────────────────── */
+.msj-aviso { margin: 8px 0; padding: 10px 14px; border-radius: var(--msj-r, 10px); border: 1px solid transparent; font-size: 13.5px; overflow-wrap: anywhere; }
+.msj-aviso--info { background: var(--msj-info-fondo, #eaf2ff); color: var(--msj-info, #0b3d91); border-color: #b8d0f5; }
+.msj-aviso--ok { background: var(--msj-ok-fondo, #e6f7ee); color: var(--msj-ok, #00733b); border-color: #a6dcbf; }
+.msj-aviso--aviso { background: var(--msj-aviso-fondo, #fff4e0); color: var(--msj-aviso, #7a4200); border-color: #f0c27a; }
+.msj-aviso--error { background: var(--msj-mal-fondo, #fdecea); color: var(--msj-mal, #b3140e); border-color: #f3b4ae; }
+/* El segundo paso del acuerdo de uso («Confirmar: acepto el acuerdo», app.js). */
+.msj-confirmar { margin: 8px 0; padding: 10px 14px; border-radius: var(--msj-r, 10px); background: var(--msj-aviso-fondo, #fff4e0); border: 1px solid #f0c27a; color: var(--msj-aviso, #7a4200); }
+.msj-confirmar-texto { margin: 0 0 6px; font-weight: 600; }
+
+/* ── Botones ──────────────────────────────────────────────────────────────── */
+.msj-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 44px; padding: 8px 16px; border-radius: 999px; cursor: pointer;
+  background: var(--msj-marca, #007aff); color: #fff; border: 1px solid var(--msj-marca, #007aff);
+  font: inherit; font-weight: 600; text-decoration: none;
+  transition: background-color var(--msj-dur, 180ms) ease, border-color var(--msj-dur, 180ms) ease, color var(--msj-dur, 180ms) ease;
+}
+.msj-btn:hover { background: var(--msj-marca-hondo, #0051d5); border-color: var(--msj-marca-hondo, #0051d5); }
+.msj-btn:focus-visible, .msj-adjuntar:focus-within { outline: 3px solid rgba(0, 122, 255, .45); outline-offset: 2px; }
+.msj-btn:disabled { opacity: .55; cursor: not-allowed; }
+.msj-btn--sec { background: #fff; color: var(--msj-tinta-2, #1f3656); border-color: var(--msj-linea-fuerte, rgba(0, 40, 90, .22)); }
+.msj-btn--sec:hover { background: var(--msj-sup-suave, #f6f8fc); border-color: var(--msj-marca, #007aff); }
+.msj-btn--aviso { background: var(--msj-aviso, #7a4200); border-color: var(--msj-aviso, #7a4200); }
+.msj-btn--aviso:hover { background: #5c3200; border-color: #5c3200; }
+
+/* ── Acuerdo de uso ───────────────────────────────────────────────────────── */
+.msj-acuerdo { max-width: 760px; background: rgba(255, 255, 255, .97); border-radius: var(--r-lg, 20px); padding: 18px; box-shadow: var(--msj-sombra); }
+.msj-acuerdo-texto { margin: 8px 0 12px; padding: 12px 14px; border-radius: var(--msj-r, 10px); background: var(--msj-sup-suave, #f6f8fc); border: 1px solid var(--msj-linea, rgba(0, 40, 90, .12)); }
+.msj-acuerdo-texto p { margin: 0 0 8px; overflow-wrap: anywhere; }
+/* El acuerdo que vuelve a pedirse (un envío falló por el acuerdo): al subir a él, no queda bajo la barra fija. */
+.msj-acuerdo-otra-vez { scroll-margin-top: 80px; }
+
+/* ── Armazón: lista + conversación ────────────────────────────────────────── */
+.msj-app { display: grid; grid-template-columns: minmax(240px, 320px) minmax(0, 1fr); gap: 16px; align-items: start; }
+.msj-col-lista, .msj-col-conv {
+  min-width: 0; background: rgba(255, 255, 255, .97); border-radius: var(--r-lg, 20px); padding: 14px; box-shadow: var(--msj-sombra);
+}
+.msj-lista-cabecera { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 10px; }
+.msj-lista-cabecera .msj-subtitulo { margin: 0; }
+
+/* ── Lista de conversaciones ──────────────────────────────────────────────── */
+.msj-lista { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.msj-conv-btn {
+  width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; text-align: left; cursor: pointer;
+  padding: 10px 12px; border-radius: var(--msj-r, 10px); background: #fff; color: inherit; font: inherit;
+  border: 1px solid var(--msj-linea, rgba(0, 40, 90, .12));
+  transition: border-color var(--msj-dur, 180ms) ease, background-color var(--msj-dur, 180ms) ease;
+}
+.msj-conv-btn:hover { border-color: var(--msj-marca, #007aff); background: var(--msj-sup-suave, #f6f8fc); }
+.msj-conv-btn--activa { border-color: var(--msj-marca, #007aff); background: var(--msj-info-fondo, #eaf2ff); }
+.msj-conv-btn--nuevo .msj-conv-nombre { font-weight: 800; }
+.msj-conv-nombre { font-weight: 700; color: var(--msj-tinta, #0d1f38); overflow-wrap: anywhere; }
+.msj-conv-hora { grid-column: 2; grid-row: 1; font-size: 12px; color: var(--msj-tenue, #4d6485); white-space: nowrap; }
+.msj-conv-resumen { grid-column: 1; font-size: 13px; color: var(--msj-tenue, #4d6485); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msj-nuevo { grid-column: 2; grid-row: 2; justify-self: end; padding: 0 8px; border-radius: 999px; background: var(--msj-marca, #007aff); color: #fff; font-size: 11.5px; font-weight: 700; }
+
+/* ── Conversación ─────────────────────────────────────────────────────────── */
+.msj-conv-cabecera { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 8px; }
+.msj-conv-titulo { margin: 0; font-size: 18px; color: var(--msj-tinta, #0d1f38); overflow-wrap: anywhere; }
+.msj-aviso-fijo { margin: 0 0 10px; padding: 8px 12px; border-radius: var(--msj-r, 10px); background: var(--msj-info-fondo, #eaf2ff); color: var(--msj-info, #0b3d91); font-size: 12.5px; }
+.msj-aviso-fijo .msj-borrador { margin: 0 8px 0 0; }
+.msj-hilo {
+  max-height: max(220px, min(62vh, 640px, calc(100vh - 300px))); overflow-y: auto; overscroll-behavior: contain;
+  padding: 8px 4px; border-top: 1px solid var(--msj-linea, rgba(0, 40, 90, .12)); border-bottom: 1px solid var(--msj-linea, rgba(0, 40, 90, .12));
+}
+.msj-anteriores { margin: 0 0 10px; text-align: center; }
+.msj-burbujas { display: grid; gap: 10px; }
+.msj-fila { display: flex; flex-direction: column; }
+.msj-fila--propia { align-items: flex-end; }
+.msj-fila--ajena { align-items: flex-start; }
+.msj-burbuja { max-width: min(80%, 560px); padding: 8px 12px; border-radius: 14px; border: 1px solid var(--msj-linea, rgba(0, 40, 90, .12)); }
+.msj-burbuja--propia { background: var(--msj-propia, #dcebff); border-bottom-right-radius: 4px; }
+.msj-burbuja--ajena { background: #fff; border-bottom-left-radius: 4px; }
+.msj-burbuja-cabeza { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; font-size: 12px; color: var(--msj-tenue, #4d6485); }
+.msj-burbuja-nombre { font-weight: 700; color: var(--msj-tinta-2, #1f3656); overflow-wrap: anywhere; }
+.msj-burbuja-texto { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--msj-tinta, #0d1f38); }
+.msj-burbuja-estado { font-size: 12px; font-style: italic; color: var(--msj-tenue, #4d6485); }
+.msj-visto { margin: 2px 4px 0; font-size: 12px; color: var(--msj-tenue, #4d6485); }
+.msj-fin, .msj-fin-hilo { height: 1px; }
+
+/* ── Adjuntos ─────────────────────────────────────────────────────────────── */
+.msj-adjs { display: grid; gap: 8px; margin: 6px 0 2px; }
+.msj-adj { padding: 8px; border-radius: var(--msj-r, 10px); background: rgba(255, 255, 255, .7); border: 1px solid var(--msj-linea, rgba(0, 40, 90, .12)); }
+.msj-adj-cabeza { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; margin: 0 0 6px; }
+.msj-adj-nombre { font-weight: 600; overflow-wrap: anywhere; color: var(--msj-tinta, #0d1f38); }
+.msj-adj-meta { font-size: 12px; color: var(--msj-tenue, #4d6485); }
+.msj-adj-estado { margin: 4px 0 0; font-size: 12.5px; color: var(--msj-mal, #b3140e); overflow-wrap: anywhere; }
+.msj-adj-tarde { margin: 4px 0 0; padding: 2px 8px; border-radius: 8px; font-size: 12.5px; font-weight: 600; background: var(--msj-aviso-fondo, #fff4e0); color: var(--msj-aviso, #7a4200); overflow-wrap: anywhere; }
+.msj-adj-mini-marco { position: relative; width: min(240px, 100%); }
+.msj-adj-bajando {
+  position: absolute; left: 8px; bottom: 8px; padding: 2px 10px; border-radius: 999px; pointer-events: none;
+  background: rgba(7, 16, 30, .78); color: #fff; font-size: 12.5px; font-weight: 600;
+}
+.msj-adj-mini {
+  display: block; width: min(240px, 100%); min-height: 80px; padding: 0; border: 1px solid var(--msj-linea, rgba(0, 40, 90, .12));
+  border-radius: var(--msj-r, 10px); background: var(--msj-sup-suave, #f6f8fc); cursor: zoom-in; overflow: hidden; font: inherit; color: inherit;
+}
+.msj-adj-mini .msj-mini { padding: 8px; }
+/* La miniatura se ve ENTERA (contain: sin recortar ni deformar; una placa no pierde su texto), con fondo neutro. */
+.msj-adj-mini-img { display: block; width: 100%; height: auto; max-height: 240px; object-fit: contain; background: #eef2f7; }
+.msj-adj-video { display: block; width: 100%; max-width: 480px; max-height: 60vh; border-radius: var(--msj-r, 10px); background: #000; }
+
+/* ── Visor de la imagen completa (dentro de la página, nunca otra pestaña) ── */
+.msj-visor { position: fixed; inset: 0; z-index: 2000; display: flex; flex-direction: column; background: rgba(7, 16, 30, .92); }
+.msj-visor-barra { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; color: #fff; }
+.msj-visor-nombre { flex: 1 1 auto; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.msj-visor-cuerpo { flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 8px; overflow: auto; }
+.msj-visor-img { max-width: 100%; max-height: 100%; object-fit: contain; }
+
+/* ── Pregunta de cédula: una VENTANA ENCIMA de toda la pantalla ──────────── */
+/* La capa tapa TODO (también la barra fija de SGM y la caja para escribir) y recibe los toques: un doble toque en
+   «Enviar» cae en ella. Tocarla no hace nada (la pregunta no se pierde). La ventana va ARRIBA; si «Enviar» está en la
+   mitad de arriba de la pantalla, va ABAJO (conversacion.js pone msj-pregunta-capa--abajo): nunca queda sobre
+   «Enviar». Si no cabe (pantalla muy baja), la capa se desplaza por dentro. */
+.msj-pregunta-capa {
+  position: fixed; inset: 0; z-index: 2000; display: flex; flex-direction: column; align-items: center;
+  padding: calc(16px + env(safe-area-inset-top, 0px)) 12px calc(16px + env(safe-area-inset-bottom, 0px));
+  overflow-y: auto; overscroll-behavior: contain; background: rgba(7, 16, 30, .55);
+}
+.msj-pregunta {
+  flex: 0 0 auto; width: 100%; max-width: 520px; padding: 14px 16px; border-radius: var(--r-md, 14px);
+  background: #fff; color: var(--msj-tinta-2, #1f3656); border-top: 4px solid #f0c27a; box-shadow: 0 12px 32px rgba(7, 16, 30, .35);
+}
+.msj-pregunta-capa--abajo .msj-pregunta { margin-top: auto; }
+.msj-pregunta-titulo { margin: 0 0 6px; font-size: 17px; color: var(--msj-tinta, #0d1f38); }
+.msj-pregunta-texto { margin: 0; overflow-wrap: anywhere; }
+.msj-pregunta-acciones { margin: 12px 0 0; }
+/* Escudo de toque: transparente, tapa la pantalla ESCUDO_MS tras cerrar la pregunta (conversacion.js). */
+.msj-escudo-toque { position: fixed; inset: 0; z-index: 2000; background: transparent; }
+
+/* ── Caja para escribir ───────────────────────────────────────────────────── */
+/* Lo que NUNCA se encoge: lo de ARRIBA (envío en curso, errores con su «Reintentar», fallidos: se ve ENTERO), la
+   caja de texto con «Enviar» y la fila «Foto o video» · «Archivo» · casilla del original.
+   Lo PRIMERO (y lo único) que cede alto es la lista de elegidos (o el avance por archivo), con su propio
+   desplazamiento: la de elegidos se queda con una línea a la vista (min-height) bajo su línea de resumen.
+   Con un error a la vista (msj-composer--alerta, lo pone conversacion.js) la lista se RECOGE a su línea de resumen
+   (msj-composer--recogida; «Ver archivos» la abre) y el tope sube de 55 % a lo que haga falta, ≈ 65 % como mucho,
+   sin quitarle al hilo más de lo que deja ver ≈ 90 px bajo la barra de 64 px de SGM (celular acostado). La caja crece
+   HACIA ARRIBA: «Enviar», la caja de texto y la fila de botones no se mueven (conversacion.js, dejarEnviarEn).
+   Si aun así no cabe todo en el tope, la CAJA ENTERA se desplaza por dentro (overflow-y: auto), ANCLADA ABAJO: nada se
+   recorta sin forma de llegar ni se pinta fuera de ella.
+   .msj-composer-abajo no es una caja (display: contents): así la lista de elegidos es hija flexible de la caja
+   fija y es ella la que cede alto (una caja «abajo» con min-height: 0 se encogería entera, con la fila de botones).
+   El relleno a los lados deja ver el contorno del foco (la caja recorta lo que sale de ella). */
+.msj-composer {
+  display: flex; flex-direction: column; max-height: 55vh; max-height: 55dvh; overflow-y: auto;
+  margin: 10px -6px 0; padding: 10px 6px 6px; background: #ffffff;
+}
+.msj-composer--alerta { max-height: max(55vh, min(65vh, 100vh - 154px)); max-height: max(55dvh, min(65dvh, 100dvh - 154px)); }
+.msj-composer--recogida .msj-elegidos { display: none; }
+.msj-composer-arriba { flex: 0 0 auto; }
+.msj-composer-arriba .msj-estado:empty { margin: 0; }
+/* El error con su «Reintentar»: compacto; donde cabe (celular acostado, computador) el botón va al lado del texto. */
+.msj-problema { display: flex; flex-wrap: wrap; align-items: center; column-gap: 10px; }
+.msj-problema .msj-estado { flex: 1 1 260px; min-width: 0; margin: 0; }
+.msj-problema .msj-aviso { margin: 0 0 6px; padding: 6px 12px; }
+.msj-problema .msj-reintentar { flex: 0 0 auto; margin: 0 0 6px; }
+.msj-composer-abajo { display: contents; }
+.msj-composer-fila { flex: 0 0 auto; display: flex; gap: 8px; align-items: flex-end; }
+.msj-texto-caja {
+  flex: 1 1 auto; min-width: 0; min-height: 44px; max-height: 22vh; resize: vertical; padding: 10px 12px;
+  border-radius: 12px; border: 1px solid var(--msj-linea-fuerte, rgba(0, 40, 90, .22)); font: inherit; color: var(--msj-tinta, #0d1f38); background: #fff;
+}
+.msj-texto-caja:focus-visible { outline: 3px solid rgba(0, 122, 255, .45); outline-offset: 1px; }
+.msj-enviar { flex: 0 0 auto; }
+.msj-composer-adjuntar { flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0 0; }
+.msj-adjuntar { position: relative; }
+/* La casilla comparte la fila con los dos botones si le quedan ≥ 220 px (celular acostado: no suma otra línea a la caja);
+   si no, baja a su propia línea (celular de pie). Nunca más ancha que su texto. */
+.msj-casilla { flex: 1 1 220px; min-width: 0; max-width: max-content; display: flex; align-items: flex-start; gap: 6px; font-size: 12.5px; color: var(--msj-tenue, #4d6485); cursor: pointer; }
+.msj-casilla input { margin-top: 3px; }
+/* Elegidos: UNA línea por archivo (nombre recortado + peso + «Quitar»). Si no cabe todo, la lista es lo que cede
+   espacio (lo único que se encoge) y se queda con una línea a la vista (min-height): con su desplazamiento propio
+   se llega a todos. Su línea de resumen («N archivos para enviar · peso») no se encoge; con un error a la vista lleva
+   «Ver archivos» / «Ocultar archivos» (pequeño, al lado del texto). */
+.msj-elegidos-cuenta { flex: 0 0 auto; margin: 0 0 4px; font-size: 12.5px; font-weight: 600; color: var(--msj-tinta-2, #1f3656); }
+.msj-ver-elegidos-paso { margin: 0 0 0 8px; }
+.msj-ver-elegidos { position: relative; min-height: 30px; padding: 2px 12px; font-size: 12.5px; vertical-align: middle; }
+/* Se ve de 30 px (no agranda la caja), pero se toca como uno de 44 px: el área de toque crece 7 px arriba y abajo. */
+.msj-ver-elegidos::after { content: ''; position: absolute; inset: -7px -4px; }
+.msj-elegidos {
+  flex: 0 1 auto; min-height: 40px; max-height: 30vh; overflow-y: auto; overscroll-behavior: contain;
+  list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 4px; align-content: start;
+}
+.msj-elegidos:empty { min-height: 0; margin: 0; }
+.msj-elegido {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px; padding: 2px 4px 2px 10px;
+  border-radius: var(--msj-r, 10px); background: var(--msj-sup-suave, #f6f8fc); border: 1px solid var(--msj-linea, rgba(0, 40, 90, .12));
+}
+.msj-elegido-nombre { min-width: 0; font-weight: 600; overflow-wrap: anywhere; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msj-elegido-peso { font-size: 12.5px; color: var(--msj-tenue, #4d6485); white-space: nowrap; }
+.msj-quitar { min-height: 34px; padding: 2px 12px; }
+.msj-reintentar { margin: 0 0 8px; }
+/* Envío en curso: «No cierre…», UNA línea de resumen y «Cancelar envío». */
+.msj-envio { margin: 0 0 8px; padding: 8px 12px; border-radius: var(--msj-r, 10px); background: var(--msj-info-fondo, #eaf2ff); color: var(--msj-info, #0b3d91); }
+.msj-no-cierre { margin: 0; font-weight: 700; }
+.msj-envio-resumen { margin: 2px 0 0; font-size: 13px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.msj-envio-cancelar { margin: 6px 0 0; }
+.msj-cancelar { min-height: 36px; padding: 4px 14px; }
+/* Avance por archivo: una línea cada uno (nombre recortado, barra y rótulo), con su propio desplazamiento;
+   como la lista de elegidos, es lo que cede espacio (lo de arriba: «No cierre…», la línea de resumen del envío
+   y «Cancelar envío», no se encoge). */
+.msj-progresos-zona { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin: 0 0 8px; }
+.msj-progresos { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.msj-progreso-fila { display: grid; grid-template-columns: minmax(0, 1fr) minmax(60px, 30%) auto; gap: 8px; align-items: center; font-size: 12.5px; }
+.msj-progreso-nombre { min-width: 0; overflow-wrap: anywhere; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msj-progreso { width: 100%; height: 8px; }
+.msj-progreso-fase { color: var(--msj-tenue, #4d6485); white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* Mientras se envía: el avance reemplaza a los elegidos y los botones de adjuntar no estorban. */
+.msj-composer--enviando .msj-elegidos, .msj-composer--enviando .msj-composer-adjuntar { display: none; }
+/* Envíos que no salieron (cada uno con su «Reintentar»). */
+.msj-fallidos { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 6px; }
+.msj-fallido {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 6px 10px; border-radius: var(--msj-r, 10px);
+  background: var(--msj-mal-fondo, #fdecea); color: var(--msj-mal, #b3140e); border: 1px solid #f3b4ae;
+}
+.msj-fallido-texto { flex: 1 1 200px; margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+.msj-fallido-reintentar { min-height: 36px; padding: 4px 14px; }
+
+/* ── Avisos de la página (un envío que falló con su conversación cerrada) ─── */
+.msj-avisos-pagina { position: sticky; top: 72px; z-index: 7; display: grid; gap: 6px; }
+.msj-avisos-pagina:not(:empty) { margin: 0 0 10px; }
+.msj-aviso-pagina { padding: 8px 12px; border-radius: var(--msj-r, 10px); border: 1px solid transparent; box-shadow: var(--msj-sombra); }
+.msj-aviso-pagina--error { background: var(--msj-mal-fondo, #fdecea); color: var(--msj-mal, #b3140e); border-color: #f3b4ae; }
+.msj-aviso-pagina--aviso { background: var(--msj-aviso-fondo, #fff4e0); color: var(--msj-aviso, #7a4200); border-color: #f0c27a; }
+.msj-aviso-pagina-texto { margin: 0; font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere; }
+.msj-aviso-pagina .msj-acciones { margin: 6px 0 0; gap: 6px; }
+.msj-aviso-pagina .msj-btn { min-height: 36px; padding: 4px 12px; }
+.msj-lista-aviso:not(:empty) { margin: 0 0 8px; }
+
+/* ── Nueva conversación (admin) ───────────────────────────────────────────── */
+.msj-personas { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 6px; }
+.msj-persona {
+  width: 100%; display: grid; gap: 2px; text-align: left; cursor: pointer; padding: 10px 12px; border-radius: var(--msj-r, 10px);
+  background: #fff; color: inherit; font: inherit; border: 1px solid var(--msj-linea, rgba(0, 40, 90, .12));
+  transition: border-color var(--msj-dur, 180ms) ease, background-color var(--msj-dur, 180ms) ease;
+}
+.msj-persona:hover { border-color: var(--msj-marca, #007aff); background: var(--msj-sup-suave, #f6f8fc); }
+.msj-persona:disabled { opacity: .55; cursor: not-allowed; }
+.msj-persona-nombre { font-weight: 700; color: var(--msj-tinta, #0d1f38); overflow-wrap: anywhere; }
+.msj-persona-meta { font-size: 12.5px; color: var(--msj-tenue, #4d6485); overflow-wrap: anywhere; }
+
+/* ── Contador de la campana (fase 2: aviso-campana.js) ────────────────────── */
+.msj-campana-cuenta {
+  position: absolute; top: -4px; right: -4px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px;
+  background: #c62828; color: #fff; font-size: 11px; font-weight: 700; line-height: 18px; text-align: center;
+}
+
+/* ── Escritorio: las dos columnas a la vista («Volver» sobra) ─────────────── */
+@media (min-width: 901px) {
+  .msj-volver { display: none; }
+}
+
+/* ── Celular y tableta: una sola columna; la caja para escribir, fija abajo ─ */
+@media (max-width: 900px) {
+  .msj-app { grid-template-columns: minmax(0, 1fr); }
+  .msj-app--lista .msj-col-conv { display: none; }
+  .msj-app--conv .msj-col-lista { display: none; }
+  .msj-col-lista, .msj-col-conv { padding: 10px; border-radius: var(--r-md, 14px); }
+  .msj-hilo { max-height: none; overflow: visible; border-bottom: 0; }
+  .msj-composer {
+    position: sticky; bottom: 0; z-index: 5; margin: 10px -10px -10px; padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px));
+    border-top: 1px solid var(--msj-linea, rgba(0, 40, 90, .12)); box-shadow: 0 -6px 18px rgba(0, 40, 90, .10); border-radius: 0 0 var(--r-md, 14px) var(--r-md, 14px);
+  }
+  .msj-elegidos { max-height: 22vh; max-height: 22dvh; }
+  .msj-texto-caja { max-height: 18vh; max-height: 18dvh; }
+  .msj-burbuja { max-width: 88%; }
+}
+
+@media (max-width: 420px) {
+  .msj-raiz { font-size: 14px; }
+  .msj-btn { padding: 8px 12px; }
+  .msj-quitar, .msj-cancelar, .msj-fallido-reintentar, .msj-ver-elegidos { padding: 2px 12px; }
+  .msj-composer-fila { gap: 6px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .msj-btn, .msj-conv-btn, .msj-persona { transition: none; }
+}

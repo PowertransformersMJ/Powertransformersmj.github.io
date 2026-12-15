@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="es" data-aqua>
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"/>
+  <meta name="robots" content="noindex, nofollow"/>
+  <meta name="theme-color" content="#f4f6fb"/>
+  <meta name="color-scheme" content="light"/>
+  <title>SGM · TRANSPOWER — Mensajes</title>
+  <!-- Mensajes (chat directo de SGM, 99 §266). Archivo NUEVO a propósito (L-102). -->
+  <link rel="icon" type="image/svg+xml" href="../assets/img/aqua/logo-aqua.svg"/>
+  <script type="module" src="../assets/js/auth/page-guard.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="../assets/css/aqua-tokens.css"/>
+  <link rel="stylesheet" href="../assets/css/aqua-components.css"/>
+  <link rel="stylesheet" href="../assets/css/mensajes.css?v=266"/>
+</head>
+<body class="aqua">
+<main class="app-main page-container">
+
+  <div class="page-header">
+    <div class="breadcrumb">Ejecución / Mensajes</div>
+    <h1 class="page-title"><em>Mensajes</em></h1>
+    <p class="page-subtitle">
+      Conversaciones directas dentro de SGM, entre dos personas: mensajes, fotos, videos y
+      archivos. Solo las dos personas de cada conversación ven lo que se escribe y se envía en ella.
+    </p>
+  </div>
+
+  <!-- Franja de estado: app.js la llena solo en «vista previa»; publicada (en el menú), queda vacía. -->
+  <div id="msjFranja" class="msj-franja" role="status" aria-live="polite"></div>
+
+  <!-- El módulo se monta aquí: todo su marcado vive bajo el prefijo .msj- -->
+  <div id="msjApp" class="msj-raiz"><p class="msj-cargando">Cargando Mensajes…</p></div>
+
+</main>
+
+<script type="module">
+  // ── Módulo (L-102: archivos nuevos por import(), un fallo no tumba la página) ──
+  // La sesión la confirma el guard (page-guard.js); app.js espera el evento
+  // `sgm:session-ready` antes de leer Firestore (lección ADR-054).
+  const raiz = document.getElementById('msjApp');
+  try {
+    const { montarMensajes } = await import('../assets/js/ui/mensajes/app.js');
+    // Nada queda en window (ni repositorio ni cuenta).
+    await montarMensajes(raiz, { franja: document.getElementById('msjFranja') });
+  } catch (err) {
+    console.error('[mensajes] no se pudo cargar el módulo:', err);
+    raiz.textContent = 'No se pudo cargar Mensajes. '
+      + 'Recargue la página con Cmd + Shift + R (Ctrl + Shift + R en Windows).';
+  }
+</script>
+
+<script src="../assets/vendor/lucide/lucide.min.js" defer></script>
+<script src="../assets/js/aqua.js" defer></script>
+<script src="../assets/js/aqua-shell.js" defer></script>
+</body>
+</html>
