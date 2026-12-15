@@ -502,6 +502,22 @@
         { "fieldPath": "estado", "order": "ASCENDING" },
         { "fieldPath": "nros",   "arrayConfig": "CONTAINS" }
       ]
+    },
+    {
+      "collectionGroup": "chat_conv",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "miembros",       "arrayConfig": "CONTAINS" },
+        { "fieldPath": "actualizadoEn",  "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "chat_conv",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "miembros",       "arrayConfig": "CONTAINS" },
+        { "fieldPath": "pendientePara",  "order": "ASCENDING" }
+      ]
     }
   ],
   "fieldOverrides": [

@@ -158,6 +158,50 @@ service firebase.storage {
       allow delete: if isSignedIn() && request.auth.uid == custodio;
     }
 
+    // ── Mensajes · chat directo de SGM (99 §266) ──
+    // Los archivos de una conversación de dos (en firestore.rules, chat_conv): chat/{convId}/{autor}/{msgId}/{archivoId},
+    // con archivoId = 20 alfanuméricos (el archivo) o esos 20 + '_mini' (la miniatura JPEG, hasta 512 KiB). La
+    // pertenencia va en el ID (convId = uidA + '__' + uidB, uids alfanuméricos): bajar y subir lo hace solo uno de los
+    // dos, con perfil activo y no visitante. Cada uno sube SOLO en su carpeta (autor), nunca encima de algo
+    // (resource == null), de 1 B a 100 MiB, y SOLO a una conversación que exista (sin ella, cualquiera del equipo
+    // tendría alojamiento sin dueño en el bucket). Todo se guarda como application/octet-stream: nada del chat se sirve
+    // como HTML o SVG, ni siquiera con un enlace; la página vuelve a tipar por los BYTES al bajarlo. Nadie lista,
+    // cambia ni borra. TOPE DE STORAGE: dos documentos de Firestore por evaluación (L-144; el emulador no lo aplica):
+    // el perfil (un solo firestore.get, en chatPerfilSt) y, al subir, la conversación. Por eso este bloque NO usa los
+    // ayudantes de equipo o de administrador (suman /admins: serían 3). Lo cuenta tests/mensajes_reglas_estatico.test.js.
+    // LÍMITE CONOCIDO (revisión del 2026-12-14): la subida NO comprueba que el mensaje todavía no exista (sería un 3.er
+    // documento, sobre el tope). Un miembro con mala fe y algo de técnica puede escribir a mano un mensaje que describe
+    // un archivo sin subirlo y subirlo días después («rellenarlo»; nunca encima de uno que ya está). La página lo detecta
+    // al bajarlo: si la fecha de subida (timeCreated) pasa en más de 15 minutos la hora del mensaje, lo marca «Archivo
+    // agregado después del envío (dd/mm hh:mm)» (archivoAgregadoDespues de assets/js/domain/mensajes.js).
+    // OTROS DOS LÍMITES CONOCIDOS (revisión del 2026-12-14; también en la cabecera de assets/js/data/mensajes.js):
+    //   · Archivos sin mensaje: la página sube los archivos ANTES de escribir el mensaje. Si un envío falla y la persona
+    //     recarga la página (o la cierra) en vez de tocar «Reintentar», lo que ya se había subido queda aquí sin ningún
+    //     mensaje que lo use: nadie lo ve (ningún mensaje lo nombra) y nadie lo borra (aquí no se borra). No expone
+    //     datos, pero ocupa espacio y cuesta.
+    //   · Sin cuota por persona: cualquier miembro de una conversación puede subir archivos de hasta 100 MiB cada uno,
+    //     sin tope de cuántos ni de cuánto en total. La defensa es la alerta de presupuesto de Google Cloud (la crea el
+    //     Ingeniero en la consola de facturación) y la medición del tamaño del bucket.
+    function chatPerfilSt() {
+      let p = firestore.get(/databases/(default)/documents/usuarios/$(request.auth.uid)).data;
+      return p.activo == true && !esRolVisitante(p.get('rol', ''));
+    }
+    function chatMiembroSt(c) {
+      return isSignedIn() && c.matches('^[A-Za-z0-9]{1,128}__[A-Za-z0-9]{1,128}$')
+        && request.auth.uid in c.split('__') && chatPerfilSt();
+    }
+    match /chat/{convId}/{autor}/{msgId}/{archivoId} {
+      allow get: if chatMiembroSt(convId);
+      allow create: if resource == null && chatMiembroSt(convId) && autor == request.auth.uid
+        && msgId.matches('^[A-Za-z0-9]{20}$')
+        && request.resource.size >= 1
+        && ((archivoId.matches('^[A-Za-z0-9]{20}$') && request.resource.size <= 100 * 1024 * 1024)
+          || (archivoId.matches('^[A-Za-z0-9]{20}_mini$') && request.resource.size <= 512 * 1024))
+        && request.resource.contentType == 'application/octet-stream'
+        && firestore.exists(/databases/(default)/documents/chat_conv/$(convId));
+      allow list, update, delete: if false;
+    }
+
     // ── Informe de Mantenimiento Brigada · F60-ADM (TODO-81) ──
     // Fotos y anexos por informe; marca (logos), firmas de terceros (solo
     // editores las leen) y fichas de fabricante. Todo inmutable: reemplazar
