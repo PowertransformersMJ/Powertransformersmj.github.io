@@ -62,6 +62,11 @@
 // `ejecucion` y su `equipo` («EQUIPO», el de su primera fila: la tabla de los avisos lo muestra): 13 campos. El
 // cumplimiento del plazo se calcula en domain/odt_afinia_cumplimiento.js.
 //
+// FECHA DE CIERRE EN HORA DE COLOMBIA (99 §236, 2026-12-16): Afinia escribe la «FECHA ODT CERRADA» en UTC (5 horas
+// adelante), y hasta ese día se guardaba su fecha tal cual: un cierre hecho entre las 19:00 y las 23:59 contaba un día
+// de más. Desde entonces se lee con fechaIsoCierre (UTC − 5 h). Los cortes guardados antes no cambian (son inmutables):
+// conservan la fecha UTC; el siguiente corte ya trae la de Colombia. La forma guardada es la misma ('aaaa-mm-dd').
+//
 // Sin Firebase, sin DOM, sin red. Archivo NUEVO a propósito (L-102): ninguna pieza vieja de la caché lo nombra.
 // ══════════════════════════════════════════════════════════════════════════════
 
@@ -196,6 +201,28 @@ export function fechaIso(v) {
   const m = RE_FECHA.exec(limpiar(v));
   if (!m) return '';
   return isoDe(Number(m[3]), Number(m[2]), Number(m[1]));
+}
+const RE_FECHA_HORA = /^(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?$/;
+/**
+ * La FECHA ODT CERRADA de Afinia → 'aaaa-mm-dd' EN HORA DE COLOMBIA (pedido del Ingeniero del 2026-12-16, 99 §236).
+ * Afinia la escribe en UTC, como la hora del nombre del archivo: comprobado el 2026-12-16 con cierres de hora conocida
+ * (uno hecho en Colombia a las 19:56 figura en el informe al día siguiente a las 00:56). Tomar solo su fecha contaba un
+ * día de más a todo cierre hecho entre las 19:00 y las 23:59 de Colombia, y una ODT cerrada en la noche del día 20
+ * quedaba «fuera de plazo». Con hora: UTC − 5 h (Colombia no tiene horario de verano); sin hora: la fecha tal cual
+ * (no hay con qué pasarla); con una hora que no existe (25:00, 10:75): '' («sin fecha de cierre legible»).
+ * La «FECHA Y HORA AZT - RECIBE ZT» (la ejecución) NO pasa por aquí: la escribe la persona en hora de Colombia
+ * (horas redondas de la jornada), y la fecha prevista tampoco.
+ */
+export function fechaIsoCierre(v) {
+  const s = limpiar(v);
+  const m = RE_FECHA_HORA.exec(s);
+  if (!m) return fechaIso(s);
+  const iso = isoDe(Number(m[3]), Number(m[2]), Number(m[1]));
+  const hora = Number(m[4]), min = Number(m[5]), seg = m[6] == null ? 0 : Number(m[6]);
+  if (!iso || hora > 23 || min > 59 || seg > 59) return '';
+  if (hora >= 5) return iso;   // de las 05:00 UTC en adelante, el mismo día en Colombia
+  const d = new Date(Date.UTC(Number(m[3]), Number(m[2]) - 1, Number(m[1]) - 1));   // la víspera (el día 0 = el último del mes anterior)
+  return isoDe(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
 }
 /** Año, mes y día → 'aaaa-mm-dd'; '' si no es una fecha real. */
 function isoDe(a, mes, d) {
@@ -462,7 +489,7 @@ export function crearLector(contenido) {
         subestacion: recortar(leer(indice.subestacion)),
         responsable,
         rc: normalizarNombre(responsable),
-        cerrada: fechaIso(leer(indice.cerrada)),
+        cerrada: fechaIsoCierre(leer(indice.cerrada)),   // viene en UTC: se pasa a la fecha de Colombia
         estado,
         azt: recortar(leer(indice.azt)),
         jefe: recortar(leer(indice.jefe)) || recortar(leer(indice.jefeRespaldo)),

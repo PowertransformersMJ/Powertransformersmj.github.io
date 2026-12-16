@@ -56,6 +56,24 @@ describe('lectura: la fecha de ejecución (FECHA Y HORA AZT - RECIBE ZT) y el co
     assert.ok(!D.ENCABEZADOS_MINIMOS.includes(ZT), 'no es de los mínimos');
     assert.deepEqual(D.avisosDeLectura(l, a).filter((x) => x.includes('RECIBE ZT')), [], 'trae la columna: nada que avisar');
   });
+  test('cerrada en la NOCHE del día 20 (Colombia): Afinia la pone al día 21 en UTC, y cumple igual (99 §236, 2026-12-16)', () => {
+    const l = D.leerCsv(csv([
+      // ejecutada el 28/09; cerrada el 18/10 a las 19:10 de Colombia = 19/10 00:10 en el informe: 20 días, a tiempo
+      odt('90000331', { estado: 'CERRADA', cerrada: '19/10/2026 00:10', extra: { [ZT]: '28/09/2026 09:00' } }),
+      // cerrada el 19/10 a las 00:00 de Colombia = 19/10 05:00 en el informe: 21 días, fuera de plazo
+      odt('90000332', { estado: 'CERRADA', cerrada: '19/10/2026 05:00', extra: { [ZT]: '28/09/2026 09:00' } })
+    ]));
+    const a = D.analizarResponsable(l, RESP_A);
+    const ev = Object.fromEntries(a.odts.map((o) => [o.nro, C.evaluarOdt(o, CORTE)]));
+    assert.equal(ev['90000331'].o.cerrada, '2026-10-18');
+    assert.equal(ev['90000331'].dias, 20);
+    assert.equal(ev['90000331'].cumple, true);
+    assert.equal(ev['90000332'].o.cerrada, '2026-10-19');
+    assert.equal(ev['90000332'].dias, 21);
+    assert.equal(ev['90000332'].cumple, false);
+    const t = C.evaluarCumplimiento(a.odts, CORTE).totales;
+    assert.deepEqual([t.cerradasATiempo, t.cerradasFuera], [1, 1]);
+  });
   test('sin la columna: el corte se lee igual (ejecución vacía) y la vista previa lo avisa', () => {
     const sin = ENCABEZADOS_AFINIA_FIXTURE.filter((h) => h !== ZT);
     const quitar = (f) => f.filter((_, i) => ENCABEZADOS_AFINIA_FIXTURE[i] !== ZT);
