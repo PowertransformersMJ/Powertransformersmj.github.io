@@ -510,7 +510,7 @@ export function montarVistaCorte(contenedor, {
       h('dl', { class: 'odt-ind-definiciones' },
         INDICADORES.flatMap((i) => [h('dt', { text: i.titulo }), h('dd', { text: i.definicion })]),
         h('dt', { text: 'Otro estado' }), h('dd', { text: DEFINICION_OTRO })),
-      h('p', { class: 'odt-mini', text: 'Fuente: el «Informe Seguimiento de Órdenes de Trabajo» de Afinia (fechas previstas desde el 01/01/2026), solo las ODT donde la persona del corte es RESPONSABLE O.D.T. Cada N.º de ODT cuenta una vez: con el estado de su primera fila y su fecha prevista más temprana. Las generadas por mes usan la fecha prevista de inicio; las cerradas por mes, la FECHA ODT CERRADA.' }));
+      h('p', { class: 'odt-mini', text: 'Fuente: el «Informe Seguimiento de Órdenes de Trabajo» de Afinia (fechas previstas desde el 01/01/2026), solo las ODT donde la persona del corte es RESPONSABLE O.D.T. Cada N.º de ODT cuenta una vez: con el estado de su primera fila y su fecha prevista más temprana. Las generadas por mes usan la fecha prevista de inicio; las cerradas por mes, la FECHA ODT CERRADA. Afinia escribe esa fecha 5 horas adelante de Colombia: la plataforma la pasa a la hora de Colombia, para que un cierre hecho en la noche no cuente un día de más (los cortes guardados antes del 16/12/2026 conservan la fecha tal como venía).' }));
   }
 
   // ── Historial (de 50 en 50) ──

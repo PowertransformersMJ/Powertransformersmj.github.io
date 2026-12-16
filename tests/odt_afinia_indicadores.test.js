@@ -225,10 +225,46 @@ describe('lectura del CSV', () => {
     assert.equal(D.fechaIso('5/1/2026'), '2026-01-05');
     assert.equal(D.fechaIso('29/02/2028 10:00'), '2028-02-29');
     for (const x of ['29/02/2026 10:00', '31/04/2026', '00/01/2026', '2026-01-05', '', 'mañana']) assert.equal(D.fechaIso(x), '', x);
+    assert.equal(D.fechaIso('15/12/2026 00:56'), '2026-12-15', 'fechaIso no mueve la hora: solo la fecha de cierre pasa a Colombia');
     assert.equal(D.fechaDMA('2026-01-05'), '05/01/2026');
     assert.equal(D.fechaDMA(''), '—');
     assert.equal(D.nombreMes('2026-03'), 'mar 2026');
     assert.equal(D.nombreMes('2026-03', true), 'marzo de 2026');
+  });
+  test('la FECHA ODT CERRADA viene en UTC: su fecha es la de Colombia (UTC−5), también al cambiar de día, mes y año', () => {
+    // Un cierre hecho en Colombia a las 19:56 figura en el informe al día siguiente a las 00:56 (99 §236, 2026-12-16).
+    assert.equal(D.fechaIsoCierre('15/12/2026 00:56'), '2026-12-14');
+    assert.equal(D.fechaIsoCierre('15/12/2026 00:56:30'), '2026-12-14', 'con segundos');
+    assert.equal(D.fechaIsoCierre('14/12/2026 04:59'), '2026-12-13', '23:59 de la víspera en Colombia');
+    assert.equal(D.fechaIsoCierre('14/12/2026 05:00'), '2026-12-14', '00:00 en Colombia: ya es el mismo día');
+    assert.equal(D.fechaIsoCierre('14/12/2026 21:15'), '2026-12-14', '16:15 en Colombia');
+    assert.equal(D.fechaIsoCierre('1/1/2027 3:00'), '2026-12-31', 'cambia el año');
+    assert.equal(D.fechaIsoCierre('01/03/2028 02:00'), '2028-02-29', 'bisiesto');
+    assert.equal(D.fechaIsoCierre('01/03/2026 02:00'), '2026-02-28');
+    assert.equal(D.fechaIsoCierre('01/05/2026 04:00'), '2026-04-30', 'cambia el mes');
+    assert.equal(D.fechaIsoCierre(' 15/12/2026   00:56 '), '2026-12-14', 'espacios de más');
+    assert.equal(D.fechaIsoCierre('15/12/2026'), '2026-12-15', 'sin hora: la fecha tal cual');
+    for (const x of ['15/12/2026 25:00', '15/12/2026 24:00', '15/12/2026 10:75', '15/12/2026 10:00:61', '31/04/2026 10:00', '29/02/2026 02:00', '2026-12-15', '', 'mañana', null, undefined]) {
+      assert.equal(D.fechaIsoCierre(x), '', String(x));
+    }
+  });
+  test('al leer el informe: SOLO la fecha de cierre pasa a Colombia; la prevista y la ejecución (las escribe la persona) quedan como vienen', () => {
+    const ZT = 'FECHA Y HORA AZT - RECIBE ZT';
+    const l = leer(csv([
+      odt('90000041', { estado: 'CERRADA', prevista: '10/03/2026 02:00', cerrada: '01/04/2026 00:30', extra: { [ZT]: '10/03/2026 02:00' } }),
+      odt('90000042', { estado: 'CERRADA', prevista: '10/03/2026 08:00', cerrada: '01/04/2026 05:00', extra: { [ZT]: '10/03/2026 23:00' } }),
+      odt('90000043', { estado: 'CERRADA', prevista: '10/03/2026 08:00', cerrada: '01/04/2026 25:00' })
+    ]));
+    const a = D.analizarResponsable(l, RESP_A);
+    const por = Object.fromEntries(a.odts.map((o) => [o.nro, [o.prevista, o.ejecucion, o.cerrada]]));
+    assert.deepEqual(por['90000041'], ['2026-03-10', '2026-03-10', '2026-03-31']);
+    assert.deepEqual(por['90000042'], ['2026-03-10', '2026-03-10', '2026-04-01']);
+    assert.equal(por['90000043'][2], '', 'una hora que no existe: sin fecha de cierre legible');
+    // Las cerradas por mes ya usan la fecha de Colombia: la del 01/04 00:30 UTC es de marzo.
+    const mes = Object.fromEntries(a.porMes.map((m) => [m.mes, m.cerradas]));
+    assert.equal(mes['2026-03'], 1);
+    assert.equal(mes['2026-04'], 1);
+    assert.equal(a.avisos.cerradasSinFecha, 1);
   });
   test('leer por pasos da lo mismo que de una vez, con avance y pausas', async () => {
     const t = csv(Array.from({ length: 50 }, (_, i) => odt(String(91000000 + i))));
