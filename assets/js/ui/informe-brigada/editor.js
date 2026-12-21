@@ -1129,6 +1129,9 @@ export function montarEditor(contenedor, { ctx, informe, alVolver }) {
       ctx.avisar('Versión ' + st.doc.version + ' emitida.', 'ok');
       pintarTodo();
       if (vista && st.pestana === 'hojas') vista.pintar();
+      // PDF de la versión recién emitida, en segundo plano (99 §272). En su propio try: nada de esto es «No se pudo emitir».
+      try { if (typeof ctx.guardarPdf === 'function') ctx.guardarPdf({ informeId: st.id, version: st.doc.version, origen: 'emision' }); }
+      catch (e) { console.warn('[informe-brigada] PDF:', e); }
     } catch (err) {
       // Solo se respalda si hay algo de esta pantalla sin guardar (si no, se ofrecería una copia vieja como «sus cambios»).
       if (err && err.codigo === 'conflicto') { st.choque = true; if (st.sucio) respaldar(); pintarTodo(); return; }
@@ -1185,7 +1188,10 @@ export function montarEditor(contenedor, { ctx, informe, alVolver }) {
     v.cuerpo.innerHTML = '<ul class="ibr-sel-informes">' + lista.map((x, i) => '<li><div><b>Versión ' + esc(x.version) + '</b>'
       + '<div class="ibr-mini">' + esc(F.fechaHora(x.en)) + (x.emitidoPor && x.emitidoPor.nombre ? ' · ' + esc(x.emitidoPor.nombre) : '')
       + (x.motivo ? ' · ' + esc(x.motivo) : '') + ' · huella ' + esc(String(x.huella || '').slice(0, 12)) + '…</div></div>'
-      + '<button type="button" class="ibr-btn" data-ver-version="' + i + '">Ver hojas</button></li>').join('') + '</ul>';
+      + '<div class="ibr-ver-acciones"><span class="ibr-ver-pdf" data-pdf-version="' + esc(x.version) + '"></span>'
+      + '<button type="button" class="ibr-btn" data-ver-version="' + i + '">Ver hojas</button></div></li>').join('') + '</ul>';
+    // El PDF guardado de cada versión (99 §272); `lista` trae `emitidoPor` (decide quién ve «Guardar PDF»).
+    if (typeof ctx.pintarPdfVersiones === 'function') ctx.pintarPdfVersiones({ ventana: v, informe: { id: st.id, estado: st.doc.estado, version: st.doc.version, equipo_ref: st.doc.equipo_ref, actividad: st.doc.actividad }, versiones: lista });
     v.cuerpo.addEventListener('click', (ev) => {
       const b = ev.target.closest('[data-ver-version]');
       if (!b) return;
@@ -1215,6 +1221,7 @@ export function montarEditor(contenedor, { ctx, informe, alVolver }) {
     const n = fotos.pendientes();
     if (n && !(await confirmar({ titulo: n === 1 ? 'Hay una foto subiendo' : 'Hay ' + n + ' fotos subiendo', esc, boton: 'Salir igual', peligro: true,
       texto: 'Si sale ahora, ' + (n === 1 ? 'esa foto no queda' : 'esas fotos no quedan') + ' en el informe. Espere a que termine la barra o salga igual.' }))) return;
+    if (ctx.pdfEnCurso && ctx.pdfEnCurso.size) ctx.avisar('El PDF de la versión emitida se sigue guardando en segundo plano. Puede seguir trabajando; no cierre ni recargue la página hasta que aparezca el aviso «PDF de la versión … guardado en la plataforma».', 'info', 9000);
     if (st.sucio && editable()) {
       const ok = await guardarAhora();
       if (!ok && !(await confirmar({ titulo: 'Hay cambios sin guardar', esc, boton: 'Salir igual', peligro: true, texto: 'No se pudieron guardar en la plataforma; quedan respaldados en este navegador. ¿Salir igual?' }))) return;
