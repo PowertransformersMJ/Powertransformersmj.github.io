@@ -2,8 +2,8 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  leerLibro, leerEjecucion, leerAhorro, avisosDe, resumir, familiaDe, fechaDe, numeroDinero, siNo, registrosDelMes,
-  HOJA_TX, HOJA_PRED, HOJA_AHORRO, FAMILIA_OTRAS, esGenerico, pesos, millones,
+  leerLibro, leerEjecucion, avisosDe, resumir, familiaDe, fechaDe, numeroDinero, siNo, registrosDelMes,
+  HOJA_TX, FAMILIA_OTRAS, esGenerico, pesos, millones,
 } from '../assets/js/domain/bitacora.js';
 
 const CAB = ['FECHA', 'MES', 'ING DE MANTENIMIENTO', 'MATRICULA', 'CONDICION', 'POTENCIA (KVA)', 'SUBESTACION', 'DEPARTAMENTO',
@@ -63,7 +63,10 @@ describe('Bitácora · celdas', () => {
 });
 
 describe('Bitácora · hojas', () => {
-  const libro = leerLibro({ [HOJA_TX]: TX, [HOJA_PRED]: PRED, [HOJA_AHORRO]: AHORRO });
+  const libro = leerLibro({ [HOJA_TX]: TX, Ejecucion_Predictivo: PRED, Ahorro_Potencial_BT: AHORRO });
+  test('las otras hojas del libro NO se leen ni se guardan (orden del 2026-12-21)', () => {
+    assert.deepEqual(Object.keys(libro).sort(), ['hojas', 'registros', 'version']);
+  });
   test('salta filas vacías, numera como Excel y limpia la matrícula', () => {
     assert.equal(libro.registros.length, 4);
     assert.deepEqual(libro.registros.map((r) => r.fila), [2, 3, 4, 6]);
@@ -75,20 +78,13 @@ describe('Bitácora · hojas', () => {
     assert.deepEqual(leerEjecucion([['A', 'B'], [1, 2]]), []);
     assert.deepEqual(leerEjecucion(undefined), []);
   });
-  test('cotizaciones y renglones sin arreglos anidados', () => {
-    const a = leerAhorro(AHORRO);
-    assert.deepEqual(a.cotizaciones, [{ titulo: 'MANTENIMIENTO MENOR TR-1 SSEE FICTICIA (G3)', total: 1000000 }]);
-    assert.equal(a.renglones.length, 2);
-    assert.equal(a.renglones[1].cantidad, 400);
-    for (const r of a.renglones) for (const v of Object.values(r)) assert.ok(!Array.isArray(v));
-  });
   test('ningún registro guarda arreglos (Firestore, L-30)', () => {
     for (const r of libro.registros) for (const v of Object.values(r)) assert.ok(!Array.isArray(v));
   });
 });
 
 describe('Bitácora · avisos de calidad del dato', () => {
-  const libro = leerLibro({ [HOJA_TX]: TX, [HOJA_PRED]: PRED, [HOJA_AHORRO]: AHORRO });
+  const libro = leerLibro({ [HOJA_TX]: TX, Ejecucion_Predictivo: PRED, Ahorro_Potencial_BT: AHORRO });
   const av = avisosDe(libro).join('\n');
   test('fecha imposible, sin fecha, mes que no casa, departamento y aliado mal puestos', () => {
     assert.match(av, /Fila 3 \(T9-X\/Y-BBB\): la fecha «31\/02\/2026» no existe/);
@@ -97,10 +93,9 @@ describe('Bitácora · avisos de calidad del dato', () => {
     assert.match(av, /DEPARTAMENTO = «ORIENTE»/);
     assert.match(av, /ALIADO = «BT»/);
   });
-  test('valor de brigada igual al total de una cotización', () => {
-    assert.match(av, /Fila 2 \(T9-X\/Y-AAA, brigada BT\): trae VALOR \$ 1\.000\.000, idéntico al total de la cotización/);
+  test('ya no avisa de las otras hojas (predictivo de otro año, cotizaciones)', () => {
+    assert.doesNotMatch(av, /cotización|Ejecucion_Predictivo/);
   });
-  test('predictivo de otro año', () => { assert.match(av, /Ejecucion_Predictivo: sus 1 registros tienen fecha de 2025, no de 2026/); });
   test('libro vacío avisa y no revienta', () => {
     assert.equal(avisosDe(leerLibro({})).length, 1);
     assert.equal(resumir(leerLibro({})).total, 0);
@@ -108,7 +103,7 @@ describe('Bitácora · avisos de calidad del dato', () => {
 });
 
 describe('Bitácora · resumen', () => {
-  const s = resumir(leerLibro({ [HOJA_TX]: TX, [HOJA_PRED]: PRED, [HOJA_AHORRO]: AHORRO }));
+  const s = resumir(leerLibro({ [HOJA_TX]: TX }));
   test('totales, equipos sin los genéricos y valor', () => {
     assert.equal(s.total, 4);
     assert.equal(s.equipos, 2);
@@ -132,8 +127,6 @@ describe('Bitácora · resumen', () => {
     assert.equal(s.equiposTop[0].matricula, 'T9-X/Y-BBB');
     assert.equal(s.equiposTop[0].n, 2);
     assert.deepEqual(s.reemplazos, [['RELE BUCHOLZ', 1]]);
-    assert.equal(s.ahorroTotal, 1000000);
-    assert.equal(s.cotizaciones[0].renglones.length, 2);
   });
   test('último registro y meses ordenados', () => {
     assert.deepEqual(s.ultimo, { fecha: '2026-07-14', matricula: 'ZONA ORIENTE' });

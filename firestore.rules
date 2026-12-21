@@ -1645,6 +1645,32 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    // ── Bitácora · Mantenimiento PREDICTIVO (pestaña 2 de pages/bitacora.html, 2026-12-21) ──
+    // Un documento por carga del libro predictivo (pruebas eléctricas y termografía). Misma forma de acceso que
+    // bitacora_cargas: lee el equipo (no el visitante, `list` solo con limit ≤ 5), crea solo un admin a su nombre con
+    // la hora del servidor, nadie cambia ni borra.
+    match /bitacora_predictivo_cargas/{id} {
+      allow get: if isTeamMember();
+      allow list: if isTeamMember() && request.query.limit <= 5;
+      allow create: if hasProfile() && isAdmin()
+                    && request.resource.data.keys().hasOnly(['version', 'hojaPruebas', 'hojaTermografia', 'pruebas', 'termografias',
+                                                             'archivo', 'cargadoPor', 'cargadoEn'])
+                    && request.resource.data.keys().hasAll(['version', 'pruebas', 'termografias', 'archivo', 'cargadoPor', 'cargadoEn'])
+                    && request.resource.data.version == 1
+                    && request.resource.data.pruebas is list
+                    && request.resource.data.termografias is list
+                    && request.resource.data.pruebas.size() <= 3000
+                    && request.resource.data.termografias.size() <= 3000
+                    && request.resource.data.pruebas.size() + request.resource.data.termografias.size() > 0
+                    && request.resource.data.archivo is string
+                    && request.resource.data.archivo.size() <= 200
+                    && request.resource.data.cargadoPor is map
+                    && request.resource.data.cargadoPor.keys().hasOnly(['uid', 'nombre'])
+                    && request.resource.data.cargadoPor.uid == request.auth.uid
+                    && request.resource.data.cargadoEn == request.time;
+      allow update, delete: if false;
+    }
+
     // ── Cargabilidad SCADA (ADR-122, decisión del Ingeniero 2026-09-30) ──────────────
     // Mediciones horarias del SCADA por punto y mes, ya limpias y compactas (Bytes), su
     // resumen mensual, el catálogo de lo cargado, la homologación matrícula ↔ punto y el

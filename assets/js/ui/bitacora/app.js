@@ -1,7 +1,9 @@
 // Bitácora de transformadores AT · pantalla. La página pages/bitacora.html la carga con import() (L-102).
-// Espera la sesión del guard (`sgm:session-ready`). Lee la ÚLTIMA carga de `bitacora_cargas` (un documento por carga
-// del Excel; nada se borra ni se pisa: la carga nueva queda encima). Solo un administrador con perfil activo ve el
-// panel «Cargar Excel». Los datos del libro (valores, órdenes) viven en Firestore, nunca en este repositorio público.
+// Dos pestañas (orden del Ingeniero, 2026-12-21): «Mantenimiento especializado» (libro BITACORA TRAFOS AT, solo su
+// hoja Ejecucion_TX → `bitacora_cargas`) y «Mantenimiento predictivo» (libro BITACORA DE PREDICTIVO: pruebas eléctricas
+// y termografía → `bitacora_predictivo_cargas`). De cada colección se lee la ÚLTIMA carga; nada se borra ni se pisa.
+// Solo un administrador con perfil activo ve los paneles «Cargar Excel». Los datos viven en Firestore, nunca en este
+// repositorio público. Las pestañas son radios + CSS: se ven y cambian aunque falle el JavaScript de la página.
 import { collection, query, orderBy, limit, getDocs, addDoc, serverTimestamp }
   from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 import { getDbSafe } from '../../firebase-init.js';
@@ -9,8 +11,12 @@ import {
   COL_CARGAS, MESES, leerLibro, avisosDe, resumir, registrosDelMes, pesos, millones,
 } from '../../domain/bitacora.js';
 import {
+  COL_CARGAS_PRED, leerLibroPredictivo, resumirPredictivo, avisosPredictivo,
+} from '../../domain/bitacora_predictivo.js';
+import {
   esc, barrasMesGrupo, barrasValorMes, barrasH, dona, barra100, COLOR_GRUPO, COLOR_CONDICION, COLOR_ZONA,
 } from './graficas.js';
+import { pintarPredictivo } from './predictivo.js';
 
 const SHEETJS_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
 let _sheetjs = null;
@@ -42,19 +48,40 @@ const fechaCorta = (ts) => {
 };
 const capital = (s) => s.charAt(0) + s.slice(1).toLowerCase();
 
-const MARCO = `
-  <section class="bit-carga" data-bit="carga" hidden>
-    <h2>Cargar el Excel de la bitácora</h2>
-    <p class="bit-ayuda">Archivo <code>BITACORA TRAFOS AT ….xlsx</code> con la hoja <code>Ejecucion_TX</code> (y, si están, Predictivo,
-      Izaje y Transporte, Garantías WEG y Ahorro Potencial BT). Primero se muestra lo que se leyó; se guarda solo al confirmar.
-      La carga anterior no se borra: queda guardada y la nueva pasa a ser la que se ve.</p>
-    <input type="file" accept=".xlsx,.xlsm,.xls" data-bit="archivo" aria-label="Archivo Excel de la bitácora">
-    <div data-bit="previa" class="bit-previa" role="status" aria-live="polite"></div>
-  </section>
-  <p class="bit-origen" data-bit="origen"></p>
-  <div data-bit="cuerpo"><p class="bit-nota">Cargando la bitácora…</p></div>`;
+/** Las dos secciones. `id` = prefijo de sus data-bit; `col` = colección; `leer` = hojas → libro. */
+const SECCIONES = [
+  {
+    id: 'esp', titulo: 'Mantenimiento especializado', col: COL_CARGAS,
+    ayuda: 'Archivo <code>BITACORA TRAFOS AT ….xlsx</code>. Se lee solo la hoja <code>Ejecucion_TX</code>; las demás hojas del libro no se tienen en cuenta.',
+    leer: leerLibro,
+    resumenCarga: (l) => { const s = resumir(l); return { n: s.total, texto: `<b>${s.total}</b> registros, ${s.equipos} equipos, ${millones(s.valorTotal)} registrados · ${avisosDe(l).length} avisos de calidad` }; },
+  },
+  {
+    id: 'pred', titulo: 'Mantenimiento predictivo', col: COL_CARGAS_PRED,
+    ayuda: 'Archivo <code>BITACORA DE PREDICTIVO … - TRANSFORMADORES.xlsx</code> con la hoja de pruebas eléctricas (su nombre dice «Pruebas») y la de termografía (dice «Termografia»).',
+    leer: leerLibroPredictivo,
+    resumenCarga: (l) => { const s = resumirPredictivo(l); return { n: s.total, texto: `<b>${s.pruebas}</b> pruebas eléctricas y <b>${s.termografias}</b> termografías, ${s.equipos} equipos, ${millones(s.valorTotal)} en pruebas · ${s.desfavorables} desfavorables · ${avisosPredictivo(l).length} avisos de calidad` }; },
+  },
+];
 
-/** Todo el tablero a partir del libro (lo que devolvió `leerLibro`). */
+export function marco() {
+  const pestanas = SECCIONES.map((s, i) => `<input type="radio" name="bit-pestana" id="bit-p-${s.id}" class="bit-radio"${i === 0 ? ' checked' : ''}>
+    <label for="bit-p-${s.id}" class="bit-pestana">${s.titulo}</label>`).join('');
+  const paneles = SECCIONES.map((s) => `<div class="bit-panel" data-panel="${s.id}">
+    <section class="bit-carga" data-bit="${s.id}-carga" hidden>
+      <h2>Cargar el Excel · ${s.titulo}</h2>
+      <p class="bit-ayuda">${s.ayuda} Primero se muestra lo que se leyó; se guarda solo al confirmar. La carga anterior no se borra:
+        queda guardada y la nueva pasa a ser la que se ve.</p>
+      <input type="file" accept=".xlsx,.xlsm,.xls,.xlsb" data-bit="${s.id}-archivo" aria-label="Archivo Excel · ${s.titulo}">
+      <div data-bit="${s.id}-previa" class="bit-previa" role="status" aria-live="polite"></div>
+    </section>
+    <p class="bit-origen" data-bit="${s.id}-origen"></p>
+    <div data-bit="${s.id}-cuerpo"><p class="bit-nota">Cargando…</p></div>
+  </div>`).join('');
+  return `<div class="bit-pestanas" role="group" aria-label="Tipo de mantenimiento">${pestanas}</div>${paneles}`;
+}
+
+/** Tablero ESPECIALIZADO a partir del libro (lo que devolvió `leerLibro` o lo guardado en Firestore). */
 export function pintarTablero(libro) {
   const s = resumir(libro);
   const avisos = avisosDe(libro);
@@ -89,7 +116,7 @@ export function pintarTablero(libro) {
   </div>
 
   <section class="bit-card"><h2>Dinero ejecutado por mes <small>millones de pesos · solo registros con VALOR (contratistas)</small></h2>${barrasValorMes(s.valorPorMes)}
-    ${s.valorPorMes.some((v, i) => !v && s.porMesGrupo[i] && Object.values(s.porMesGrupo[i]).some(Boolean))
+    ${s.valorPorMes.some((v, i) => !v && Object.values(s.porMesGrupo[i]).some(Boolean))
       ? `<p class="bit-nota">Meses con trabajos pero sin VALOR en el Excel: ${s.valorPorMes.map((v, i) => (!v && Object.values(s.porMesGrupo[i]).some(Boolean) ? capital(MESES[i]) : null)).filter(Boolean).join(', ')}.</p>` : ''}</section>
 
   <div class="bit-g2">
@@ -122,15 +149,6 @@ export function pintarTablero(libro) {
       <ul class="bit-ul">${s.reemplazos.map(([k, v]) => `<li>${esc(k)} <b>×${v}</b></li>`).join('') || '<li>Ninguno.</li>'}</ul></section>
   </div>
 
-  <section class="bit-card"><h2>Las otras hojas del libro</h2><div class="bit-mini">
-    <div class="bit-mk"><div class="bit-k-v">${s.predictivo}</div><div class="bit-k-l2">Predictivo${s.aniosPredictivo.length ? `<br><span class="bit-mut">fechas ${s.aniosPredictivo.join(', ')}</span>` : ''}</div></div>
-    <div class="bit-mk"><div class="bit-k-v">${s.izaje}</div><div class="bit-k-l2">Izaje y transporte</div></div>
-    <div class="bit-mk"><div class="bit-k-v">${s.garantias}</div><div class="bit-k-l2">Garantías WEG${s.garantias ? '' : '<br><span class="bit-mut">hoja sin registros</span>'}</div></div>
-    <div class="bit-mk"><div class="bit-k-v">${millones(s.ahorroTotal)}</div><div class="bit-k-l2">Ahorro potencial BT<br><span class="bit-mut">${s.cotizaciones.length} cotizaciones de mantenimiento menor</span></div></div>
-  </div>
-  <div class="bit-cotiz">${s.cotizaciones.map((c) => `<div class="bit-cz"><b>${esc(c.titulo)}</b><span class="bit-dinero">${c.total != null ? pesos(c.total) : 'sin total'}</span><div class="bit-mut bit-sm">${c.renglones.map(esc).join(' · ')}</div></div>`).join('')}</div>
-  ${predictivo(libro)}</section>
-
   <section class="bit-card bit-alerta"><h2>Calidad del dato <small>lo que conviene corregir en el Excel</small></h2><ul class="bit-ul">${avisos.map((a) => `<li>${esc(a)}</li>`).join('')}</ul></section>
 
   <section class="bit-card"><h2>Bitácora completa <small>${s.total} registros, mes a mes</small></h2>${listado}
@@ -154,14 +172,8 @@ function registro(r) {
     </div></div></div>`;
 }
 
-function predictivo(libro) {
-  const p = libro.predictivo || [];
-  if (!p.length) return '';
-  return `<h3>Predictivo · ${p.length} registros</h3><div class="bit-pred">${p.map((r) => `<div><span class="bit-mut">${esc(r.fecha || r.fechaTexto || '—')}</span> <b>${esc(r.matricula)}</b> · ${esc(r.subestacion)} — ${esc(r.actividad)}</div>`).join('')}</div>`;
-}
-
-/** Excel (ArrayBuffer) → libro, con el lector SheetJS del navegador. */
-export async function leerArchivo(buffer) {
+/** Excel (ArrayBuffer) → { hojas, desplazamientos } con el lector SheetJS del navegador. */
+export async function leerHojas(buffer) {
   const XLSX = await cargarSheetJS();
   const wb = XLSX.read(buffer, { type: 'array' });
   const hojas = {}; const desp = {};
@@ -170,72 +182,90 @@ export async function leerArchivo(buffer) {
     hojas[n] = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null, blankrows: true });
     desp[n] = ws['!ref'] ? XLSX.utils.decode_range(ws['!ref']).s.r + 1 : 1;
   }
+  return { hojas, desp };
+}
+/** Compatibilidad con el banco local: Excel especializado → libro. */
+export async function leerArchivo(buffer) {
+  const { hojas, desp } = await leerHojas(buffer);
   return leerLibro(hojas, desp);
 }
 
 /** Monta la Bitácora en `raiz`. */
 export async function montarBitacora(raiz) {
-  raiz.innerHTML = MARCO;
+  raiz.innerHTML = marco();
   const q = (k) => raiz.querySelector(`[data-bit="${k}"]`);
   const sesion = await esperarSesion();
   const db = getDbSafe();
-  if (!sesion || !db) { q('cuerpo').innerHTML = '<p class="bit-nota">Sin sesión.</p>'; return; }
+  if (!sesion || !db) { SECCIONES.forEach((s) => { q(`${s.id}-cuerpo`).innerHTML = '<p class="bit-nota">Sin sesión.</p>'; }); return; }
   const esAdmin = sesion.role === 'admin' && sesion.profile?.activo === true;
-  q('carga').hidden = !esAdmin;
+  SECCIONES.forEach((s) => { q(`${s.id}-carga`).hidden = !esAdmin; });
 
-  const recargar = async () => {
-    try {
-      const snap = await getDocs(query(collection(db, COL_CARGAS), orderBy('cargadoEn', 'desc'), limit(1)));
-      if (snap.empty) {
-        q('origen').textContent = '';
-        q('cuerpo').innerHTML = `<section class="bit-card bit-vacio"><h2>Aún no se ha cargado la bitácora</h2>
-          <p>${esAdmin ? 'Cargue el Excel con el recuadro de arriba.' : 'Un administrador debe cargar el Excel de la bitácora.'}</p></section>`;
-        return;
-      }
-      const d = snap.docs[0].data();
-      q('origen').innerHTML = `Fuente: <b>${esc(d.archivo)}</b> · cargado el ${esc(fechaCorta(d.cargadoEn))} por ${esc(d.cargadoPor?.nombre || '—')}`;
-      q('cuerpo').innerHTML = pintarTablero(d);
-    } catch (err) {
-      console.error('[bitacora] lectura:', err);
-      q('cuerpo').innerHTML = `<p class="bit-nota">No se pudo leer la bitácora: ${esc(err.code || err.message)}</p>`;
+  const ultimo = { esp: null, pred: null };
+  const leerUltima = async (s) => {
+    const snap = await getDocs(query(collection(db, s.col), orderBy('cargadoEn', 'desc'), limit(1)));
+    return snap.empty ? null : snap.docs[0].data();
+  };
+  const pintar = (s) => {
+    const d = ultimo[s.id];
+    if (!d) {
+      q(`${s.id}-origen`).textContent = '';
+      q(`${s.id}-cuerpo`).innerHTML = `<section class="bit-card bit-vacio"><h2>Aún no se ha cargado la bitácora de ${s.titulo.toLowerCase()}</h2>
+        <p>${esAdmin ? 'Cargue el Excel con el recuadro de arriba.' : 'Un administrador debe cargar el Excel.'}</p></section>`;
+      return;
     }
+    q(`${s.id}-origen`).innerHTML = `Fuente: <b>${esc(d.archivo)}</b> · cargado el ${esc(fechaCorta(d.cargadoEn))} por ${esc(d.cargadoPor?.nombre || '—')}`;
+    q(`${s.id}-cuerpo`).innerHTML = s.id === 'esp' ? pintarTablero(d) : pintarPredictivo(d, ultimo.esp);
+  };
+  const recargar = async () => {
+    await Promise.all(SECCIONES.map(async (s) => {
+      try { ultimo[s.id] = await leerUltima(s); } catch (err) {
+        console.error(`[bitacora] lectura ${s.id}:`, err);
+        ultimo[s.id] = null;
+        q(`${s.id}-cuerpo`).innerHTML = `<p class="bit-nota">No se pudo leer: ${esc(err.code || err.message)}</p>`;
+        s.error = true; return;
+      }
+      s.error = false;
+    }));
+    SECCIONES.forEach((s) => { if (!s.error) pintar(s); });
   };
   await recargar();
 
-  q('archivo').addEventListener('change', async (e) => {
-    const f = e.target.files[0]; if (!f) return;
-    q('previa').innerHTML = '<p>Leyendo el Excel…</p>';
-    let libro;
-    try {
-      libro = await leerArchivo(await f.arrayBuffer());
-    } catch (err) {
-      q('previa').innerHTML = `<p class="bit-error">No se pudo leer: ${esc(err.message)}</p>`;
-      return;
-    }
-    const s = resumir(libro);
-    if (!s.total) {
-      q('previa').innerHTML = `<p class="bit-error">${esc(f.name)}: no se encontró la hoja Ejecucion_TX con registros. No se guarda nada.</p>`;
-      return;
-    }
-    q('previa').innerHTML = `<p>${esc(f.name)}: <b>${s.total}</b> registros, ${s.equipos} equipos, ${millones(s.valorTotal)} registrados ·
-      predictivo ${s.predictivo} · izaje ${s.izaje} · ${s.cotizaciones.length} cotizaciones · ${avisosDe(libro).length} avisos de calidad.</p>
-      <button type="button" class="btn btn-primary" data-bit="confirmar">Guardar esta carga</button>`;
-    q('confirmar').addEventListener('click', async () => {
-      q('confirmar').disabled = true;
+  for (const s of SECCIONES) {
+    q(`${s.id}-archivo`).addEventListener('change', async (e) => {
+      const f = e.target.files[0]; if (!f) return;
+      const previa = q(`${s.id}-previa`);
+      previa.innerHTML = '<p>Leyendo el Excel…</p>';
+      let libro;
       try {
-        await addDoc(collection(db, COL_CARGAS), {
-          ...libro,
-          archivo: f.name.slice(0, 200),
-          cargadoPor: { uid: sesion.user.uid, nombre: sesion.profile?.nombre || '' },
-          cargadoEn: serverTimestamp(),
-        });
-        q('previa').innerHTML = `<p class="bit-ok-t">✔ Guardada: ${s.total} registros.</p>`;
-        q('archivo').value = '';
-        await recargar();
+        const { hojas, desp } = await leerHojas(await f.arrayBuffer());
+        libro = s.leer(hojas, desp);
       } catch (err) {
-        console.error('[bitacora] guardar:', err);
-        q('previa').innerHTML = `<p class="bit-error">No se guardó: ${esc(err.code || err.message)}</p>`;
+        previa.innerHTML = `<p class="bit-error">No se pudo leer: ${esc(err.message)}</p>`;
+        return;
       }
-    }, { once: true });
-  });
+      const r = s.resumenCarga(libro);
+      if (!r.n) {
+        previa.innerHTML = `<p class="bit-error">${esc(f.name)}: no se encontraron registros para ${s.titulo.toLowerCase()}. No se guarda nada.</p>`;
+        return;
+      }
+      previa.innerHTML = `<p>${esc(f.name)}: ${r.texto}.</p><button type="button" class="btn btn-primary" data-bit="${s.id}-confirmar">Guardar esta carga</button>`;
+      q(`${s.id}-confirmar`).addEventListener('click', async () => {
+        q(`${s.id}-confirmar`).disabled = true;
+        try {
+          await addDoc(collection(db, s.col), {
+            ...libro,
+            archivo: f.name.slice(0, 200),
+            cargadoPor: { uid: sesion.user.uid, nombre: sesion.profile?.nombre || '' },
+            cargadoEn: serverTimestamp(),
+          });
+          previa.innerHTML = `<p class="bit-ok-t">✔ Guardada: ${r.n} registros.</p>`;
+          q(`${s.id}-archivo`).value = '';
+          await recargar();
+        } catch (err) {
+          console.error(`[bitacora] guardar ${s.id}:`, err);
+          previa.innerHTML = `<p class="bit-error">No se guardó: ${esc(err.code || err.message)}</p>`;
+        }
+      }, { once: true });
+    });
+  }
 }
