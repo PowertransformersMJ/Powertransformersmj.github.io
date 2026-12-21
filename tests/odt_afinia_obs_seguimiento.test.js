@@ -87,9 +87,9 @@ describe('seguimiento · dominio', () => {
 });
 
 // ── Pantalla ─────────────────────────────────────────────────────────────────────────────────────────────────────
+// El doble de DOM se pone DENTRO de la suite de pantalla: en Node 20 (el de la CI) un before() de raíz registrado
+// después de la primera suite no corre antes de esta (en Node 24 sí); así lo vio la CI del merge 44be706.
 let guardado;
-before(() => { guardado = globalThis.document; globalThis.document = crearDomFalso(); });
-after(() => { if (guardado === undefined) delete globalThis.document; else globalThis.document = guardado; });
 
 const ADMIN = { uid: 'uid-admin-prueba', nombre: 'Admin De Prueba', correoPerfil: 'admin@prueba.test', rol: 'admin', esAdmin: true, legacy: false };
 const AZT = { uid: 'uid-azt-prueba', nombre: 'Azt De Prueba', correoPerfil: 'azt@prueba.test', rol: 'tecnico', esAdmin: false, legacy: false };
@@ -112,6 +112,8 @@ const { montarPorSubsanar } = await import('../assets/js/ui/odt-afinia/por-subsa
 const espera = async (cond) => { for (let i = 0; i < 50 && !cond(); i++) await new Promise((r) => setTimeout(r, 5)); };
 
 describe('seguimiento · pantalla', () => {
+  before(() => { guardado = globalThis.document; globalThis.document = crearDomFalso(); });
+  after(() => { if (guardado === undefined) delete globalThis.document; else globalThis.document = guardado; });
   test('indicadores arriba, tarjeta solo de la abierta, resuelta en la tabla y contratista del corte', async () => {
     const { repo, resuelta } = await base();
     const c = document.createElement('div');
