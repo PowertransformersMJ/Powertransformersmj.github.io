@@ -189,3 +189,96 @@ export function avisosPredictivo(libro) {
   if (T.length && T.every((r) => !r.observaciones)) av.push(`Termografía: los ${T.length} registros no traen hallazgo en OBSERVACIONES; solo se puede medir la cobertura.`);
   return av;
 }
+
+// ── Indicadores por zona, listado de equipos y texto de búsqueda (pedido del Ingeniero, 2026-12-21) ──
+
+export const ZONAS = ['BOLIVAR', 'OCCIDENTE', 'ORIENTE'];
+/** Zona del registro: la columna ZONA si es una zona; si no, DEPARTAMENTO cuando trae una zona (las dos columnas
+ *  vienen cruzadas en algunas filas: DEPARTAMENTO «OCCIDENTE», ZONA «CORDOBA»); si ninguna, «SIN ZONA». */
+export function zonaDe(r) {
+  if (ZONAS.includes(r?.zona)) return r.zona;
+  if (ZONAS.includes(r?.departamento)) return r.departamento;
+  return 'SIN ZONA';
+}
+
+/** Indicadores por zona, en el orden de ZONAS (y «SIN ZONA» al final si hay). */
+export function porZona(libro) {
+  const P = libro?.pruebas || [];
+  const T = libro?.termografias || [];
+  const zonas = [...ZONAS, ...(P.concat(T).some((r) => zonaDe(r) === 'SIN ZONA') ? ['SIN ZONA'] : [])];
+  return zonas.map((z) => {
+    const p = P.filter((r) => zonaDe(r) === z);
+    const t = T.filter((r) => zonaDe(r) === z);
+    const conValor = p.filter((r) => r.valor != null);
+    const sat = p.filter((r) => r.resultado === 'Satisfactoria').length;
+    const desf = p.filter((r) => r.resultado === 'Desfavorable').length;
+    return {
+      zona: z,
+      pruebas: p.length,
+      termografias: t.length,
+      equipos: new Set([...p, ...t].map((r) => r.matricula).filter(esEquipo)).size,
+      subestaciones: new Set([...p, ...t].map((r) => r.subestacion).filter(Boolean)).size,
+      valor: conValor.reduce((a, r) => a + r.valor, 0),
+      satisfactorias: sat,
+      desfavorables: desf,
+      sinResultado: p.length - sat - desf,
+      corregidas: [...p, ...t].filter((r) => !ZONAS.includes(r.zona) && ZONAS.includes(r.departamento)).length,
+    };
+  });
+}
+
+/** Clave del equipo en el listado: la matrícula; un respaldo, bancada o móvil se agrupa con su subestación. */
+const claveEquipo = (r) => (esEquipo(r.matricula) ? r.matricula : `${r.matricula || '—'} · ${r.subestacion || '—'}`);
+const ORDEN_RESULTADO = { Desfavorable: 0, 'Por revisar': 1, Satisfactoria: 2, 'Sin resultado': 3 };
+
+/** Listado de equipos con el detalle de las pruebas que se les hicieron. Orden: zona, subestación, matrícula. */
+export function equiposPredictivo(libro) {
+  const m = new Map();
+  const base = (r) => {
+    const k = claveEquipo(r);
+    if (!m.has(k)) {
+      m.set(k, {
+        clave: k, matricula: r.matricula, subestacion: r.subestacion, zona: zonaDe(r), kva: r.kva, generico: !esEquipo(r.matricula),
+        pruebas: [], termografias: [], tipos: new Map(), valor: 0, fechas: [],
+      });
+    }
+    const e = m.get(k);
+    if (!e.kva && r.kva) e.kva = r.kva;
+    if (r.fecha) e.fechas.push(r.fecha);
+    return e;
+  };
+  for (const r of libro?.pruebas || []) {
+    const e = base(r);
+    e.pruebas.push({ fecha: r.fecha, actividad: r.actividad, resultado: r.resultado, observaciones: r.observaciones, valor: r.valor, tipo: r.tipo, numero: r.numero });
+    for (const n of pruebasDe(r.actividad)) e.tipos.set(n, (e.tipos.get(n) || 0) + 1);
+    e.valor += r.valor || 0;
+  }
+  for (const r of libro?.termografias || []) base(r).termografias.push({ fecha: r.fecha, tipo: r.tipo });
+  const orden = (z) => { const i = ZONAS.indexOf(z); return i < 0 ? 9 : i; };
+  return [...m.values()].map((e) => {
+    const pr = [...e.pruebas].sort((a, b) => ((a.fecha || '') < (b.fecha || '') ? -1 : 1));
+    const ultima = pr.length ? pr[pr.length - 1] : null;
+    const peor = pr.length ? [...pr].sort((a, b) => ORDEN_RESULTADO[a.resultado] - ORDEN_RESULTADO[b.resultado])[0].resultado : null;
+    const fechas = [...e.fechas].sort();
+    return {
+      ...e,
+      pruebas: pr,
+      tipos: PRUEBAS.map(([n]) => [n, e.tipos.get(n) || 0]).concat([['Otra', e.tipos.get('Otra') || 0]]).filter(([, c]) => c > 0),
+      ultimoResultado: ultima?.resultado || null,
+      peorResultado: peor,
+      primera: fechas[0] || null,
+      ultimaFecha: fechas[fechas.length - 1] || null,
+    };
+  }).sort((a, b) => orden(a.zona) - orden(b.zona) || a.subestacion.localeCompare(b.subestacion) || a.clave.localeCompare(b.clave));
+}
+
+/** Texto en el que busca el buscador: sin tildes y en minúsculas. */
+export function normalizarBusqueda(s) {
+  return String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+/** ¿El registro (o equipo) casa con TODAS las palabras buscadas? `texto` ya normalizado. */
+export function casaBusqueda(texto, consulta) {
+  const q = normalizarBusqueda(consulta);
+  if (!q) return true;
+  return q.split(' ').every((w) => texto.includes(w));
+}
