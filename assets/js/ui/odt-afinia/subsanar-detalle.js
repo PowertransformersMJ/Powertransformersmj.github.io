@@ -106,6 +106,9 @@ export async function montarDetalleObs(contenedor, p) {
     return null;
   }
   cargando.remove();
+  // 2026-12-21: la línea de tiempo de cada punto (a la vista) vive en un archivo NUEVO; si no carga, queda el «Rastro» de antes (L-102).
+  const seg = await import('./subsanar-seguimiento.js')
+    .then((m) => (m && typeof m.lineaPunto === 'function' ? m : null), () => null);
 
   /** Después de un cambio: se vuelve a leer del servidor y se muestra el mensaje; la pestaña recuenta. */
   const recargar = (msg) => {
@@ -165,7 +168,10 @@ export async function montarDetalleObs(contenedor, p) {
       h('div', { class: 'odt-obs-linea' },
         h('span', { class: 'odt-chip odt-chip--' + estado.toLowerCase(), text: ETIQUETA_PUNTO[estado] || estado || '—' }),
         h('span', { class: 'odt-mini', text: 'Le toca: ' + (ETIQUETA_QUIEN[pt.quien] || '—') })));
-    li.appendChild(rastro.length
+    let linea = null;
+    if (seg) { try { linea = seg.lineaPunto(pt, obs, textoRastro); } catch (_) { linea = null; } }
+    if (linea) li.appendChild(linea);
+    else li.appendChild(rastro.length
       ? h('details', { class: 'odt-detalles odt-obs-rastro' },
         h('summary', { text: 'Rastro (' + rastro.length + (rastro.length === 1 ? ' cambio)' : ' cambios)') }),
         h('ol', { class: 'odt-obs-rastro-lista' }, rastro.map((e) => h('li', {
