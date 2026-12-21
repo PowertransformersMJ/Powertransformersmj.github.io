@@ -1,5 +1,5 @@
 // ══════════════════════════════════════════════════════════════
-// SGM · TRANSPOWER — Informe Brigada · ARCHIVOS GUARDADOS (99 §271) · repositorio LOCAL
+// SGM · TRANSPOWER — Informe Brigada · ARCHIVOS GUARDADOS (99 §272) · repositorio LOCAL
 // ──────────────────────────────────────────────────────────────
 // Mismo contrato que data/informes_brigada_guardados.js (nube), TODO en memoria
 // de esta página: las metas y los bytes se pierden al recargar (un PDF no cabe

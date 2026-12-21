@@ -1,5 +1,5 @@
 // ══════════════════════════════════════════════════════════════
-// Informe Brigada · ARCHIVOS GUARDADOS (99 §271) · reglas en el emulador
+// Informe Brigada · ARCHIVOS GUARDADOS (99 §272) · reglas en el emulador
 // ──────────────────────────────────────────────────────────────
 // Firestore: informes_brigada_guardados/{gid} (la meta: subido o generado; retirar).
 // Storage:   informes_brigada_guardados/{gid}/{aid} (los bytes).
@@ -257,6 +257,15 @@ describe('F2 · la forma exacta de la meta', () => {
     await assertFails(subido(E, { equipo_ref: { ...EQUIPO, matricula: '' } }));
     await assertFails(subido(E, { equipo_ref: { ...EQUIPO, zona: 'X' } }));
   });
+  test('SEG-1: subestación hasta 120 y serie hasta 80, como texto; sin ellas también; la serie de 900 KB o un mapa no', async () => {
+    await assertSucceeds(subido(E, { equipo_ref: { ...EQUIPO, subestacion: 's'.repeat(120), serie: 'x'.repeat(80) } }));
+    await assertFails(subido(E, { equipo_ref: { ...EQUIPO, subestacion: 's'.repeat(121) } }));
+    await assertFails(subido(E, { equipo_ref: { ...EQUIPO, serie: 'x'.repeat(81) } }));
+    await assertFails(subido(E, { equipo_ref: { ...EQUIPO, serie: 'x'.repeat(900 * 1024) } }));
+    await assertFails(subido(E, { equipo_ref: { ...EQUIPO, subestacion: { a: [1, 2, 3] } } }));
+    await assertFails(subido(E, { equipo_ref: { ...EQUIPO, serie: 7 } }));
+    await assertSucceeds(subido(E, { equipo_ref: { transformador_id: 'tx-ensayo-1', matricula: 'T9-Z/Z-PRU' } }), 'sin subestación ni serie');
+  });
   test('título: 2 no; 3 y 200 sí; 201 o con salto de línea no', async () => {
     await assertFails(subido(E, { titulo: 'ab' }));
     await assertSucceeds(subido(E, { titulo: 'abc' }));
@@ -442,6 +451,13 @@ describe('S1 · subir los bytes: editor, octet-stream, 1 B a 50 MB, con huella, 
     await assertFails(subir('ibg_editor', nuevoIdGuardado(), undefined, BYTES, { contentType: 'application/octet-stream' }));
     await assertFails(subir('ibg_editor', nuevoIdGuardado(), undefined, BYTES, { contentType: 'application/octet-stream', customMetadata: { huella: 'ab' } }));
     await assertFails(subir('ibg_editor', nuevoIdGuardado(), undefined, BYTES, { contentType: 'application/octet-stream', customMetadata: { huella: 'AB'.repeat(32) } }));
+  });
+  test('SEG-4: metadatos propios, SOLO la huella (nada de nombres ni datos personales en claves inventadas)', async () => {
+    await assertSucceeds(subir('ibg_editor', nuevoIdGuardado(), undefined, BYTES, { contentType: 'application/octet-stream', customMetadata: { huella: H } }));
+    await assertFails(subir('ibg_editor', nuevoIdGuardado(), undefined, BYTES,
+      { contentType: 'application/octet-stream', customMetadata: { huella: H, titular: 'Persona Inventada Ensayo' } }));
+    await assertFails(subir('ibg_editor', nuevoIdGuardado(), undefined, BYTES,
+      { contentType: 'application/octet-stream', customMetadata: { huella: H, nombre: 'Informe de ensayo.pdf' } }));
   });
   test('50 MiB sí y 50 MiB + 1 no', { timeout: 180000 }, async () => {
     await assertSucceeds(subir('ibg_editor', nuevoIdGuardado(), undefined, new Uint8Array(MIB50)));

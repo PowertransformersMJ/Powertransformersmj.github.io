@@ -1,4 +1,4 @@
-// Informe Brigada · ARCHIVOS GUARDADOS (99 §271) · batería COMÚN del contrato del repositorio (§2.1).
+// Informe Brigada · ARCHIVOS GUARDADOS (99 §272) · batería COMÚN del contrato del repositorio (§2.1).
 // Ayudante (no es `.test.js`): la registran
 //   · tests/informe_brigada_guardados_datos.test.js           → contra el repositorio LOCAL (en memoria);
 //   · tests-rules/informes_brigada_guardados.rules.test.js     → contra la NUBE (emulador, reglas reales).

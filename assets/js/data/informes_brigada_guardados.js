@@ -1,5 +1,5 @@
 // ══════════════════════════════════════════════════════════════
-// SGM · TRANSPOWER — Informe Brigada · ARCHIVOS GUARDADOS (99 §271) · repositorio NUBE
+// SGM · TRANSPOWER — Informe Brigada · ARCHIVOS GUARDADOS (99 §272) · repositorio NUBE
 // ──────────────────────────────────────────────────────────────
 // Firestore: informes_brigada_guardados/{gid}  una META por archivo (sin bytes)
 // Storage:   informes_brigada_guardados/{gid}/{aid}  los bytes, siempre como

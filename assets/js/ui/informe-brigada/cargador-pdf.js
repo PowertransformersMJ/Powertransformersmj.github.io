@@ -1,5 +1,5 @@
 // ══════════════════════════════════════════════════════════════════════════════
-// SGM · TRANSPOWER — Informe de Mantenimiento Brigada · cargador VERIFICADO de pdf-lib (99 §271)
+// SGM · TRANSPOWER — Informe de Mantenimiento Brigada · cargador VERIFICADO de pdf-lib (99 §272)
 // ──────────────────────────────────────────────────────────────────────────────
 // COPIA del cargador de la Firma de ODT Afinia (`ui/odt-afinia/comun.js`, cargarPdfLib),
 // no importación: importar `comun.js` traería el dominio de la ODT a esta página y ataría

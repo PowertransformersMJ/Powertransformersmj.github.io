@@ -1,4 +1,4 @@
-// Informe Brigada · ARCHIVOS GUARDADOS (99 §271) · dominio PURO (assets/js/domain/informe_brigada_guardados.js):
+// Informe Brigada · ARCHIVOS GUARDADOS (99 §272) · dominio PURO (assets/js/domain/informe_brigada_guardados.js):
 // ids, rutas, tipos por los BYTES, nombres, fechas de Colombia, la meta (la regla escrita en JS) en las DOS
 // direcciones, los planes, la tabla «Todos los informes» y los amarres con firestore.rules y storage.rules.
 // Datos INVENTADOS (prefijos ib_/ibg_, matrícula T9-Z/Z-PRU). Bytes sintéticos.
@@ -8,13 +8,14 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { ErrorIBR, nuevoIdArchivo } from '../assets/js/domain/informe_brigada_rutas.js';
+import JSZip from 'jszip';
 import { normalizarActividad, errorActividad } from '../assets/js/domain/informe_brigada_actividad.js';
 import {
   ESQUEMA_GUARDADO, COL_GUARDADOS, TIPO_SUBIDA, ORIGENES, ESTADOS_GUARDADO, TIPOS, TOPES_GUARDADOS, CLAVES_META, PATRONES,
   CLAVES_ORDEN_TODOS, nuevoIdGuardado, idGenerado, siguienteReemplazo, errorTitulo, normalizarTitulo, estadoPdf, esIdGuardado,
   rutaGuardado, esRutaGuardado, tipoPorBytes, motivoTipoInvalido, validarTamano, nombreLimpio, nombreDescarga, nombreGenerado,
   hoyColombia, fechaColombia, errorFecha, equipoRefDe, validarMeta, planSubido, planGenerado, planRetiro, documentoAGuardado,
-  ordenarGuardados, filasTodos, filtrarTodos, ordenarTodos, resumenTodos, tamanoLegible, etiquetaFila
+  ordenarGuardados, filasTodos, filtrarTodos, ordenarTodos, resumenTodos, tamanoLegible, etiquetaFila, cambiarInformeEnTodos
 } from '../assets/js/domain/informe_brigada_guardados.js';
 
 const RAIZ = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -141,6 +142,67 @@ describe('4-6 · tipos por los BYTES, tamaño y nombres', () => {
     assert.match(motivoTipoInvalido(DOCM), /con macros \(\.docm\)/);
     assert.match(motivoTipoInvalido(DOCM), /como \.docx sin macros o como PDF/);
     assert.equal(tipoPorBytes(DOCX), 'docx', 'el .docx normal sigue pasando');
+  });
+
+  test('DAT-5: con un ZIP de verdad se miran las ENTRADAS (directorio central): un .zip que guarda un .docx no es Word', async () => {
+    const zip = async (entradas, compresion = 'DEFLATE') => {
+      const z = new JSZip();
+      for (const [nombre, contenido] of entradas) z.file(nombre, contenido);
+      return z.generateAsync({ type: 'uint8array', compression: compresion });
+    };
+    const docx = await zip([['[Content_Types].xml', '<Types/>'], ['_rels/.rels', '<Relationships/>'], ['word/document.xml', '<w:document/>']]);
+    assert.equal(tipoPorBytes(docx), 'docx');
+    assert.equal(motivoTipoInvalido(docx), null);
+    // El .docx guardado SIN comprimir dentro de otro .zip: sus nombres se leen en los bytes, pero no son entradas.
+    const envuelto = await zip([['Informe de ensayo.docx', docx], ['leame.txt', 'ensayo']], 'STORE');
+    assert.equal(tipoPorBytes(envuelto), null, 'servido como .docx, Word no lo abre');
+    assert.match(motivoTipoInvalido(envuelto), /comprimido/);
+    const docm = await zip([['[Content_Types].xml', '<Types/>'], ['word/document.xml', '<w:document/>'], ['word/vbaProject.bin', 'macros']]);
+    assert.equal(tipoPorBytes(docm), null);
+    assert.match(motivoTipoInvalido(docm), /con macros \(\.docm\)/);
+    // Un .docx de verdad que trae un .docm incrustado sigue siendo Word (sus entradas no son las del de afuera).
+    const conDocmAdentro = await zip([['[Content_Types].xml', '<Types/>'], ['word/document.xml', '<w:document/>'],
+      ['word/embeddings/Ensayo.docm', docm]], 'STORE');
+    assert.equal(tipoPorBytes(conDocmAdentro), 'docx');
+    const xlsx = await zip([['[Content_Types].xml', '<Types/>'], ['xl/workbook.xml', '<workbook/>']]);
+    assert.equal(tipoPorBytes(xlsx), null);
+    // Con un comentario de ZIP al final también se encuentra el directorio central.
+    const conComentario = new Uint8Array(docx.length + 6);
+    conComentario.set(docx);
+    conComentario.set([6, 0], docx.length - 2);
+    conComentario.set(ascii('ensayo'), docx.length);
+    assert.equal(tipoPorBytes(conComentario), 'docx');
+  });
+
+  test('DAT-5: un Excel o PowerPoint antiguo con un Word INCRUSTADO no es Word (lo dice la clase de su raíz); un Word con un Excel adentro sí', () => {
+    /** OLE mínimo: cabecera de 512 (sectores de 512, directorio en el sector 0), la raíz con su clase y el resto. */
+    const ole = (clase, resto) => {
+      const b = new Uint8Array(1024 + resto.length);
+      b.set(OLE, 0);
+      b.set([9, 0], 0x1E);                    // sectores de 2^9
+      b.set([0, 0, 0, 0], 0x30);              // primer sector del directorio: 0 (en el byte 512)
+      b.set(utf16('Root Entry'), 512);
+      b.set([22, 0], 512 + 0x40);
+      b[512 + 0x42] = 5;                      // tipo raíz
+      b.set(clase, 512 + 0x50);
+      b.set(resto, 1024);
+      return b;
+    };
+    const guid = (d1, d2, d3, d4) => [d1 & 255, (d1 >>> 8) & 255, (d1 >>> 16) & 255, d1 >>> 24, d2 & 255, d2 >>> 8, d3 & 255, d3 >>> 8, ...d4];
+    const OFFICE = [0xC0, 0, 0, 0, 0, 0, 0, 0x46];
+    const EXCEL = guid(0x20820, 0, 0, OFFICE);       // Excel.Sheet.8
+    const EXCEL95 = guid(0x20810, 0, 0, OFFICE);     // Excel.Sheet.5
+    const POWERPOINT = guid(0x64818D10, 0x4F9B, 0x11CF, [0x86, 0xEA, 0x00, 0xAA, 0x00, 0xB9, 0x29, 0xE8]);   // PowerPoint.Show.8
+    const WORD = guid(0x20906, 0, 0, OFFICE);        // Word.Document.8
+    const conWord = [...relleno(40), ...utf16('WordDocument'), ...relleno(40)];
+    for (const [nombre, clase] of [['xls', EXCEL], ['xls de Excel 95', EXCEL95], ['ppt', POWERPOINT]]) {
+      const b = ole(clase, conWord);
+      assert.equal(tipoPorBytes(b), null, nombre + ' con un Word incrustado');
+      assert.match(motivoTipoInvalido(b), /no es Word/, nombre);
+    }
+    assert.equal(tipoPorBytes(ole(WORD, [...conWord, ...utf16('Workbook'), ...relleno(10)])), 'doc', 'Word con un Excel incrustado');
+    assert.equal(tipoPorBytes(ole(new Array(16).fill(0), conWord)), 'doc', 'raíz sin clase (otros programas): sigue por «WordDocument»');
+    assert.equal(tipoPorBytes(DOC), 'doc', 'cabecera ilegible: como antes');
   });
 
   test('DAT-6: lo que se llama .pdf o .doc y no lo es por dentro recibe un motivo que no contradice a la persona', () => {
@@ -569,6 +631,31 @@ describe('13 · «Todos los informes»: filas, filtros, orden y resumen', () => 
     assert.equal(filasTodos([], [g('g' + 'X'.repeat(20), { fecha: '', en: '2026-12-02T10:00:00Z' })])[0].fecha, '2026-12-02T10:00:00Z');
   });
 
+  test('SEG-2: al volver de un informe se cambia SOLO ese informe y sus PDF (lo de «Cargar más» se queda)', () => {
+    const viejo = inf('ib_q', 'borrador', 0);
+    const otros = [inf('ib_p', 'emitido', 1), viejo, inf('ib_r', 'borrador', 0)];
+    const pdfViejo = g('ib_q_v0x', { origen: 'generado', informeId: 'ib_q', version: 1 });
+    const ajeno = g('ib_p_v1_pdf', { origen: 'generado', informeId: 'ib_p', version: 1 });
+    const subido = g('gSUB');
+    const datos = { informes: otros, guardados: [subido, ajeno, pdfViejo] };
+    const emitido = inf('ib_q', 'emitido', 1, { actualizadoEn: '2026-12-20T10:00:00Z' });
+    const pdfNuevo = g('ib_q_v1_pdf', { origen: 'generado', informeId: 'ib_q', version: 1 });
+    const r = cambiarInformeEnTodos(datos, 'ib_q', emitido, [pdfNuevo]);
+    assert.deepEqual(r.informes.map((x) => [x.id, x.estado]), [['ib_p', 'emitido'], ['ib_q', 'emitido'], ['ib_r', 'borrador']], 'en su lugar');
+    assert.deepEqual(r.guardados.map((x) => x.id), ['gSUB', 'ib_p_v1_pdf', 'ib_q_v1_pdf'], 'los PDF de ese informe se cambian; los demás quedan');
+    assert.equal(datos.informes[1], viejo, 'no muta');
+    assert.equal(filasTodos(r.informes, r.guardados).find((f) => f.clave === 'i:ib_q').pdf.id, 'ib_q_v1_pdf');
+    // Uno que no estaba (recién creado) entra; uno que ya no existe sale.
+    assert.deepEqual(cambiarInformeEnTodos(datos, 'ib_nuevo', inf('ib_nuevo', 'borrador', 0), []).informes.map((x) => x.id),
+      ['ib_nuevo', 'ib_p', 'ib_q', 'ib_r']);
+    const sinQ = cambiarInformeEnTodos(datos, 'ib_q', null, []);
+    assert.deepEqual(sinQ.informes.map((x) => x.id), ['ib_p', 'ib_r']);
+    assert.deepEqual(sinQ.guardados.map((x) => x.id), ['gSUB', 'ib_p_v1_pdf']);
+    // Un `informe` de otro id o un PDF ajeno en la respuesta no se cuelan.
+    assert.deepEqual(cambiarInformeEnTodos(datos, 'ib_q', inf('ib_otro', 'borrador', 0), [ajeno]).informes.map((x) => x.id), ['ib_p', 'ib_r']);
+    assert.deepEqual(cambiarInformeEnTodos({}, 'ib_q', null, null), { informes: [], guardados: [] });
+  });
+
   test('SEG-3: la nota de un archivo va en la fila y en el buscador (la ve todo el equipo)', () => {
     const conNota = filasTodos([], [g('g' + 'T'.repeat(20), { nota: 'Revisión de campo con la cuadrilla Ñ' })]);
     assert.equal(conNota[0].nota, 'Revisión de campo con la cuadrilla Ñ');
@@ -677,6 +764,12 @@ describe('14 · amarres con firestore.rules y storage.rules (el texto exacto)', 
     assert.ok(linea(BS, '&& request.resource.size >= 1 && request.resource.size <= 50 * 1024 * 1024'));
     assert.ok(linea(BF, `return n is string && n.size() >= 1 && n.size() <= ${TOPES_GUARDADOS.nombre}`));
     assert.ok(linea(BF, `&& d.nota is string && d.nota.size() <= ${TOPES_GUARDADOS.nota}`));
+    // SEG-1: subestación y serie con tope en la meta (los mismos que errorEquipoRef de validarMeta).
+    assert.ok(linea(BF, `return e.get('subestacion', '') is string && e.get('subestacion', '').size() <= ${TOPES_GUARDADOS.subestacion}`));
+    assert.ok(linea(BF, `&& e.get('serie', '') is string && e.get('serie', '').size() <= ${TOPES_GUARDADOS.serie};`));
+    assert.ok(linea(BF, '&& ibrEquipoRef(d.equipo_ref) && ibgEquipoLiviano(d.equipo_ref)'));
+    // SEG-4: en Storage, solo la huella como metadato propio.
+    assert.ok(linea(BS, "&& request.resource.metadata.keys().hasOnly(['huella', 'firebaseStorageDownloadTokens']);"));
     assert.ok(linea(BF, `&& d.version is int && d.version >= 1 && d.version <= ${TOPES_GUARDADOS.versionMax}`));
     assert.ok(linea(BF, `&& d.reemplazo is int && d.reemplazo >= 0 && d.reemplazo <= ${TOPES_GUARDADOS.reemplazos}`));
     assert.ok(linea(BF, `allow list: if isTeamMember() && request.query.limit <= ${TOPES_GUARDADOS.lista};`));

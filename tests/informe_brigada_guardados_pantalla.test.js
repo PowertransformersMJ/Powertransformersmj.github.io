@@ -1,4 +1,4 @@
-// Informe de Mantenimiento Brigada · PANTALLAS de los archivos guardados (99 §271, SPEC §5.8).
+// Informe de Mantenimiento Brigada · PANTALLAS de los archivos guardados (99 §272, SPEC §5.8).
 // Revisión ESTÁTICA (el texto del código): las pantallas necesitan maquetado y no corren en node.
 //   · los tres archivos nuevos compilan e importan/exportan EXACTAMENTE lo del contrato;
 //   · pdf-guardar.js: la guarda de la letra va antes de leer imágenes, quién emitió decide, el
@@ -206,10 +206,23 @@ describe('guardados.js: subir una sola vez, pestaña en el clic, `esc` siempre (
   test('orden: ¿ya estaba? → confirmar → subir → registrar', () => {
     enOrden(T, ['buscarPorHuella(', 'confirmar(', 'subirBytes(', 'crearSubido('], 'guardados.js');
   });
-  test('subidasEnCurso: se anota y se borra en un finally', () => {
+  test('subidasEnCurso (y la carga por matrícula y huella): se anotan y se borran en un finally', () => {
     const f = bloque(T, 'async function subirYRegistrar(t) {');
-    assert.match(f, /ctx\.subidasEnCurso\.add\(plan\.gid\);/);
-    assert.match(f, /\} finally \{\n\s+ctx\.subidasEnCurso\.delete\(plan\.gid\);\n\s+\}/);
+    assert.match(f, /ctx\.subidasEnCurso\.add\(plan\.gid\);\n\s+cargasEnCurso\.add\(clave\);/);
+    assert.match(f, /\} finally \{\n\s+ctx\.subidasEnCurso\.delete\(plan\.gid\);\n\s+cargasEnCurso\.delete\(clave\);\n\s+\}/);
+  });
+  test('DAT-2: el duplicado se vuelve a buscar DESPUÉS de subir y ANTES de registrar; una carga en curso del mismo archivo frena', () => {
+    const f = bloque(T, 'async function subirYRegistrar(t) {');
+    enOrden(f, ['repo.subirBytes(', 'repo.buscarPorHuella(prep.huella, { matricula })', 'repo.crearSubido(plan)'], 'subirYRegistrar');
+    assert.match(f, /const otro = ya\.find\(\(d\) => d && d\.id !== plan\.gid\);/, 'el mismo id es una respuesta perdida, no un duplicado');
+    assert.match(f, /if \(otro\) \{\n\s+pendiente = null;/);
+    assert.match(T, /^const cargasEnCurso = new Set\(\);/m, 'vive en el módulo: cerrar la ventana no lo pierde');
+    assert.match(T, /const claveCarga = \(huella\) => matricula \+ '\|' \+ huella;/);
+    const g = bloque(T, 'async function alGuardar(ev) {');
+    const EN_CURSO = 'cargasEnCurso.has(claveCarga(prep.huella))';
+    enOrden(g, [EN_CURSO, 'repo.buscarPorHuella(', 'confirmar(', 'G.planSubido('], 'alGuardar');
+    assert.equal(g.split(EN_CURSO).length, 3, 'antes de buscar y otra vez tras confirmar');
+    assert.ok(g.lastIndexOf(EN_CURSO) > g.indexOf('confirmar(') && g.lastIndexOf(EN_CURSO) < g.indexOf('G.planSubido('), 'la segunda, tras confirmar');
   });
   test('«Ver»: window.open en el clic (antes del primer await) y w.close() si falla (R2-M15)', () => {
     const f = bloque(T, 'export async function descargarGuardado(');
@@ -268,7 +281,7 @@ describe('todos.js: solo el repositorio, buscador con espera, «Cargar más» co
     assert.match(T, /paginaGuardados\(\{ limite: G\.TOPES_GUARDADOS\.lista, cursor: datos\.cursorGuardados \}\)/);
   });
   test('nunca recorta en silencio: el pie dice cuánto hay cargado y el buscador avisa', () => {
-    assert.ok(TODOS.includes('informes más recientes: puede haber más.'));
+    assert.ok(TODOS.includes('informes creados más recientemente: puede haber más.'), 'se pagina por creadoEn (DAT-4)');
     assert.ok(TODOS.includes('archivos más recientes: puede haber más.'));
     assert.ok(TODOS.includes('Busca solo en lo cargado'));
   });
@@ -347,13 +360,46 @@ describe('app.js: perezosos, ctx, pestañas y guardia de la página (§5.4)', ()
     assert.match(nube[0], /^\(\{[^]*\bsesion\b/);
     assert.match(T, /const sesion = \(\) => ctx\.usuario;/);
   });
-  test('al volver del editor con «Todos» delante, se relee (R2-M14)', () => {
+  test('al volver del editor con «Todos» delante, se pone al día SOLO el informe que se cerró (R2-M14, SEG-2)', () => {
     const M = bloque(T, 'function mostrarListado() {');
-    assert.match(M, /todos\.refrescar\(\)/);
+    assert.ok(!/todos\.refrescar\(\)/.test(M), 'releer las dos primeras páginas en cada vuelta: hasta 250 lecturas');
+    assert.match(M, /const cerrados = \[\.\.\.abiertos\];\n\s+abiertos\.clear\(\);/);
+    assert.match(M, /if \(pestana === 'todos' && todos\) for \(const id of cerrados\) todos\.actualizarInforme\(id\);/);
     assert.match(M, /listado\.refrescarConteo\(\)/);
     const A = bloque(T, 'async function abrirInforme(id) {');
+    assert.match(A, /abiertos\.add\(id\);/);
+    assert.ok(A.indexOf('abiertos.add(id);') > A.indexOf('if (!doc)'), 'solo si se abrió');
     assert.match(A, /\$\('pestanas'\)\.hidden = true;/);
     assert.match(A, /\$\('todos'\)\.hidden = true;/);
+    // todos.js: una lectura del informe y sus PDF; el cambio lo arma el dominio; nunca cargar() entero.
+    const U = bloque(codigo(TODOS), 'async function actualizarInforme(id) {');
+    assert.match(U, /if \(!id \|\| !datos\.cargado \|\| cargando\) return;/);
+    assert.match(U, /ctx\.repo\.obtener\(id\)/);
+    assert.match(U, /repo\.listarDeInforme\(id, \{ limite: G\.TOPES_GUARDADOS\.deInforme \}\)/);
+    assert.match(U, /G\.cambiarInformeEnTodos\(datos, id, informe \|\| null, pdfs\)/);
+    assert.ok(!/\bcargar\(|paginaInformes|paginaGuardados/.test(U));
+    assert.match(codigo(TODOS), /refrescar,\n\s+actualizarInforme,/);
+  });
+  test('PAN-5: si falla la carga del módulo del PDF justo tras EMITIR, no hay aviso rojo fijo (solo la consola)', () => {
+    const G2 = T.slice(T.indexOf('ctx.guardarPdf = (o) =>'), T.indexOf('ctx.pintarPdfVersiones ='));
+    assert.match(G2, /console\.warn\('\[informe-brigada\] PDF:', err\);\n\s+if \(!\(o && o\.origen === 'emision'\)\) ctx\.avisar\(/);
+    assert.match(G2, /return \{ estado: 'error', codigo: 'red' \};/);
+  });
+  test('PAN-5 (publicado): tras EMITIR con MODO_PDF publicado, la falla de carga SÍ avisa en amarillo; el espejo de app.js es igual a MODO_PDF', () => {
+    const G2 = T.slice(T.indexOf('ctx.guardarPdf = (o) =>'), T.indexOf('ctx.pintarPdfVersiones ='));
+    assert.match(G2, /else if \(MODO_PDF_ESPEJO === 'publicado'\) ctx\.avisar\('La versión quedó emitida, pero su PDF no se guardó en la plataforma[^']*«Versiones»\.', 'aviso', 0\);/);
+    const espejo = /const MODO_PDF_ESPEJO = '(simulacro|publicado)';/.exec(APP);
+    const modo = /export const MODO_PDF = '(simulacro|publicado)';/.exec(PDF);
+    assert.ok(espejo && modo, 'faltan MODO_PDF o su espejo');
+    assert.equal(espejo[1], modo[1], 'MODO_PDF de pdf-guardar.js y MODO_PDF_ESPEJO de app.js se cambian JUNTOS');
+  });
+  test('PAN-6: las pestañas se esconden también por estilo (sin depender del CSS) y no se cambian con un informe abierto', () => {
+    const A = bloque(T, 'async function abrirInforme(id) {');
+    assert.match(A, /\$\('pestanas'\)\.hidden = true;\n\s+\$\('pestanas'\)\.style\.display = 'none';/);
+    const M = bloque(T, 'function mostrarListado() {');
+    assert.match(M, /\$\('pestanas'\)\.hidden = false;\n\s+\$\('pestanas'\)\.style\.display = '';/);
+    const P = bloque(T, 'function ponerPestanaPagina(p) {');
+    assert.match(P, /^function ponerPestanaPagina\(p\) \{\n\s+if \(editorActual\) return;/);
   });
   test('ninguna importación estática nueva (lo nuevo va por import() o dep.cargar)', () => {
     assert.deepEqual(importaciones(APP), [
@@ -411,4 +457,90 @@ describe('repo PÚBLICO y textos de «usted» en los tres archivos nuevos', () =
       assert.ok(!m, nombre + ': «' + (m && m[0]) + '»');
     });
   }
+});
+
+/* ── 10. arreglos de la revisión adversarial (2026-12-19/21) ─────────────── */
+describe('arreglos de la revisión: nota, doble clic, foco, avisos del PDF y «Versiones» en el celular', () => {
+  const TG = codigo(GUARDADOS);
+  const TT = codigo(TODOS);
+  const TP = codigo(PDF);
+
+  test('SEG-3: la nota se ve en la lista del equipo y en «Todos» (escapada), y el formulario dice que la ve todo el equipo', () => {
+    const item = bloque(TG, 'function itemHtml(m) {');
+    assert.ok(item.includes(`(m.nota ? '<div class="ibr-mini">Nota: ' + esc(m.nota) + '</div>' : '')`));
+    const fila = bloque(TT, 'function filaHtml(f) {');
+    assert.ok(fila.includes(`(f.nota ? '<div class="ibr-mini">Nota: ' + esc(f.nota) + '</div>' : '')`));
+    assert.ok(GUARDADOS.includes('La nota la ve todo el equipo y no se borra'));
+    assert.match(TG, /data-g="nota" rows="2" maxlength="500" aria-describedby="' \+ id \+ 'NotaAyuda"/);
+  });
+
+  test('PAN-4: un doble clic en «Ver» o «Descargar» no baja dos veces (ventana del equipo, «Versiones» y «Todos»)', () => {
+    assert.match(bloque(TG, 'function alClic(ev) {'), /if \(\(accion === 'ver' \|\| accion === 'descargar'\) && ev\.detail > 1\) return;/);
+    const versiones = TG.slice(TG.indexOf("if (accion === 'ver-pdf' || accion === 'descargar-pdf') {"), TG.indexOf("if (accion === 'prueba') {"));
+    assert.match(versiones, /if \(ev\.detail > 1\) return;/);
+    assert.match(bloque(TT, 'function alClic(ev) {'), /if \(\(accion === 'ver' \|\| accion === 'descargar' \|\| accion === 'descargar-pdf'\) && ev\.detail > 1\) return;/);
+    const d = bloque(TG, 'export async function descargarGuardado(');
+    assert.ok(d.indexOf('bajando.has(id)') < d.indexOf("window.open('', '_blank')"), 'antes de abrir otra pestaña');
+    assert.match(d, /\} finally \{\n\s+if \(id\) bajando\.delete\(id\);/);
+  });
+
+  test('PAN-4 (de verdad): dos pedidos del MISMO archivo a la vez bajan una vez; terminado, se puede bajar otra', async () => {
+    const { descargarGuardado } = await import('../assets/js/ui/informe-brigada/guardados.js');
+    let llamadas = 0;
+    let soltar;
+    const puerta = new Promise((r) => { soltar = r; });
+    const avisos = [];
+    const repo = { async descargar(m) { llamadas += 1; await puerta; return { blob: new Blob([new Uint8Array([0x25])]), nombre: m.nombre }; } };
+    const ctx = { puedeEditar: true, esAdmin: false, cargarGuardados: async () => repo, avisar: (...a) => avisos.push(a) };
+    const meta = { id: 'g' + 'D'.repeat(20), tipo: 'pdf', nombre: 'ensayo.pdf' };
+    const a = descargarGuardado({ ctx, meta });
+    const b = descargarGuardado({ ctx, meta });
+    const c = descargarGuardado({ ctx, meta, ver: true });   // mientras baja, «Ver» tampoco abre otra pestaña
+    await Promise.resolve();
+    soltar();
+    await Promise.all([a, b, c]);
+    assert.equal(llamadas, 1);
+    assert.equal(avisos.filter(([t]) => /ya se está bajando/.test(t)).length, 2);
+    assert.ok(!avisos.some(([, tipo]) => tipo === 'error'), JSON.stringify(avisos));
+    await descargarGuardado({ ctx, meta: { ...meta, id: 'g' + 'E'.repeat(20) } });
+    await descargarGuardado({ ctx, meta });
+    assert.equal(llamadas, 3, 'otro archivo, y el mismo una vez terminado');
+  });
+
+  test('PAN-8: tras retirar, el foco vuelve a la fila del archivo o a «Mostrar retirados» (no se pierde en la página)', () => {
+    assert.match(TT, /pintar\(\);\n\s+enfocarTrasRetirar\(f\.clave\);/);
+    const ft = bloque(TT, 'function enfocarTrasRetirar(clave) {');
+    assert.match(ft, /tbody\.querySelectorAll\('\[data-t-clave\]'\)/);
+    assert.match(ft, /const destino = enFila \|\| \$\('retirados'\);/);
+    assert.match(TG, /pintarLista\(\);\n\s+enfocarTrasRetirar\(nueva\.id\);/);
+    const fg = bloque(TG, 'function enfocarTrasRetirar(gid) {');
+    assert.match(fg, /sec\.querySelectorAll\('\[data-g-id\]'\)/);
+    assert.match(fg, /sec\.querySelector\('\[data-g-accion="retirados"\]'\)/);
+  });
+
+  test('PDF-2: si el PDF guardado cambió caracteres, el aviso final queda FIJO (no se va en 9 s)', () => {
+    const g = exportada(TP, 'guardarPdfDeVersion');
+    assert.match(g, /avisos\.length \? 'aviso' : 'ok', avisos\.length \? 0 : 9000\);/);
+  });
+
+  test('PDF-3: en el PDF de prueba, la falta de Arial Narrow no manda a un botón que en simulacro no existe', () => {
+    const v = exportada(TP, 'verPdfDePrueba');
+    assert.match(v, /const motivo = err && err\.codigoPdf === 'fuente' \? MENSAJE\.fuentePrueba : textoError\(err\);/);
+    const m = /fuentePrueba: '([^']+)'/.exec(PDF);
+    assert.ok(m, 'MENSAJE.fuentePrueba');
+    assert.match(m[1], /no tiene la letra Arial Narrow/);
+    assert.ok(!/Guardar PDF en la plataforma|no se guarda/.test(m[1]), m[1]);
+    // El del guardado (con «Publicado») sigue igual.
+    assert.match(PDF, /fuente: 'Este computador no tiene la letra Arial Narrow del formato: [^']*«Versiones» → «Guardar PDF en la plataforma»\.'/);
+  });
+
+  test('PAN-1: en «Versiones» las acciones no se encogen bajo su botón más ancho y en el celular bajan de renglón', () => {
+    const css = leer('assets/css/informe-brigada.css');
+    assert.ok(css.includes('.ibr-sel-informes li > .ibr-ver-acciones { min-width: min-content; }'), 'le gana a `li > div { min-width: 0 }`');
+    const m = /@media \(max-width: 600px\) \{([\s\S]*?)\n\}/.exec(css);
+    assert.ok(m, 'la consulta de pantallas angostas');
+    assert.ok(m[1].includes('.ibr-sel-informes li:has(> .ibr-ver-acciones) { flex-wrap: wrap; }'));
+    assert.ok(m[1].includes('.ibr-ver-acciones { justify-content: flex-start; }'));
+    assert.match(leer('pages/informe-brigada.html'), /informe-brigada\.css\?v=2026-12-21"/, 'la hoja cambió: ?v= nuevo');
+  });
 });

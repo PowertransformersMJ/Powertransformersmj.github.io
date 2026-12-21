@@ -1,5 +1,5 @@
 // ══════════════════════════════════════════════════════════════════════════════
-// SGM · TRANSPOWER — Informe Brigada · ARCHIVOS GUARDADOS (99 §271) · dominio puro
+// SGM · TRANSPOWER — Informe Brigada · ARCHIVOS GUARDADOS (99 §272) · dominio puro
 // ──────────────────────────────────────────────────────────────────────────────
 // Pedido del Ingeniero (2026-12-18): guardar en la plataforma (1) los informes
 // hechos por fuera (PDF o Word) de cada equipo y (2) el PDF que SGM arma de cada
@@ -166,14 +166,78 @@ function contiene(b, sec) {
   return false;
 }
 const comoBytes = (bytes) => (bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || []));
+const u16 = (b, i) => b[i] | (b[i + 1] << 8);
+const u32 = (b, i) => (b[i] | (b[i + 1] << 8) | (b[i + 2] << 16) | (b[i + 3] << 24)) >>> 0;
+const LATIN1 = new TextDecoder('latin1');
+
+/**
+ * Los nombres de las entradas de un ZIP, leídos de su DIRECTORIO CENTRAL (al final del archivo), o null si no se puede
+ * leer (truncado, ZIP64 o sin directorio): entonces se decide por el contenido, como antes. Así un .zip que GUARDA
+ * adentro un .docx (sin comprimir) ya no pasa por Word: sus entradas son «x.docx», no «word/document.xml» (DAT-5).
+ */
+function entradasZip(b) {
+  const ultimo = b.length - 22;
+  for (let i = ultimo; i >= 0 && i >= ultimo - 0xFFFF; i--) {
+    if (b[i] !== 0x50 || b[i + 1] !== 0x4B || b[i + 2] !== 0x05 || b[i + 3] !== 0x06) continue;
+    if (i + 22 + u16(b, i + 20) > b.length) continue;   // el comentario del ZIP no cabe: no es el final de verdad
+    const n = u16(b, i + 10);
+    const ini = u32(b, i + 16);
+    if (n === 0xFFFF || ini === 0xFFFFFFFF || ini + u32(b, i + 12) > i) return null;
+    const nombres = [];
+    let p = ini;
+    for (let k = 0; k < n; k++) {
+      if (p + 46 > i || u32(b, p) !== 0x02014B50) return null;
+      const largo = u16(b, p + 28);
+      nombres.push(LATIN1.decode(b.subarray(p + 46, p + 46 + largo)));
+      p += 46 + largo + u16(b, p + 30) + u16(b, p + 32);
+    }
+    return nombres;
+  }
+  return null;
+}
+
+/** ¿Es un Word .docx? null = no es un ZIP de Word; 'macros' = es un .docm (Word no lo abre renombrado a .docx). */
+function claseZipWord(b) {
+  if (!empiezaCon(b, ES_ZIP)) return null;
+  const nombres = entradasZip(b);
+  const documento = nombres ? nombres.includes('word/document.xml') : contiene(b, WORD_DOCUMENT_XML);
+  if (!documento) return null;
+  const macros = nombres ? nombres.includes('word/vbaProject.bin') : contiene(b, WORD_MACROS);
+  return macros ? 'macros' : 'docx';
+}
+
+/**
+ * La clase (CLSID) de la raíz de un archivo OLE, en hex tal como va en el archivo, o '' si no se puede leer. Un Excel o
+ * un PowerPoint antiguo con un Word INCRUSTADO también contiene «WordDocument» (en su carpeta del objeto): su raíz dice
+ * qué es el archivo. Un Word con un Excel incrustado sigue siendo Word (DAT-5).
+ */
+function claseRaizOle(b) {
+  if (!empiezaCon(b, ES_OLE) || b.length < 512) return '';
+  const corrimiento = u16(b, 0x1E);
+  if (corrimiento !== 9 && corrimiento !== 12) return '';
+  const sector = u32(b, 0x30);
+  if (sector >= 0xFFFFFFFA) return '';
+  const p = (sector + 1) * (1 << corrimiento);   // primera entrada del directorio = la raíz
+  if (p + 0x60 > b.length || b[p + 0x42] !== 5) return '';
+  return [...b.subarray(p + 0x50, p + 0x60)].map((x) => x.toString(16).padStart(2, '0')).join('');
+}
+/**
+ * Raíces de Office que NO son Word (la clase en el orden de bytes del archivo): Excel 97-2003 (Excel.Sheet.8),
+ * Excel 5/95 (Excel.Sheet.5) y PowerPoint 97-2003 (PowerPoint.Show.8). Un Word lleva la de Word.Document.8; otros
+ * programas a veces la dejan en ceros: por eso se descarta lo conocido y no se exige la de Word.
+ */
+const OLE_NO_WORD = new Set([
+  '2008020000000000c000000000000046',
+  '1008020000000000c000000000000046',
+  '108d81649b4fcf1186ea00aa00b929e8'
+]);
 
 /** 'pdf' | 'docx' | 'doc' | null, por el contenido. */
 export function tipoPorBytes(bytes) {
   const b = comoBytes(bytes);
   if (empiezaCon(b, ES_PDF)) return 'pdf';
-  // Un .docm (con macros) renombrado a .docx: Word no lo abre como .docx.
-  if (empiezaCon(b, ES_ZIP) && contiene(b, WORD_DOCUMENT_XML) && !contiene(b, WORD_MACROS)) return 'docx';
-  if (empiezaCon(b, ES_OLE) && contiene(b, WORD_DOCUMENT)) return 'doc';
+  if (claseZipWord(b) === 'docx') return 'docx';
+  if (empiezaCon(b, ES_OLE) && contiene(b, WORD_DOCUMENT) && !OLE_NO_WORD.has(claseRaizOle(b))) return 'doc';
   return null;
 }
 
@@ -182,13 +246,13 @@ export function motivoTipoInvalido(bytes) {
   const b = comoBytes(bytes);
   if (!b.length) return 'El archivo está vacío.';
   if (tipoPorBytes(b)) return null;
-  if (empiezaCon(b, ES_ZIP) && contiene(b, WORD_DOCUMENT_XML) && contiene(b, WORD_MACROS)) {
+  if (claseZipWord(b) === 'macros') {
     return 'Es un Word con macros (.docm): guárdelo como .docx sin macros o como PDF y cárguelo de nuevo.';
   }
   if (empiezaCon(b, ES_ZIP)) return 'Es un archivo comprimido (ZIP, Excel o similar), no un Word (.docx).';
   if (empiezaCon(b, ES_OLE)) {
     if (contiene(b, ENCRYPTED_PACKAGE)) return 'El Word está protegido con contraseña: guárdelo sin protección y cárguelo de nuevo.';
-    return 'Es un archivo antiguo de Office que no es Word (por ejemplo Excel .xls).';
+    return 'Es un archivo antiguo de Office que no es Word (por ejemplo Excel .xls o PowerPoint .ppt).';
   }
   if (empiezaCon(b, ES_JPEG) || empiezaCon(b, ES_PNG)) return 'Es una imagen: cargue el PDF o el Word del informe.';
   // Lo que se llama .pdf o .doc pero no lo es por dentro: un mensaje que no contradiga a la persona.
@@ -536,6 +600,26 @@ export function filasTodos(informes, guardados) {
     });
   }
   return filas;
+}
+
+/**
+ * «Todos» al volver de un informe (SEG-2): en vez de releer las dos primeras páginas (hasta 50 informes COMPLETOS y
+ * 200 metas) y perder lo traído con «Cargar más», se cambia SOLO ese informe y sus PDF generados.
+ * `informe` null = ya no existe (sale de la lista); uno que no estaba (recién creado) entra. `pdfs` = lo que devuelve
+ * `listarDeInforme(informeId)`. Puro: devuelve listas nuevas { informes, guardados }.
+ */
+export function cambiarInformeEnTodos({ informes, guardados } = {}, informeId, informe, pdfs) {
+  const infs = (Array.isArray(informes) ? informes : []).filter(Boolean);
+  const nuevo = informe && informe.id === informeId ? informe : null;
+  const estaba = infs.some((x) => x.id === informeId);
+  const listaInf = estaba
+    ? infs.flatMap((x) => (x.id !== informeId ? [x] : (nuevo ? [nuevo] : [])))
+    : (nuevo ? [nuevo, ...infs] : infs);
+  const propios = (Array.isArray(pdfs) ? pdfs : []).filter((g) => g && g.informeId === informeId);
+  const ids = new Set(propios.map((g) => g.id));
+  const otros = (Array.isArray(guardados) ? guardados : [])
+    .filter((g) => g && !ids.has(g.id) && !(g.origen === 'generado' && g.informeId === informeId));
+  return { informes: listaInf, guardados: [...otros, ...propios] };
 }
 
 const esRetirada = (f) => f.clase !== 'informe' && f.estado === 'retirado';

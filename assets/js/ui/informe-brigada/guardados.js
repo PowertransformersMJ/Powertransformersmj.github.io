@@ -1,7 +1,7 @@
 // ══════════════════════════════════════════════════════════════
 // Informe de Mantenimiento Brigada · ARCHIVOS GUARDADOS (pantalla)
 // ──────────────────────────────────────────────────────────────
-// 99 §271. Tres piezas, sin tocar `selector.js` (se cuelgan de sus ganchos de DOM):
+// 99 §272. Tres piezas, sin tocar `selector.js` (se cuelgan de sus ganchos de DOM):
 //   · en la ventana del equipo, la lista de sus archivos guardados (informes hechos por
 //     fuera y PDF que arma SGM) y, para quien arma informes, «Cargar un informe hecho por fuera»;
 //   · en «Versiones» (editor.js), el PDF guardado de cada versión emitida;
@@ -17,10 +17,18 @@ import * as G from '../../domain/informe_brigada_guardados.js';
 const NO_DESCARGA = 'Lo descargan quienes arman informes y el administrador';
 const ACEPTA = '.pdf,.docx,.doc,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/msword';
 const BANDA_LOCAL = 'Modo local: los archivos viven solo mientras esta página esté abierta; al recargar se pierden.';
+const YA_SUBIENDO = 'Ese archivo ya se está subiendo para este equipo desde esta página. Espere a que termine (el aviso dirá «Informe guardado»).';
 
 let contador = 0;
 /** Estado de cada ventana «Versiones» (un solo oyente delegado por ventana). */
 const versionesPorVentana = new WeakMap();
+/**
+ * Cargas en curso en ESTA página, por 'matrícula|huella' (DAT-2): cerrar la ventana del equipo no corta la subida, y al
+ * reabrirla y escoger el mismo archivo su meta todavía no existe (buscarPorHuella no lo ve). Vive en el módulo, no en la ventana.
+ */
+const cargasEnCurso = new Set();
+/** Archivos bajando (por id): un doble clic en «Ver» o «Descargar» no los baja dos veces (PAN-4). */
+const bajando = new Set();
 
 /* ── utilidades ─────────────────────────────────────────────────────────── */
 
@@ -75,6 +83,12 @@ function entregar(blob, nombre) {
  * espera: si no, el navegador la bloquea) y muestra «Preparando el PDF…» mientras baja.
  */
 export async function descargarGuardado({ ctx, meta, ver = false }) {
+  const id = meta && meta.id;
+  if (id && bajando.has(id)) {   // ya está bajando: ni otra pestaña ni otra descarga (cada una son hasta 50 MB)
+    if (ctx && typeof ctx.avisar === 'function') ctx.avisar('Ese archivo ya se está bajando; espere un momento.', 'info', 4000);
+    return;
+  }
+  if (id) bajando.add(id);
   const w = ver && meta && meta.tipo === 'pdf' ? window.open('', '_blank') : null;
   if (w) { w.opener = null; escribirPreparando(w); }
   try {
@@ -94,6 +108,8 @@ export async function descargarGuardado({ ctx, meta, ver = false }) {
     w && w.close();
     console.warn('[informe-brigada] bajar archivo guardado:', err);
     ctx.avisar('No se pudo ' + (ver ? 'abrir' : 'descargar') + ' el archivo: ' + textoError(err), 'error', 0);
+  } finally {
+    if (id) bajando.delete(id);
   }
 }
 
@@ -152,7 +168,8 @@ export function montarArchivosDelEquipo(ventana, { ctx, equipo }) {
         +   '<div class="ibr-campo"><label class="ibr-campo-et" for="' + id + 'Fecha">Fecha del informe</label>'
         +     '<input type="date" class="ibr-input" id="' + id + 'Fecha" data-g="fecha" max="' + esc(G.hoyColombia()) + '" required></div>'
         +   '<div class="ibr-campo"><label class="ibr-campo-et" for="' + id + 'Nota">Nota (opcional)</label>'
-        +     '<textarea class="ibr-textarea" id="' + id + 'Nota" data-g="nota" rows="2" maxlength="500"></textarea></div>'
+        +     '<textarea class="ibr-textarea" id="' + id + 'Nota" data-g="nota" rows="2" maxlength="500" aria-describedby="' + id + 'NotaAyuda"></textarea>'
+        +     '<span class="ibr-ayuda" id="' + id + 'NotaAyuda">La nota la ve todo el equipo y no se borra: no escriba datos personales (cédulas, teléfonos).</span></div>'
         +   '<div><button type="button" class="ibr-btn ibr-btn--primario" data-g-accion="subir">Revisar y guardar</button></div>'
         +   '<p class="ibr-ayuda" role="status" aria-live="polite" data-g="estado"></p>'
         +   '<div data-g="progreso"></div>'
@@ -163,6 +180,7 @@ export function montarArchivosDelEquipo(ventana, { ctx, equipo }) {
   else if (ventana.cuerpo) ventana.cuerpo.appendChild(sec);
 
   const $ = (s) => sec.querySelector('[data-g="' + s + '"]');
+  const claveCarga = (huella) => matricula + '|' + huella;
   let metas = [];
   const informes = new Map();   // informeId → informe | null (no se pudo leer); sin clave = leyendo
   let verRetirados = false;
@@ -203,7 +221,8 @@ export function montarArchivosDelEquipo(ventana, { ctx, equipo }) {
     if (ctx.esAdmin && !retirado) botones.push('<button type="button" class="ibr-btn ibr-btn--chico ibr-btn--peligro" data-g-accion="retirar" data-g-id="' + esc(m.id) + '">Retirar</button>');
     return '<li' + (retirado ? ' class="ibr-g-retirado"' : '') + '><div>' + tipo + ' <b>' + esc(m.titulo || '') + '</b> ' + estado
       + '<div class="ibr-mini">' + esc(datos.filter(Boolean).join(' · ')) + '</div>'
-      + '<div class="ibr-mini">' + esc(origen) + (hace ? ' · ' + esc(hace) : '') + '</div>' + motivo + '</div>'
+      + '<div class="ibr-mini">' + esc(origen) + (hace ? ' · ' + esc(hace) : '') + '</div>'
+      + (m.nota ? '<div class="ibr-mini">Nota: ' + esc(m.nota) + '</div>' : '') + motivo + '</div>'
       + '<div class="ibr-todos-acciones">' + botones.join('') + '</div></li>';
   }
 
@@ -314,6 +333,7 @@ export function montarArchivosDelEquipo(ventana, { ctx, equipo }) {
       estadoForm('Revisando el archivo…');
       const repo = await ctx.cargarGuardados();
       const prep = await ctx.prepararArchivo(archivo, { nombre: archivo.name });
+      if (cargasEnCurso.has(claveCarga(prep.huella))) { estadoForm(YA_SUBIENDO, 'aviso'); return; }
       estadoForm('Buscando si ya estaba guardado…');
       const dup = await repo.buscarPorHuella(prep.huella, { matricula });
       if (Array.isArray(dup) && dup.length) {
@@ -334,6 +354,7 @@ export function montarArchivosDelEquipo(ventana, { ctx, equipo }) {
           + '. Quedará guardado para verlo y descargarlo; no se borra (solo un administrador lo puede retirar, con motivo).'
       });
       if (!ok) { estadoForm(''); return; }
+      if (cargasEnCurso.has(claveCarga(prep.huella))) { estadoForm(YA_SUBIENDO, 'aviso'); return; }
 
       const plan = G.planSubido({
         gid: G.nuevoIdGuardado(), aid: ctx.dep.rutas.nuevoIdArchivo(), equipo,
@@ -356,7 +377,9 @@ export function montarArchivosDelEquipo(ventana, { ctx, equipo }) {
   /** Pasos 6 y 7: subir los bytes (si no se subieron ya) y registrar la meta. */
   async function subirYRegistrar(t) {
     const { repo, plan, prep } = t;
+    const clave = claveCarga(prep.huella);
     ctx.subidasEnCurso.add(plan.gid);
+    cargasEnCurso.add(clave);
     try {
       if (!t.subido) {
         estadoForm('Subiendo el archivo…');
@@ -377,7 +400,20 @@ export function montarArchivosDelEquipo(ventana, { ctx, equipo }) {
       progreso(null);
       let r;
       try {
-        r = await repo.crearSubido(plan);
+        // Otra pestaña u otra persona pudo registrar el MISMO archivo mientras se subía (DAT-2): se mira otra vez justo
+        // antes de registrar. Si ya está (con otro id), no se registra una segunda meta; los bytes recién subidos quedan
+        // sin meta (como un reintento perdido, SPEC §8.4). Si es ESTE mismo id, la respuesta anterior se perdió.
+        const ya = (await repo.buscarPorHuella(prep.huella, { matricula })) || [];
+        const otro = ya.find((d) => d && d.id !== plan.gid);
+        if (otro) {
+          pendiente = null;
+          progreso(false);
+          const cuando = fechaCorta(ctx, G.fechaColombia(otro.en)) || fechaCorta(ctx, otro.fecha);
+          const texto = 'Ya estaba guardado (subido' + (cuando ? ' el ' + cuando : '') + ' por ' + quienDe(otro) + '). No se registra otra copia.';
+          if (abierta()) { estadoForm(texto, 'aviso'); cargarLista(); } else ctx.avisar(texto, 'aviso');
+          return;
+        }
+        r = ya.some((d) => d && d.id === plan.gid) ? { meta: ya.find((d) => d.id === plan.gid), yaEstaba: true } : await repo.crearSubido(plan);
       } catch (err) {
         pendiente = t;
         progreso(false);
@@ -394,6 +430,7 @@ export function montarArchivosDelEquipo(ventana, { ctx, equipo }) {
       if (abierta()) { limpiarFormulario(); estadoForm(texto); cargarLista(); }
     } finally {
       ctx.subidasEnCurso.delete(plan.gid);
+      cargasEnCurso.delete(clave);
     }
   }
 
@@ -420,7 +457,9 @@ export function montarArchivosDelEquipo(ventana, { ctx, equipo }) {
     if (accion === 'retirados') { verRetirados = !verRetirados; pintarLista(); return; }
     const meta = metas.find((m) => m.id === b.getAttribute('data-g-id'));
     if (!meta) return;
-    // «Ver» y «Descargar» se llaman SIN esperar nada antes: la pestaña se abre dentro del clic.
+    // «Ver» y «Descargar» se llaman SIN esperar nada antes: la pestaña se abre dentro del clic. Un doble clic no
+    // baja dos veces (PAN-4).
+    if ((accion === 'ver' || accion === 'descargar') && ev.detail > 1) return;
     if (accion === 'ver') { descargarGuardado({ ctx, meta, ver: true }); return; }
     if (accion === 'descargar') { descargarGuardado({ ctx, meta }); return; }
     if (accion === 'retirar') {
@@ -428,8 +467,19 @@ export function montarArchivosDelEquipo(ventana, { ctx, equipo }) {
         if (!nueva) return;
         metas = metas.map((m) => (m.id === nueva.id ? nueva : m));
         pintarLista();
+        enfocarTrasRetirar(nueva.id);
       });
     }
+  }
+  /**
+   * La lista se rehízo y el botón «Retirar» ya no existe (PAN-8): el foco vuelve al primer botón del archivo o, si ya
+   * no se ve, a «Mostrar retirados» (y si no hay ninguno, a la sección).
+   */
+  function enfocarTrasRetirar(gid) {
+    if (!abierta()) return;
+    const enFila = [...sec.querySelectorAll('[data-g-id]')].find((x) => x.getAttribute('data-g-id') === gid);
+    const destino = enFila || sec.querySelector('[data-g-accion="retirados"]');
+    if (destino && typeof destino.focus === 'function') destino.focus();
   }
   sec.addEventListener('click', alClic);
 
@@ -524,6 +574,7 @@ function alClicVersiones(ev, el) {
   const n = Number(b.getAttribute('data-g-pdf'));
   const accion = b.getAttribute('data-g-accion');
   if (accion === 'ver-pdf' || accion === 'descargar-pdf') {
+    if (ev.detail > 1) return;   // un doble clic no baja dos veces (PAN-4)
     const s = G.siguienteReemplazo(st.metas, n) || {};
     if (s.vigente) descargarGuardado({ ctx, meta: s.vigente, ver: accion === 'ver-pdf' });
     return;

@@ -1,4 +1,4 @@
-// Informe Brigada · PDF guardado (99 §271) · el PINTOR del dominio (domain/informe_brigada_pdf.js).
+// Informe Brigada · PDF guardado (99 §272) · el PINTOR del dominio (domain/informe_brigada_pdf.js).
 // Con el pdf-lib VENDORIZADO (el que corre en el navegador) y con el de node_modules (1.17.1): los dos
 // deben dar los MISMOS bytes. Láminas y bytes de imagen SINTÉTICOS (tests/informe_brigada_lamina_fixture.js);
 // nada se escribe en disco.
@@ -29,7 +29,7 @@ const C = (cp) => String.fromCodePoint(cp);
  * HUELLA DE ORO: SHA-256 de pintarLamina(laminaEjemplo(), imagenesEjemplo()) con pdf-lib 1.17.1.
  * Si cambia, cambió CÓMO se pinta: se sube COMPOSITOR_PDF y esta huella en el MISMO commit (nunca solo la huella).
  */
-const ORO = Object.freeze({ compositor: 'ibr-pdf@2', ejemplo: 'cb21c6c2444bb0864d06481d2e73b849cf86a5e2afd72f02166aba6daf1f3d38' });
+const ORO = Object.freeze({ compositor: 'ibr-pdf@3', ejemplo: '7761ca37e0e3c60e5c72f0771d5b43f9f1698553c0215718224a6b475f2ab3b3' });
 
 /* ── lectura del PDF ─────────────────────────────────────────────────────── */
 async function operadores(bytes, pagina = 0) {
@@ -307,8 +307,16 @@ describe('4. caracteres que Helvetica no escribe', () => {
     assert.equal(t('C' + C(0x2082) + 'H' + C(0x2082) + ' y SF' + C(0x2086)), 'C2H2 y SF6');
     // Separados por espacios: la guardia del repo público no deja escribir números de 8 a 10 cifras seguidas.
     assert.equal(t([0x2080, 0x2081, 0x2082, 0x2083, 0x2084, 0x2085, 0x2086, 0x2087, 0x2088, 0x2089].map(C).join(' ')), '0 1 2 3 4 5 6 7 8 9');
-    assert.equal(t([0x2070, 0x2074, 0x2075, 0x2076, 0x2077, 0x2078, 0x2079].map(C).join(' ')), '0 4 5 6 7 8 9');
-    assert.equal(t('m' + C(0x2074) + ' x' + C(0x207F)), 'm4 xn');
+    // Superíndices: un tramo con alguno que WinAnsi no tiene pasa entero a «^…»; «106» por «10⁶» cambiaba el número.
+    assert.equal(t([0x2070, 0x2074, 0x2075, 0x2076, 0x2077, 0x2078, 0x2079].map(C).join(' ')), '^0 ^4 ^5 ^6 ^7 ^8 ^9');
+    assert.equal(t('m' + C(0x2074) + ' x' + C(0x207F)), 'm^4 x^n');
+    assert.equal(t('10' + C(0x2076) + ' ohm'), '10^6 ohm', '10⁶ no puede quedar 106');
+    assert.equal(t('10' + C(0x00B9) + C(0x2076)), '10^16', 'el tramo va ENTERO, también el ¹ que WinAnsi sí tiene');
+    assert.equal(t('10' + C(0x207B) + C(0x2076)), '10^-6');
+    const m2 = P.sustituirWinAnsi('m' + C(0x00B2) + ' y m' + C(0x00B3));
+    assert.equal(m2.texto, 'm' + C(0x00B2) + ' y m' + C(0x00B3), '¹ ² ³ solos quedan como están');
+    assert.deepEqual(m2.cambios, []);
+    assert.deepEqual(P.sustituirWinAnsi('10' + C(0x2076)).cambios, [[C(0x2076), '^6']], 'el aviso dice cómo quedó');
     assert.equal(t(C(0x2300) + ' 1/2" ' + C(0x2205)), 'Ø 1/2" Ø');
     assert.equal(t('3' + C(0x22C5) + 'I ' + C(0x2219)), '3·I ·');
     assert.equal(t(C(0x2245) + ' ' + C(0x223C) + ' ' + C(0x2116) + ' 5 ' + C(0x25CF)), '~= ~ No. 5 •');

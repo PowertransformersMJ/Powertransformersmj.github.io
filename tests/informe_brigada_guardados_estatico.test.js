@@ -1,4 +1,4 @@
-// Informe Brigada · ARCHIVOS GUARDADOS (99 §271) · revisión ESTÁTICA: lo que el texto del código y de las reglas
+// Informe Brigada · ARCHIVOS GUARDADOS (99 §272) · revisión ESTÁTICA: lo que el texto del código y de las reglas
 // promete y una prueba de ejecución no ve.
 //   · importaciones EXACTAS de los tres archivos nuevos; el dominio es puro; el repositorio local no trae Firebase;
 //   · la nube: toda consulta con tope, sin escuchas, sin enlaces con token, sin borrar; subir siempre como
@@ -116,10 +116,19 @@ describe('2 · la nube: consultas con tope, nada de enlaces con token ni de borr
       if (q.includes('startAfter')) assert.ok(q.indexOf('F.limit(') < q.indexOf('F.startAfter('), q.slice(0, 80));
     }
     assert.ok(!/onSnapshot/.test(C));
-    // Todo tope pasa por topeConsulta, salvo el de la huella (10 fijo: A3).
+    // Todo tope pasa por topeConsulta, salvo el de la huella (10 fijo: A3) y el de la ventana del equipo: sin orderBy,
+    // Firestore entrega por ID de documento, así que se piden los 200 que deja la regla y se recortan aquí los más
+    // nuevos (DAT-3). Los dos son constantes del dominio, nunca un número suelto.
     const limites = [...C.matchAll(/F\.limit\(([^()]*(?:\([^()]*\))?[^()]*)\)/g)].map((m) => m[1]);
-    assert.deepEqual(limites.filter((x) => !/^topeConsulta\(|^n$/.test(x)), ['TOPES_GUARDADOS.porHuella']);
+    assert.deepEqual(limites.filter((x) => !/^topeConsulta\(|^n$/.test(x)).sort(), ['TOPES_GUARDADOS.lista', 'TOPES_GUARDADOS.porHuella']);
+    const equipo = metodo(C, 'listarDeEquipo');
+    assert.match(equipo, /F\.limit\(TOPES_GUARDADOS\.lista\)/);
+    assert.match(equipo, /ordenarGuardados\([\s\S]*\)\s*\.slice\(0, topeConsulta\(limite, TOPES_GUARDADOS\.deEquipo, TOPES_GUARDADOS\.lista\)\)/, 'ordena y DESPUÉS recorta');
     assert.equal((C.match(/const n = topeConsulta\(/g) || []).length, 2);
+  });
+
+  test('PAN-7: nada de Object.hasOwn (pide Safari 15.4) en el código nuevo que sube y baja', () => {
+    for (const [nombre, t] of [['dominio', DOMINIO], ['nube', NUBE], ['local', LOCAL]]) assert.ok(!/Object\.hasOwn\(/.test(codigo(t)), nombre);
   });
 
   test('prohibidos: getDownloadURL, getBlob, listAll, deleteObject, deleteDoc, updateMetadata, onSnapshot', () => {

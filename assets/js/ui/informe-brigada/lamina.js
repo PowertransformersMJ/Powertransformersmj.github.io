@@ -1,5 +1,5 @@
 // ══════════════════════════════════════════════════════════════════════════════
-// SGM · TRANSPOWER — Informe de Mantenimiento Brigada · EXTRACTOR de la Lámina (99 §271)
+// SGM · TRANSPOWER — Informe de Mantenimiento Brigada · EXTRACTOR de la Lámina (99 §272)
 // ──────────────────────────────────────────────────────────────────────────────
 // Lee las hojas que dibuja `papel.js` (el MISMO dibujo de «Ver hojas» y de
 // «Imprimir») y las pasa a una «Lámina»: un objeto en pt, con el origen arriba a la

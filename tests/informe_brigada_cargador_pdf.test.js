@@ -1,4 +1,4 @@
-// Informe Brigada · PDF guardado (99 §271) · cargador VERIFICADO de pdf-lib (ui/informe-brigada/cargador-pdf.js).
+// Informe Brigada · PDF guardado (99 §272) · cargador VERIFICADO de pdf-lib (ui/informe-brigada/cargador-pdf.js).
 // Es COPIA del de la Firma de ODT (ui/odt-afinia/comun.js), no importación: estas pruebas lo amarran a la
 // misma constante de ODT y al archivo vendorizado, y comprueban que con otros bytes NO importa nada.
 import { test, describe } from 'node:test';

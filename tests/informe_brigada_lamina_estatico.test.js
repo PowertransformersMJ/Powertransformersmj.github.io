@@ -1,4 +1,4 @@
-// Informe Brigada · PDF guardado (99 §271) · EXTRACTOR de la Lámina (ui/informe-brigada/lamina.js), por el TEXTO
+// Informe Brigada · PDF guardado (99 §272) · EXTRACTOR de la Lámina (ui/informe-brigada/lamina.js), por el TEXTO
 // del código: en node no hay maquetado (sin cajas ni fuentes), así que se fija su forma y su amarre con papel.js y
 // su CSS. Lo que hace de verdad en Chrome lo mide el banco de fidelidad (fuera del repo).
 import { test, describe } from 'node:test';

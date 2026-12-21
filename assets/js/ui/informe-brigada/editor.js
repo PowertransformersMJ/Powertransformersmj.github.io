@@ -1129,7 +1129,7 @@ export function montarEditor(contenedor, { ctx, informe, alVolver }) {
       ctx.avisar('Versión ' + st.doc.version + ' emitida.', 'ok');
       pintarTodo();
       if (vista && st.pestana === 'hojas') vista.pintar();
-      // PDF de la versión recién emitida, en segundo plano (99 §271). En su propio try: nada de esto es «No se pudo emitir».
+      // PDF de la versión recién emitida, en segundo plano (99 §272). En su propio try: nada de esto es «No se pudo emitir».
       try { if (typeof ctx.guardarPdf === 'function') ctx.guardarPdf({ informeId: st.id, version: st.doc.version, origen: 'emision' }); }
       catch (e) { console.warn('[informe-brigada] PDF:', e); }
     } catch (err) {
@@ -1190,7 +1190,7 @@ export function montarEditor(contenedor, { ctx, informe, alVolver }) {
       + (x.motivo ? ' · ' + esc(x.motivo) : '') + ' · huella ' + esc(String(x.huella || '').slice(0, 12)) + '…</div></div>'
       + '<div class="ibr-ver-acciones"><span class="ibr-ver-pdf" data-pdf-version="' + esc(x.version) + '"></span>'
       + '<button type="button" class="ibr-btn" data-ver-version="' + i + '">Ver hojas</button></div></li>').join('') + '</ul>';
-    // El PDF guardado de cada versión (99 §271); `lista` trae `emitidoPor` (decide quién ve «Guardar PDF»).
+    // El PDF guardado de cada versión (99 §272); `lista` trae `emitidoPor` (decide quién ve «Guardar PDF»).
     if (typeof ctx.pintarPdfVersiones === 'function') ctx.pintarPdfVersiones({ ventana: v, informe: { id: st.id, estado: st.doc.estado, version: st.doc.version, equipo_ref: st.doc.equipo_ref, actividad: st.doc.actividad }, versiones: lista });
     v.cuerpo.addEventListener('click', (ev) => {
       const b = ev.target.closest('[data-ver-version]');

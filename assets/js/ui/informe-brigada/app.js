@@ -15,6 +15,10 @@
 import { montarListado } from './listado.js';
 import { abrirSelector } from './selector.js';
 import { montarEditor } from './editor.js';
+
+/** Espejo de MODO_PDF de pdf-guardar.js, para avisar aunque ese módulo NO cargue (PAN-5). Se cambian JUNTOS: una
+ *  prueba exige que sean iguales. */
+const MODO_PDF_ESPEJO = 'simulacro';
 import { montarConfiguracion } from './configuracion.js';
 
 /** Al publicar se cambia a 'publicado' y la franja de vista previa se va. */
@@ -70,7 +74,7 @@ async function cargarDependencias() {
     papel: './papel.js',
     word: './exportar-word.js',
     imagenes: './imagenes.js',
-    // Archivos guardados y PDF de las versiones (99 §271): se piden al abrir la ventana del equipo,
+    // Archivos guardados y PDF de las versiones (99 §272): se piden al abrir la ventana del equipo,
     // «Versiones» o la pestaña «Todos los informes».
     guardados: './guardados.js',
     todos: './todos.js',
@@ -246,7 +250,7 @@ export async function montarInformeBrigada(raiz, { fuente, forzarLocal = false, 
     ? dep.almacen.resolverBytes(refs, opcionesResolver(o))
     : Promise.reject(new Error('El almacén no sabe leer bytes todavía.')));
 
-  /* archivos guardados y PDF de las versiones (99 §271): todo por import(), al usarlo */
+  /* archivos guardados y PDF de las versiones (99 §272): todo por import(), al usarlo */
   let repoGuardados = null;
   const moduloGuardados = () => (ctx.modo === 'local'
     ? import('../../data/informes_brigada_guardados_local.js')
@@ -262,9 +266,17 @@ export async function montarInformeBrigada(raiz, { fuente, forzarLocal = false, 
     return repoGuardados;
   };
   ctx.prepararArchivo = (archivo, o) => moduloGuardados().then((m) => m.prepararArchivo(archivo, o));
+  // Tras EMITIR (en segundo plano) un fallo al cargar el módulo: en simulacro va solo a la consola (la emisión sí
+  // quedó y no había nada que guardar, PAN-5); en 'publicado' se avisa en amarillo, porque ese PDF quedó sin guardar.
+  // Desde «Versiones» siempre se avisa.
   ctx.guardarPdf = (o) => dep.cargar('pdfGuardar')
     .then((m) => m.guardarPdfDeVersion({ ctx, ...o }))
-    .catch((err) => { console.warn('[informe-brigada] PDF:', err); ctx.avisar('No se pudo cargar la parte de la página que guarda el PDF. Recargue con Cmd + Shift + R.', 'error', 0); return { estado: 'error', codigo: 'red' }; });
+    .catch((err) => {
+      console.warn('[informe-brigada] PDF:', err);
+      if (!(o && o.origen === 'emision')) ctx.avisar('No se pudo cargar la parte de la página que guarda el PDF. Recargue con Cmd + Shift + R.', 'error', 0);
+      else if (MODO_PDF_ESPEJO === 'publicado') ctx.avisar('La versión quedó emitida, pero su PDF no se guardó en la plataforma: no cargó la parte de la página que lo arma. Recargue con Cmd + Shift + R y guárdelo desde «Versiones».', 'aviso', 0);
+      return { estado: 'error', codigo: 'red' };
+    });
   ctx.pintarPdfVersiones = (o) => dep.cargar('guardados')
     .then((G) => G.pintarPdfEnVersiones({ ctx, ...o }))
     .catch((err) => console.warn('[informe-brigada] PDF en versiones:', err));
@@ -348,6 +360,8 @@ export async function montarInformeBrigada(raiz, { fuente, forzarLocal = false, 
   let panelConfig = null;
   let listado = null;
   let editorActual = null;
+  /** Ids de los informes abiertos en el editor desde la última vuelta (al volver, «Todos» pone al día solo esos: SEG-2). */
+  const abiertos = new Set();
   if (esAdmin) {
     const caja = $('config-caja');
     caja.hidden = false;
@@ -369,15 +383,19 @@ export async function montarInformeBrigada(raiz, { fuente, forzarLocal = false, 
 
   function mostrarListado() {
     if (editorActual) { editorActual.destruir(); editorActual = null; }
+    const cerrados = [...abiertos];
+    abiertos.clear();
     $('editor').hidden = true;
     $('editor').innerHTML = '';
     $('pestanas').hidden = false;
+    $('pestanas').style.display = '';
     $('listado').hidden = pestana !== 'parque';
     $('todos').hidden = pestana !== 'todos';
     try { history.replaceState(null, '', location.pathname + location.search); } catch (_) { /* sin historial: nada */ }
     listado.refrescarConteo();
-    // Al volver de un informe con «Todos» delante, se relee: un informe recién emitido no sigue diciendo «borrador».
-    if (pestana === 'todos' && todos) todos.refrescar();
+    // Al volver de un informe con «Todos» delante se pone al día SOLO ese informe (y sus PDF): un recién emitido no
+    // sigue diciendo «borrador», sin releer las dos primeras páginas en cada vuelta (SEG-2). «Actualizar» relee todo.
+    if (pestana === 'todos' && todos) for (const id of cerrados) todos.actualizarInforme(id);
   }
 
   async function abrirInforme(id) {
@@ -386,7 +404,10 @@ export async function montarInformeBrigada(raiz, { fuente, forzarLocal = false, 
     catch (err) { ctx.avisar('No se pudo abrir el informe: ' + ((err && err.message) || err), 'error'); return; }
     if (!doc) { ctx.avisar('Ese informe ya no existe (o no está en este navegador).', 'aviso'); mostrarListado(); return; }
     if (editorActual) editorActual.destruir();
+    abiertos.add(id);
+    // Además de [hidden]: con la hoja de estilos vieja en caché, `.tab-bar { display: flex }` le gana a [hidden] (PAN-6).
     $('pestanas').hidden = true;
+    $('pestanas').style.display = 'none';
     $('listado').hidden = true;
     $('todos').hidden = true;
     const cont = $('editor');
@@ -402,17 +423,18 @@ export async function montarInformeBrigada(raiz, { fuente, forzarLocal = false, 
       alAbrir: (id) => abrirInforme(id),
       alCrear: (doc) => { listado.refrescarConteo(); abrirInforme(doc.id); }
     });
-    // «Archivos guardados» del equipo (99 §271), debajo de sus informes.
+    // «Archivos guardados» del equipo (99 §272), debajo de sus informes.
     dep.cargar('guardados')
       .then((G) => { if (v && v.el && v.el.isConnected) G.montarArchivosDelEquipo(v, { ctx, equipo }); })
       .catch((err) => console.warn('[informe-brigada] archivos guardados:', err));
   }
 
-  /* pestañas de la página: «Parque» y «Todos los informes» (99 §271) */
+  /* pestañas de la página: «Parque» y «Todos los informes» (99 §272) */
   let pestana = 'parque';
   let todos = null;
   let montandoTodos = null;
   function ponerPestanaPagina(p) {
+    if (editorActual) return;   // con un informe abierto las pestañas no se ven: nada se muestra encima del editor (PAN-6)
     pestana = p === 'todos' ? 'todos' : 'parque';
     raiz.querySelectorAll('[data-ibr-pestana]').forEach((t) => {
       const on = t.getAttribute('data-ibr-pestana') === pestana;

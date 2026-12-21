@@ -1,5 +1,5 @@
 // ══════════════════════════════════════════════════════════════════════════════
-// SGM · TRANSPOWER — Informe de Mantenimiento Brigada · PINTOR del PDF (dominio PURO, 99 §271)
+// SGM · TRANSPOWER — Informe de Mantenimiento Brigada · PINTOR del PDF (dominio PURO, 99 §272)
 // ──────────────────────────────────────────────────────────────────────────────
 // Recibe la «Lámina» (lo que `ui/informe-brigada/lamina.js` leyó de las hojas que
 // dibuja `papel.js`: palabras, rectángulos, imágenes por ref, fotos con su
@@ -32,7 +32,7 @@ export const ESQUEMA_LAMINA = 'lamina@1';
  * Si cambia cómo se pinta, cambia esta cadena y la huella de oro (tests/informe_brigada_pdf.test.js).
  * @2 (2026-12-19): se quitan los invisibles de formato (PDF-1) y la tabla suma símbolos de ingeniería (PDF-2).
  */
-export const COMPOSITOR_PDF = 'ibr-pdf@2';
+export const COMPOSITOR_PDF = 'ibr-pdf@3';
 export const PAGINA = Object.freeze({ ancho: 612, alto: 792 });
 /** Primera familia de `font-family` (CSS del papel) → clave de la Lámina. */
 export const FAMILIAS = Object.freeze({ 'Arial Narrow': 'an', 'Arial': 'ar', 'Tahoma': 'ta' });
@@ -70,16 +70,26 @@ export const SUSTITUCIONES = Object.freeze({
   '\u25A1': '[ ]', '\u2610': '[ ]', '\u2611': '[v]', '\u2612': '[x]', '\u229E': '+', // □ ☐ ☑ ☒ ⊞
   '\u2032': "'", '\u2033': '"', '\u2103': '\u00B0C', '\u2109': '\u00B0F',       // ′ ″ ℃ ℉
   '\u2113': 'l', '\u2153': '1/3', '\u2154': '2/3', '\u215B': '1/8', '\uFB01': 'fi', '\uFB02': 'fl', // ℓ ⅓ ⅔ ⅛ ﬁ ﬂ
-  // de ingeniería (PDF-2): ∆ (Opción+J en Mac, distinta de la Δ griega), ∑, subíndices y superíndices (C₂H₂, SF₆, m⁴),
+  // de ingeniería (PDF-2): ∆ (Opción+J en Mac, distinta de la Δ griega), ∑, subíndices (C₂H₂, SF₆; los superíndices van aparte, SUPER),
   // diámetro, punto de producto, congruente, tilde de operador, número y círculo lleno
   '\u2206': 'Delta', '\u2211': 'Sigma',
   '\u2080': '0', '\u2081': '1', '\u2082': '2', '\u2083': '3', '\u2084': '4',
   '\u2085': '5', '\u2086': '6', '\u2087': '7', '\u2088': '8', '\u2089': '9',
-  '\u2070': '0', '\u2074': '4', '\u2075': '5', '\u2076': '6', '\u2077': '7', '\u2078': '8', '\u2079': '9', '\u207F': 'n',
   '\u2300': '\u00D8', '\u2205': '\u00D8', '\u22C5': '\u00B7', '\u2219': '\u00B7',                    // ⌀ ∅ → Ø   ⋅ ∙ → ·
   '\u2245': '~=', '\u223C': '~', '\u2116': 'No.', '\u25CF': '\u2022',                                 // ≅ ∼ № ● → •
   // invisibles (guion suave, espacios de ancho cero, unión de palabras, marca de orden de bytes): se quitan
   '\u00AD': '', '\u200B': '', '\u200C': '', '\u200D': '', '\u2060': '', '\uFEFF': ''
+});
+
+/**
+ * Superíndices. WinAnsi solo tiene ¹ ² ³. Un TRAMO de superíndices con alguno que no tiene (⁰ ⁴–⁹ ⁿ ⁱ ⁺ ⁻ ⁼ ⁽ ⁾) pasa
+ * ENTERO a «^» + caracteres normales: «10⁶» → «10^6», «10¹⁶» → «10^16», «10⁻⁶» → «10^-6», «xⁿ» → «x^n». Pasarlos a
+ * dígitos normales («106») daba un número creíble y equivocado. Un tramo solo de ¹ ² ³ («m²») queda igual.
+ */
+export const SUPER = Object.freeze({
+  '\u2070': '0', '\u00B9': '1', '\u00B2': '2', '\u00B3': '3', '\u2074': '4', '\u2075': '5', '\u2076': '6',
+  '\u2077': '7', '\u2078': '8', '\u2079': '9', '\u207F': 'n', '\u2071': 'i', '\u207A': '+', '\u207B': '-',
+  '\u207C': '=', '\u207D': '(', '\u207E': ')'
 });
 
 /** Texto de la guarda de fuente (§4.4.3); la pantalla lo muestra tal cual. */
@@ -133,7 +143,24 @@ export function sustituirWinAnsi(texto) {
   const fuente = String(texto == null ? '' : texto).normalize('NFC');
   let salida = '';
   const cambios = [];
-  for (const ch of fuente) {
+  const chars = Array.from(fuente);
+  const esSuper = (c) => c !== undefined && Object.prototype.hasOwnProperty.call(SUPER, c);
+  for (let i = 0; i < chars.length; i++) {
+    const ch = chars[i];
+    if (esSuper(ch)) {
+      let j = i;
+      while (esSuper(chars[j])) j++;
+      const tramo = chars.slice(i, j);
+      if (tramo.every((c) => esWinAnsi(c.codePointAt(0)))) {
+        salida += tramo.join('');
+      } else {
+        const nuevo = '^' + tramo.map((c) => SUPER[c]).join('');
+        salida += nuevo;
+        cambios.push([tramo.join(''), nuevo]);
+      }
+      i = j - 1;
+      continue;
+    }
     if (Object.prototype.hasOwnProperty.call(SUSTITUCIONES, ch)) {
       const nuevo = SUSTITUCIONES[ch];
       salida += nuevo;

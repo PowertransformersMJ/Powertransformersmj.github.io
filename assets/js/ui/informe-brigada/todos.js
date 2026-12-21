@@ -1,14 +1,15 @@
 // ══════════════════════════════════════════════════════════════
 // Informe de Mantenimiento Brigada · TODOS LOS INFORMES (pestaña de la página)
 // ──────────────────────────────────────────────────────────────
-// 99 §271. Una sola tabla con lo armado en SGM (los informes, con su PDF guardado)
+// 99 §272. Una sola tabla con lo armado en SGM (los informes, con su PDF guardado)
 // y lo subido hecho por fuera: buscador, filtros por origen y estado, «Mostrar
 // retirados» y orden por columna con `aria-sort` (como el listado del parque).
 //   · Cero lecturas al abrir la página: se lee la PRIMERA vez que se abre la pestaña
 //     (informes de a 50, que bajan completos; archivos de a 200) y «Cargar más» pide la
 //     página siguiente. Nunca se recorta en silencio: el pie dice cuánto hay cargado.
-//   · Solo habla con el repositorio de guardados (`ctx.cargarGuardados()`); la lógica de
-//     filas, filtros y orden vive en `domain/informe_brigada_guardados.js`.
+//   · Solo habla con el repositorio de guardados (`ctx.cargarGuardados()`) y, al volver de un
+//     informe, lee ESE informe (`ctx.repo.obtener`); la lógica de filas, filtros y orden vive en
+//     `domain/informe_brigada_guardados.js`.
 // Un solo oyente de clic, delegado en el contenedor.
 // ══════════════════════════════════════════════════════════════
 
@@ -32,7 +33,7 @@ const textoError = (err) => String((err && err.message) || err || 'error sin det
 /**
  * @param {HTMLElement} cont
  * @param {{ ctx, alAbrirInforme: (id: string) => void }} opciones
- * @returns {{ alMostrar: () => Promise<void>, refrescar: () => Promise<void>, destruir: () => void }}
+ * @returns {{ alMostrar: () => Promise<void>, refrescar: () => Promise<void>, actualizarInforme: (id: string) => Promise<void>, destruir: () => void }}
  */
 export function montarTodos(cont, { ctx, alAbrirInforme }) {
   const F = ctx.dep.formulario;
@@ -146,7 +147,8 @@ export function montarTodos(cont, { ctx, alAbrirInforme }) {
     const motivo = retirado && f.meta.retiro && f.meta.retiro.motivo ? '<div class="ibr-mini">Motivo: ' + esc(f.meta.retiro.motivo) + '</div>' : '';
     return '<tr' + (retirado ? ' class="ibr-g-retirado"' : '') + '>'
       + '<td><span class="ibr-mono">' + esc(f.matricula || '—') + '</span>' + (f.subestacion ? '<div class="ibr-mini">' + esc(f.subestacion) + '</div>' : '') + '</td>'
-      + '<td><b>' + esc(f.titulo || '—') + '</b>' + (nombre ? '<div class="ibr-mini">' + esc(nombre) + '</div>' : '') + '</td>'
+      + '<td><b>' + esc(f.titulo || '—') + '</b>' + (nombre ? '<div class="ibr-mini">' + esc(nombre) + '</div>' : '')
+      + (f.nota ? '<div class="ibr-mini">Nota: ' + esc(f.nota) + '</div>' : '') + '</td>'
       + '<td>' + chip(et.origen || '') + '</td>'
       + '<td>' + chip(et.estado || '', et.clase) + motivo + '</td>'
       + '<td>' + fechaDe(f) + '</td>'
@@ -175,7 +177,7 @@ export function montarTodos(cont, { ctx, alAbrirInforme }) {
     const archivos = (Number(r.subidos) || 0) + (Number(r.generados) || 0);
     let html = '<b>' + visibles + '</b> en la lista · ' + (Number(r.informes) || 0) + ' informes · ' + archivos + ' archivos ('
       + (Number(r.retirados) || 0) + ' retirados)';
-    if (datos.hayMasInformes) html += ' <span class="chip chip--warn ibr-chip-chico">Se muestran los ' + datos.informes.length + ' informes más recientes: puede haber más.</span>';
+    if (datos.hayMasInformes) html += ' <span class="chip chip--warn ibr-chip-chico">Se muestran los ' + datos.informes.length + ' informes creados más recientemente: puede haber más.</span>';
     if (datos.hayMasGuardados) html += ' <span class="chip chip--warn ibr-chip-chico">Se muestran los ' + datos.guardados.length + ' archivos más recientes: puede haber más.</span>';
     if (datos.hayMasInformes || datos.hayMasGuardados) {
       html += ' <button type="button" class="ibr-btn ibr-btn--chico" data-t-accion="mas"' + (pidiendoMas ? ' disabled' : '') + '>'
@@ -306,6 +308,8 @@ export function montarTodos(cont, { ctx, alAbrirInforme }) {
     if (!f) return;
     if (accion === 'abrir') { if (typeof alAbrirInforme === 'function' && f.informeId) alAbrirInforme(f.informeId); return; }
     // «Ver» y «Descargar» se llaman SIN esperar nada antes: la pestaña del PDF se abre dentro del clic.
+    // Un doble clic no baja dos veces (PAN-4; descargarGuardado además ignora el mismo archivo mientras baja).
+    if ((accion === 'ver' || accion === 'descargar' || accion === 'descargar-pdf') && ev.detail > 1) return;
     if (accion === 'ver') { descargarGuardado({ ctx, meta: f.meta, ver: true }); return; }
     if (accion === 'descargar') { descargarGuardado({ ctx, meta: f.meta }); return; }
     if (accion === 'descargar-pdf') { descargarGuardado({ ctx, meta: f.pdf || f.meta }); return; }
@@ -315,8 +319,18 @@ export function montarTodos(cont, { ctx, alAbrirInforme }) {
         datos.guardados = datos.guardados.map((m) => (m && m.id === nueva.id ? nueva : m));
         rehacerFilas();
         pintar();
+        enfocarTrasRetirar(f.clave);
       });
     }
+  }
+  /**
+   * El tbody se rehízo y el botón «Retirar» ya no existe (PAN-8): el foco vuelve a la fila del archivo (su primer
+   * botón) o, si ya no se ve (los retirados están ocultos), a la casilla «Mostrar retirados».
+   */
+  function enfocarTrasRetirar(clave) {
+    const enFila = [...tbody.querySelectorAll('[data-t-clave]')].find((x) => x.getAttribute('data-t-clave') === clave);
+    const destino = enFila || $('retirados');
+    if (destino && typeof destino.focus === 'function') destino.focus();
   }
   function alTecla(ev) {
     const th = ev.target.closest && ev.target.closest('th[data-k]');
@@ -325,11 +339,35 @@ export function montarTodos(cont, { ctx, alAbrirInforme }) {
   cont.addEventListener('click', alClic);
   cont.addEventListener('keydown', alTecla);
 
-  /** Relee la primera página de las dos listas (lo agregado con «Cargar más» se descarta). */
+  /** Relee la primera página de las dos listas (lo agregado con «Cargar más» se descarta). Es el botón «Actualizar». */
   async function refrescar() {
     if (cargando) { try { await cargando; } catch (_) { /* se relee igual */ } }
     datos.cargado = false;
     await cargar();
+  }
+
+  /**
+   * Al volver de un informe (SEG-2): relee SOLO ese informe (1 lectura) y sus PDF (`listarDeInforme`), no las dos
+   * primeras páginas (hasta 50 informes completos y 200 metas por vuelta), y no pierde lo traído con «Cargar más».
+   * Si la tabla todavía no se leyó, no hace nada (la primera apertura la lee entera).
+   */
+  async function actualizarInforme(id) {
+    if (!id || !datos.cargado || cargando) return;
+    try {
+      const repo = await ctx.cargarGuardados();
+      const [informe, pdfs] = await Promise.all([
+        ctx.repo.obtener(id),
+        repo.listarDeInforme(id, { limite: G.TOPES_GUARDADOS.deInforme })
+      ]);
+      const r = G.cambiarInformeEnTodos(datos, id, informe || null, pdfs);
+      datos.informes = r.informes;
+      datos.guardados = r.guardados;
+      rehacerFilas();
+    } catch (err) {
+      console.warn('[informe-brigada] todos los informes (volver de un informe):', err);
+      ctx.avisar('No se pudo poner al día ese informe en «Todos los informes»: ' + textoError(err) + ' Use «Actualizar».', 'aviso');
+    }
+    pintar();
   }
 
   return {
@@ -339,6 +377,7 @@ export function montarTodos(cont, { ctx, alAbrirInforme }) {
       return cargar();
     },
     refrescar,
+    actualizarInforme,
     destruir() {
       vivo = false;
       clearTimeout(temporizador);

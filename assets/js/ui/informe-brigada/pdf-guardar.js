@@ -1,7 +1,7 @@
 // ══════════════════════════════════════════════════════════════
 // Informe de Mantenimiento Brigada · PDF DE UNA VERSIÓN EMITIDA (orquestador)
 // ──────────────────────────────────────────────────────────────
-// 99 §271 (SPEC §5.3 y §6). Arma el PDF de una versión EMITIDA con el mismo papel de
+// 99 §272 (SPEC §5.3 y §6). Arma el PDF de una versión EMITIDA con el mismo papel de
 // «Ver hojas»: `lamina.js` copia las hojas a coordenadas y el pintor del dominio las
 // escribe con pdf-lib (el vendorizado, verificado por su huella). Luego lo sube a
 // Storage y registra su meta (la regla lo ata a la versión, a su huella y a quien la emitió).
@@ -35,7 +35,9 @@ const MENSAJE = Object.freeze({
   emisor: 'Su PDF lo guarda quien emitió la versión o el administrador.',
   anulado: 'El informe está anulado: su PDF no se guarda.',
   agotado: 'Esta versión ya tuvo 10 PDF retirados; si necesita otro, súbalo hecho por fuera.',
-  sinPermiso: 'Solo quienes arman informes guardan el PDF de una versión.'
+  sinPermiso: 'Solo quienes arman informes guardan el PDF de una versión.',
+  // En simulacro no hay botón «Guardar PDF en la plataforma» y la prueba nunca guarda: otro texto (PDF-3).
+  fuentePrueba: 'Este computador no tiene la letra Arial Narrow del formato: el PDF de prueba saldría con otros cortes de renglón. Ábralo desde un computador Mac, o Windows con Office instalado.'
 });
 
 /** '<informeId>_v<n>' */
@@ -359,11 +361,14 @@ export function guardarPdfDeVersion({ ctx, informeId, version, origen = 'version
         return fin({ estado: 'ya_estaba', meta }, 'Otra persona ya había guardado el PDF de esta versión.', 'info', 9000);
       }
 
-      // 8 · listo
+      // 8 · listo. Si el PDF cambió caracteres (lo dicen los avisos del pintor), el aviso queda FIJO: el PDF guardado
+      // ya no se corrige sin emitir otra versión y 9 s no alcanzan para leerlo (PDF-2).
       avance('listo');
-      const extra = (p.avisos || []).length ? ' ' + p.avisos.join(' ') : '';
-      return fin({ estado: 'guardado', meta, avisos: p.avisos || [] },
-        'PDF de la versión ' + n + ' guardado en la plataforma (' + G.tamanoLegible(p.tamano) + ').' + extra, 'ok', 9000);
+      const avisos = p.avisos || [];
+      const extra = avisos.length ? ' ' + avisos.join(' ') : '';
+      return fin({ estado: 'guardado', meta, avisos },
+        'PDF de la versión ' + n + ' guardado en la plataforma (' + G.tamanoLegible(p.tamano) + ').' + extra,
+        avisos.length ? 'aviso' : 'ok', avisos.length ? 0 : 9000);
     } catch (err) {
       console.warn('[informe-brigada] guardar el PDF:', err);
       const motivo = 'No se pudo guardar el PDF de la versión ' + n + ': ' + textoError(err);
@@ -419,7 +424,7 @@ export async function verPdfDePrueba({ ctx, informeId, version, ventanaNueva = n
   } catch (err) {
     if (ventanaNueva) { try { ventanaNueva.close(); } catch (_) { /* ya estaba cerrada */ } }
     if (!(err && err.codigoPdf)) console.warn('[informe-brigada] PDF de prueba:', err);
-    const motivo = textoError(err);
+    const motivo = err && err.codigoPdf === 'fuente' ? MENSAJE.fuentePrueba : textoError(err);
     avisar(ctx, clave, 'El PDF de prueba de la versión ' + n + ' no se pudo armar: ' + motivo, (err && err.tipoAviso) || 'error', 0);
     avisoFinal = true;
     return { estado: 'error', motivo };

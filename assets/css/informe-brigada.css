@@ -380,7 +380,7 @@
 .ibr-cfg-firma-vista { display: block; max-width: 180px; max-height: 44px; margin: 4px 0 2px; padding: 3px 8px; background: #fff; border: 1px solid rgba(0, 40, 90, .12); border-radius: 6px; }
 .ibr-cfg-firma-vista[hidden] { display: none; }
 
-/* ── Archivos guardados y «Todos los informes» (99 §271) ─────────────────── */
+/* ── Archivos guardados y «Todos los informes» (99 §272) ─────────────────── */
 .ibr-pestanas-pagina { margin-bottom: 12px; }
 /* `.tab-bar` pone display:flex, que le gana a [hidden]: sin esta línea las pestañas seguirían a la vista con un informe abierto. */
 .ibr-pestanas-pagina[hidden] { display: none; }
@@ -391,5 +391,13 @@
 .ibr-g-retirado b { text-decoration: line-through; }
 .ibr-chip-tipo { font-family: var(--ibr-mono, ui-monospace, monospace); }
 .ibr-ver-acciones { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; }
+/* «Versiones» en el celular (PAN-1): la regla `.ibr-sel-informes li > div { min-width: 0 }` también encogía estas
+   acciones y, con flex-end, lo que no cabía se montaba a la IZQUIERDA sobre la fecha, quién emitió y el motivo.
+   Nunca más angostas que su botón más ancho; en pantallas angostas bajan a su propio renglón. */
+.ibr-sel-informes li > .ibr-ver-acciones { min-width: min-content; }
+@media (max-width: 600px) {
+  .ibr-sel-informes li:has(> .ibr-ver-acciones) { flex-wrap: wrap; }
+  .ibr-ver-acciones { justify-content: flex-start; }
+}
 .ibr-ver-pdf { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; }
 .ibr-todos-acciones { display: flex; flex-wrap: wrap; gap: 6px; }

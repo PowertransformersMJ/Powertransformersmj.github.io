@@ -2277,7 +2277,7 @@ service cloud.firestore {
       }
     }
 
-    // ── Archivos guardados del Informe Brigada (99 §271, pedido del Ingeniero del 2026-12-18) ──
+    // ── Archivos guardados del Informe Brigada (99 §272, pedido del Ingeniero del 2026-12-18) ──
     // Una META por archivo, sin bytes (van en Storage: informes_brigada_guardados/{gid}/{aid}).
     //   · 'subido': informe hecho por fuera (PDF o Word); gid = 'g' + 20; sin informe de SGM.
     //   · 'generado': el PDF que SGM arma de una versión EMITIDA; gid = informeId + '_v' + n + '_pdf' y, si un admin
@@ -2307,6 +2307,12 @@ service cloud.firestore {
       return n is string && n.size() >= 1 && n.size() <= 180
         && !n.matches('(?s).*[\\p{Cc}\\x{00AD}\\x{200B}-\\x{200F}\\x{202A}-\\x{202E}\\x{2060}-\\x{2064}\\x{2066}-\\x{2069}\\x{FEFF}].*');
     }
+    // Subestación y serie con tope y tipo (ibrEquipoRef solo mira la matrícula y el id): las metas son LIVIANAS («Todos»
+    // baja 200 por página). Faltar sigue siendo válido. Mismos topes en TOPES_GUARDADOS (subestacion, serie).
+    function ibgEquipoLiviano(e) {
+      return e.get('subestacion', '') is string && e.get('subestacion', '').size() <= 120
+        && e.get('serie', '') is string && e.get('serie', '').size() <= 80;
+    }
     function ibgMeta(d, gid) {
       return d.keys().hasOnly(ibgClaves()) && d.keys().hasAll(ibgClaves())
         && d.esquema == 'ibg@1'
@@ -2316,7 +2322,7 @@ service cloud.firestore {
         && ibrHuella(d.huella)
         && d.almacen == 'storage'
         && d.ruta is string && d.ruta.matches('^informes_brigada_guardados/' + gid + '/a[A-Za-z0-9]{20}$')
-        && ibrEquipoRef(d.equipo_ref)
+        && ibrEquipoRef(d.equipo_ref) && ibgEquipoLiviano(d.equipo_ref)
         && ibrActividad(d.titulo)
         && ibgFecha(d.fecha)
         && d.nota is string && d.nota.size() <= 500
