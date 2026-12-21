@@ -1,0 +1,241 @@
+// Bitácora de transformadores AT · pantalla. La página pages/bitacora.html la carga con import() (L-102).
+// Espera la sesión del guard (`sgm:session-ready`). Lee la ÚLTIMA carga de `bitacora_cargas` (un documento por carga
+// del Excel; nada se borra ni se pisa: la carga nueva queda encima). Solo un administrador con perfil activo ve el
+// panel «Cargar Excel». Los datos del libro (valores, órdenes) viven en Firestore, nunca en este repositorio público.
+import { collection, query, orderBy, limit, getDocs, addDoc, serverTimestamp }
+  from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+import { getDbSafe } from '../../firebase-init.js';
+import {
+  COL_CARGAS, MESES, leerLibro, avisosDe, resumir, registrosDelMes, pesos, millones,
+} from '../../domain/bitacora.js';
+import {
+  esc, barrasMesGrupo, barrasValorMes, barrasH, dona, barra100, COLOR_GRUPO, COLOR_CONDICION, COLOR_ZONA,
+} from './graficas.js';
+
+const SHEETJS_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
+let _sheetjs = null;
+function cargarSheetJS() {
+  if (window.XLSX) return Promise.resolve(window.XLSX);
+  if (_sheetjs) return _sheetjs;
+  _sheetjs = new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = SHEETJS_CDN; s.async = true;
+    s.onload = () => (window.XLSX ? res(window.XLSX) : rej(new Error('El lector de Excel no quedó disponible.')));
+    s.onerror = () => { _sheetjs = null; rej(new Error('No se pudo descargar el lector de Excel (¿sin internet?).')); };
+    document.head.appendChild(s);
+  });
+  return _sheetjs;
+}
+
+function esperarSesion(ms = 30000) {
+  if (window.__sgmSession) return Promise.resolve(window.__sgmSession);
+  return new Promise((res) => {
+    const t = setTimeout(() => res(window.__sgmSession || null), ms);
+    window.addEventListener('sgm:session-ready', () => { clearTimeout(t); res(window.__sgmSession || null); }, { once: true });
+  });
+}
+
+const pct = (a, b) => (b ? `${Math.round((a * 100) / b)} %` : '—');
+const fechaCorta = (ts) => {
+  const d = ts?.toDate ? ts.toDate() : null;
+  return d ? d.toLocaleString('es-CO', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Bogota' }) : '—';
+};
+const capital = (s) => s.charAt(0) + s.slice(1).toLowerCase();
+
+const MARCO = `
+  <section class="bit-carga" data-bit="carga" hidden>
+    <h2>Cargar el Excel de la bitácora</h2>
+    <p class="bit-ayuda">Archivo <code>BITACORA TRAFOS AT ….xlsx</code> con la hoja <code>Ejecucion_TX</code> (y, si están, Predictivo,
+      Izaje y Transporte, Garantías WEG y Ahorro Potencial BT). Primero se muestra lo que se leyó; se guarda solo al confirmar.
+      La carga anterior no se borra: queda guardada y la nueva pasa a ser la que se ve.</p>
+    <input type="file" accept=".xlsx,.xlsm,.xls" data-bit="archivo" aria-label="Archivo Excel de la bitácora">
+    <div data-bit="previa" class="bit-previa" role="status" aria-live="polite"></div>
+  </section>
+  <p class="bit-origen" data-bit="origen"></p>
+  <div data-bit="cuerpo"><p class="bit-nota">Cargando la bitácora…</p></div>`;
+
+/** Todo el tablero a partir del libro (lo que devolvió `leerLibro`). */
+export function pintarTablero(libro) {
+  const s = resumir(libro);
+  const avisos = avisosDe(libro);
+  if (!s.total) return `<section class="bit-card"><p class="bit-nota">La carga no trae registros en la hoja Ejecucion_TX.</p>
+    <ul class="bit-ul">${avisos.map((a) => `<li>${esc(a)}</li>`).join('')}</ul></section>`;
+  const bt = s.porGrupo.BT || 0;
+  const regsConValor = (g) => s.valorPorGrupo.find((x) => x[0] === g)?.[2] ?? 0;
+  const listado = MESES.map((m, i) => {
+    const rs = registrosDelMes(libro, i);
+    if (!rs.length) return '';
+    const v = rs.reduce((a, r) => a + (r.valor || 0), 0);
+    return `<div class="bit-mes"><div class="bit-mes-h">${capital(m)} <span>${rs.length} registros${v ? ` · ${millones(v)}` : ''}</span></div>${rs.map(registro).join('')}</div>`;
+  }).join('');
+  const sinMes = (libro.registros || []).filter((r) => r.mes < 0);
+  return `
+  <section class="bit-kpis">
+    <div class="bit-kpi"><div class="bit-k-l">Registros de ejecución</div><div class="bit-k-v">${s.total}</div><div class="bit-k-s">hoja Ejecucion_TX${s.ultimo ? ` · último ${esc(s.ultimo.fecha)}` : ''}</div></div>
+    <div class="bit-kpi"><div class="bit-k-l">Equipos intervenidos</div><div class="bit-k-v">${s.equipos}</div><div class="bit-k-s">matrículas distintas · ${s.subestaciones} subestaciones</div></div>
+    <div class="bit-kpi bit-teal"><div class="bit-k-l">Valor registrado</div><div class="bit-k-v">${millones(s.valorTotal)}</div><div class="bit-k-s">${pesos(s.valorTotal)} · en ${s.conValor} de ${s.total} registros</div></div>
+    <div class="bit-kpi bit-azul"><div class="bit-k-l">Ejecutado por brigada (BT)</div><div class="bit-k-v">${pct(bt, s.total)}</div><div class="bit-k-s">${bt} registros · el resto por contratistas G1·G2·G3</div></div>
+    <div class="bit-kpi ${s.conInforme / s.total < 0.8 ? 'bit-ambar' : ''}"><div class="bit-k-l">Con informe</div><div class="bit-k-v">${pct(s.conInforme, s.total)}</div><div class="bit-k-s">${s.conInforme} de ${s.total} · ficha técnica ${s.conFicha} de ${s.total}</div></div>
+  </section>
+
+  <section class="bit-card"><h2>Ritmo del año <small>registros por mes, por grupo ejecutor</small></h2>${barrasMesGrupo(s.porMesGrupo, s.porGrupo)}
+    ${sinMes.length ? `<p class="bit-nota">${sinMes.length} registros sin un MES reconocible no aparecen en esta gráfica.</p>` : ''}</section>
+
+  <div class="bit-g2">
+    <section class="bit-card"><h2>Qué se hizo <small>familias de labor (agrupadas por palabras clave de ACTIVIDAD)</small></h2>${barrasH(s.familias)}</section>
+    <section class="bit-card"><h2>Estado del equipo intervenido <small>CONDICION 1–5 (MO.00418: 5 = crítica)</small></h2>
+      ${barrasH(s.condicion.map(([k, v]) => [`Condición ${k}`, v]), { colorDe: (k) => COLOR_CONDICION[k.replace('Condición ', '')], etiqueta: 120, W: 520 })}
+      <p class="bit-nota">${s.condicionCritica} registros sobre equipos en condición 4 o 5.</p></section>
+  </div>
+
+  <section class="bit-card"><h2>Dinero ejecutado por mes <small>millones de pesos · solo registros con VALOR (contratistas)</small></h2>${barrasValorMes(s.valorPorMes)}
+    ${s.valorPorMes.some((v, i) => !v && s.porMesGrupo[i] && Object.values(s.porMesGrupo[i]).some(Boolean))
+      ? `<p class="bit-nota">Meses con trabajos pero sin VALOR en el Excel: ${s.valorPorMes.map((v, i) => (!v && Object.values(s.porMesGrupo[i]).some(Boolean) ? capital(MESES[i]) : null)).filter(Boolean).join(', ')}.</p>` : ''}</section>
+
+  <div class="bit-g2">
+    <section class="bit-card"><h2>Valor por grupo ejecutor</h2><div class="bit-flex">${dona(s.valorPorGrupo.map(([g, v]) => [g, v]), COLOR_GRUPO, millones(s.valorTotal), 'total')}
+      <div class="bit-dl">${s.valorPorGrupo.map(([g, v]) => `<div><i style="background:${COLOR_GRUPO[g] || '#8e9bb5'}"></i><b>${esc(g)}</b> ${pesos(v)} <span class="bit-mut">(${pct(v, s.valorTotal)} · ${regsConValor(g)} reg.)</span></div>`).join('')}
+      <div class="bit-mut bit-mt">Aliados: ${s.aliados.map(([a, n]) => `${esc(a)} ${n}`).join(' · ')}</div></div></div></section>
+    <section class="bit-card"><h2>Valor por familia de labor</h2>${barrasH(s.valorPorFamilia, { color: '#30d1b0', fmt: (v) => `${Math.round(v / 1e6).toLocaleString('es-CO')} M`, etiqueta: 250, W: 600 })}</section>
+  </div>
+
+  <div class="bit-g2">
+    <section class="bit-card"><h2>Dónde <small>registros por zona y departamento</small></h2>
+      <div class="bit-flex">${dona(s.zonas, COLOR_ZONA, s.total, 'registros')}<div class="bit-dl">${s.zonas.map(([z, n]) => `<div><i style="background:${COLOR_ZONA[z] || '#8e9bb5'}"></i><b>${esc(z)}</b> ${n}</div>`).join('')}</div></div>
+      ${barrasH(s.departamentos, { color: '#5a7297', etiqueta: 120, W: 520, fila: 22 })}</section>
+    <section class="bit-card"><h2>Subestaciones con más registros</h2>${barrasH(s.subestacionesTop, { color: '#00b8d4', etiqueta: 200, W: 540, fila: 24 })}</section>
+  </div>
+
+  <section class="bit-card"><h2>Equipos más intervenidos <small>los 10 con más registros</small></h2>
+    <div class="bit-eqs">${s.equiposTop.map((e) => `<div class="bit-eq"><div class="bit-eq-n">${e.n}</div><div><b>${esc(e.matricula)}</b>
+      <div class="bit-mut">${esc(e.subestacion)}${e.valor ? ` · ${millones(e.valor)}` : ''}</div><div class="bit-mut bit-sm">${e.familias.map(esc).join(' · ')}</div></div></div>`).join('')}</div>
+    <p class="bit-nota">Varios registros del mismo equipo pueden ser cortes mensuales de una misma labor (por ejemplo, un secado en línea facturado mes a mes).</p></section>
+
+  <div class="bit-g2">
+    <section class="bit-card"><h2>Cierre documental <small>columnas INFORME · FICHA TECNICA · RATIO</small></h2>
+      ${barra100('Informe', s.informe)}${barra100('Ficha técnica', s.ficha)}${barra100('Ratio', s.ratio)}
+      <div class="bit-leyenda"><span><i style="background:#1cc870"></i>SI</span><span><i style="background:#ff3b30"></i>NO</span><span><i style="background:#b5c2d8"></i>N/A</span><span><i style="background:#e3e9f3"></i>sin dato</span></div>
+      <p class="bit-nota"><b>${s.pendientesDoc}</b> registros con informe o ficha en «NO»; <b>${s.sinCierre}</b> sin ningún dato de cierre.</p></section>
+    <section class="bit-card"><h2>Tipo de orden y reemplazos</h2>
+      <div class="bit-mini">${s.tipos.map(([k, v]) => `<div class="bit-mk"><div class="bit-k-v">${v}</div><div class="bit-k-l2">${k === 'CON' ? 'Contrato (CON)' : k === 'ODT' ? 'Orden de trabajo (ODT)' : k === 'EME' ? 'Emergencia (EME)' : esc(k)}</div></div>`).join('')}</div>
+      <h3>${s.nReemplazos} reemplazos de componentes</h3>
+      <ul class="bit-ul">${s.reemplazos.map(([k, v]) => `<li>${esc(k)} <b>×${v}</b></li>`).join('') || '<li>Ninguno.</li>'}</ul></section>
+  </div>
+
+  <section class="bit-card"><h2>Las otras hojas del libro</h2><div class="bit-mini">
+    <div class="bit-mk"><div class="bit-k-v">${s.predictivo}</div><div class="bit-k-l2">Predictivo${s.aniosPredictivo.length ? `<br><span class="bit-mut">fechas ${s.aniosPredictivo.join(', ')}</span>` : ''}</div></div>
+    <div class="bit-mk"><div class="bit-k-v">${s.izaje}</div><div class="bit-k-l2">Izaje y transporte</div></div>
+    <div class="bit-mk"><div class="bit-k-v">${s.garantias}</div><div class="bit-k-l2">Garantías WEG${s.garantias ? '' : '<br><span class="bit-mut">hoja sin registros</span>'}</div></div>
+    <div class="bit-mk"><div class="bit-k-v">${millones(s.ahorroTotal)}</div><div class="bit-k-l2">Ahorro potencial BT<br><span class="bit-mut">${s.cotizaciones.length} cotizaciones de mantenimiento menor</span></div></div>
+  </div>
+  <div class="bit-cotiz">${s.cotizaciones.map((c) => `<div class="bit-cz"><b>${esc(c.titulo)}</b><span class="bit-dinero">${c.total != null ? pesos(c.total) : 'sin total'}</span><div class="bit-mut bit-sm">${c.renglones.map(esc).join(' · ')}</div></div>`).join('')}</div>
+  ${predictivo(libro)}</section>
+
+  <section class="bit-card bit-alerta"><h2>Calidad del dato <small>lo que conviene corregir en el Excel</small></h2><ul class="bit-ul">${avisos.map((a) => `<li>${esc(a)}</li>`).join('')}</ul></section>
+
+  <section class="bit-card"><h2>Bitácora completa <small>${s.total} registros, mes a mes</small></h2>${listado}
+    ${sinMes.length ? `<div class="bit-mes"><div class="bit-mes-h">Sin mes reconocible <span>${sinMes.length} registros</span></div>${sinMes.map(registro).join('')}</div>` : ''}</section>
+  <p class="bit-pie">Las familias de labor son una agrupación automática por palabras clave del texto de ACTIVIDAD; el texto original se conserva en cada registro.</p>`;
+}
+
+function registro(r) {
+  const doc = (k, v) => `<span class="bit-chip bit-doc ${v === 'SI' ? 'bit-ok' : v === 'NO' ? 'bit-mal' : ''}">${k} ${v || '—'}</span>`;
+  return `<div class="bit-reg"><div class="bit-reg-d">${r.fecha ? r.fecha.slice(8, 10) : '??'}</div><div class="bit-reg-b">
+    <div class="bit-reg-t"><b>${esc(r.matricula)}</b> · ${esc(r.subestacion)} <span class="bit-mut">(${esc(r.departamento)}${r.kva ? ` · ${r.kva.toLocaleString('es-CO')} kVA` : ''})</span></div>
+    <div class="bit-reg-a">${esc(r.actividad)}</div>
+    <div class="bit-chips">
+      <span class="bit-chip" style="--c:${COLOR_GRUPO[r.grupo] || '#8e9bb5'}">${esc(r.grupo || 'sin grupo')} · ${esc(r.aliado || '—')}</span>
+      ${r.condicion ? `<span class="bit-chip" style="--c:${COLOR_CONDICION[r.condicion] || '#8e9bb5'}">Cond. ${esc(r.condicion)}</span>` : ''}
+      <span class="bit-chip bit-gris">${esc(r.familia)}</span>
+      ${r.tipo ? `<span class="bit-chip bit-gris">${esc(r.tipo)} ${esc(r.numero)}</span>` : ''}
+      ${r.valor != null ? `<span class="bit-chip bit-plata">${pesos(r.valor)}</span>` : ''}
+      ${doc('Informe', r.informe)}${doc('Ficha', r.ficha)}
+      ${r.reemplazo ? `<span class="bit-chip bit-aviso">Reemplazo: ${esc(r.reemplazo)}</span>` : ''}
+    </div></div></div>`;
+}
+
+function predictivo(libro) {
+  const p = libro.predictivo || [];
+  if (!p.length) return '';
+  return `<h3>Predictivo · ${p.length} registros</h3><div class="bit-pred">${p.map((r) => `<div><span class="bit-mut">${esc(r.fecha || r.fechaTexto || '—')}</span> <b>${esc(r.matricula)}</b> · ${esc(r.subestacion)} — ${esc(r.actividad)}</div>`).join('')}</div>`;
+}
+
+/** Excel (ArrayBuffer) → libro, con el lector SheetJS del navegador. */
+export async function leerArchivo(buffer) {
+  const XLSX = await cargarSheetJS();
+  const wb = XLSX.read(buffer, { type: 'array' });
+  const hojas = {}; const desp = {};
+  for (const n of wb.SheetNames) {
+    const ws = wb.Sheets[n];
+    hojas[n] = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null, blankrows: true });
+    desp[n] = ws['!ref'] ? XLSX.utils.decode_range(ws['!ref']).s.r + 1 : 1;
+  }
+  return leerLibro(hojas, desp);
+}
+
+/** Monta la Bitácora en `raiz`. */
+export async function montarBitacora(raiz) {
+  raiz.innerHTML = MARCO;
+  const q = (k) => raiz.querySelector(`[data-bit="${k}"]`);
+  const sesion = await esperarSesion();
+  const db = getDbSafe();
+  if (!sesion || !db) { q('cuerpo').innerHTML = '<p class="bit-nota">Sin sesión.</p>'; return; }
+  const esAdmin = sesion.role === 'admin' && sesion.profile?.activo === true;
+  q('carga').hidden = !esAdmin;
+
+  const recargar = async () => {
+    try {
+      const snap = await getDocs(query(collection(db, COL_CARGAS), orderBy('cargadoEn', 'desc'), limit(1)));
+      if (snap.empty) {
+        q('origen').textContent = '';
+        q('cuerpo').innerHTML = `<section class="bit-card bit-vacio"><h2>Aún no se ha cargado la bitácora</h2>
+          <p>${esAdmin ? 'Cargue el Excel con el recuadro de arriba.' : 'Un administrador debe cargar el Excel de la bitácora.'}</p></section>`;
+        return;
+      }
+      const d = snap.docs[0].data();
+      q('origen').innerHTML = `Fuente: <b>${esc(d.archivo)}</b> · cargado el ${esc(fechaCorta(d.cargadoEn))} por ${esc(d.cargadoPor?.nombre || '—')}`;
+      q('cuerpo').innerHTML = pintarTablero(d);
+    } catch (err) {
+      console.error('[bitacora] lectura:', err);
+      q('cuerpo').innerHTML = `<p class="bit-nota">No se pudo leer la bitácora: ${esc(err.code || err.message)}</p>`;
+    }
+  };
+  await recargar();
+
+  q('archivo').addEventListener('change', async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    q('previa').innerHTML = '<p>Leyendo el Excel…</p>';
+    let libro;
+    try {
+      libro = await leerArchivo(await f.arrayBuffer());
+    } catch (err) {
+      q('previa').innerHTML = `<p class="bit-error">No se pudo leer: ${esc(err.message)}</p>`;
+      return;
+    }
+    const s = resumir(libro);
+    if (!s.total) {
+      q('previa').innerHTML = `<p class="bit-error">${esc(f.name)}: no se encontró la hoja Ejecucion_TX con registros. No se guarda nada.</p>`;
+      return;
+    }
+    q('previa').innerHTML = `<p>${esc(f.name)}: <b>${s.total}</b> registros, ${s.equipos} equipos, ${millones(s.valorTotal)} registrados ·
+      predictivo ${s.predictivo} · izaje ${s.izaje} · ${s.cotizaciones.length} cotizaciones · ${avisosDe(libro).length} avisos de calidad.</p>
+      <button type="button" class="btn btn-primary" data-bit="confirmar">Guardar esta carga</button>`;
+    q('confirmar').addEventListener('click', async () => {
+      q('confirmar').disabled = true;
+      try {
+        await addDoc(collection(db, COL_CARGAS), {
+          ...libro,
+          archivo: f.name.slice(0, 200),
+          cargadoPor: { uid: sesion.user.uid, nombre: sesion.profile?.nombre || '' },
+          cargadoEn: serverTimestamp(),
+        });
+        q('previa').innerHTML = `<p class="bit-ok-t">✔ Guardada: ${s.total} registros.</p>`;
+        q('archivo').value = '';
+        await recargar();
+      } catch (err) {
+        console.error('[bitacora] guardar:', err);
+        q('previa').innerHTML = `<p class="bit-error">No se guardó: ${esc(err.code || err.message)}</p>`;
+      }
+    }, { once: true });
+  });
+}
