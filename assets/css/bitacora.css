@@ -1,0 +1,80 @@
+/* Bitácora de transformadores AT (`pages/bitacora.html`). Prefijo `.bit-`; tokens AQUA LIGHT de aqua-tokens.css. */
+.bit-raiz { --bit-mut: var(--steel, #5a7297); --bit-linea: #dfe6f1; }
+.bit-raiz h2 { font-size: 1.05rem; margin: 0 0 12px; }
+.bit-raiz h2 small { font-weight: 400; color: var(--bit-mut); font-size: .8rem; margin-left: 6px; }
+.bit-raiz h3 { font-size: .92rem; margin: 16px 0 6px; }
+.bit-origen { font-size: .82rem; color: var(--bit-mut); margin: 0 0 14px; }
+.bit-kpis { display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px; margin-bottom: 18px; }
+.bit-kpi, .bit-card, .bit-carga {
+  background: linear-gradient(140deg, rgba(255,255,255,.92), rgba(240,247,255,.8));
+  border: 1px solid #fff; border-radius: var(--r-lg, 20px);
+  box-shadow: 0 6px 18px rgba(0,40,90,.08), 0 1px 2px rgba(0,40,90,.06);
+}
+.bit-kpi { padding: 16px 18px; border-top: 4px solid #8e9bb5; }
+.bit-kpi.bit-teal { border-top-color: var(--teal, #30d1b0); }
+.bit-kpi.bit-azul { border-top-color: var(--brand, #007aff); }
+.bit-kpi.bit-ambar { border-top-color: var(--warn, #ff9500); }
+.bit-k-l { font-size: .75rem; text-transform: uppercase; letter-spacing: .08em; color: var(--bit-mut); }
+.bit-k-l2 { font-size: .82rem; color: var(--bit-mut); }
+.bit-k-v { font-size: 1.9rem; font-weight: 700; letter-spacing: -.02em; margin: 4px 0; }
+.bit-k-s { font-size: .78rem; color: var(--bit-mut); }
+.bit-card, .bit-carga { padding: 18px 20px; margin-bottom: 18px; }
+.bit-carga { border-left: 5px solid var(--brand, #007aff); }
+.bit-ayuda { font-size: .84rem; color: var(--bit-mut); margin: 0 0 10px; }
+.bit-previa { margin-top: 10px; font-size: .88rem; }
+.bit-error { color: var(--danger, #ff3b30); }
+.bit-ok-t { color: #0b7a3e; font-weight: 600; }
+.bit-g2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-bottom: 18px; }
+.bit-g2 > .bit-card { margin-bottom: 0; }
+.bit-svg { width: 100%; height: auto; display: block; }
+.bit-rej { stroke: #e6ecf5; }
+.bit-eje { font-size: 11px; fill: #5a7297; }
+.bit-eje2 { font-size: 12px; fill: #2a3a55; }
+.bit-val { font-size: 11.5px; fill: #0f1b2d; font-weight: 600; }
+.bit-dn { font-size: 17px; font-weight: 700; fill: #0f1b2d; }
+.bit-leyenda { display: flex; flex-wrap: wrap; gap: 14px; font-size: .8rem; color: var(--bit-mut); margin-top: 6px; }
+.bit-leyenda i, .bit-dl i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.bit-flex { display: flex; align-items: center; gap: 18px; }
+.bit-dona { width: 170px; flex: none; }
+.bit-dl { font-size: .86rem; line-height: 1.9; }
+.bit-mut { color: var(--bit-mut); }
+.bit-sm { font-size: .76rem; }
+.bit-mt { margin-top: 8px; }
+.bit-nota { font-size: .82rem; color: var(--bit-mut); margin: 10px 0 0; }
+.bit-eqs { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px 22px; }
+.bit-eq { display: flex; gap: 12px; align-items: flex-start; padding: 8px 0; border-bottom: 1px solid var(--bit-linea); }
+.bit-eq-n { font-size: 1.4rem; font-weight: 700; color: var(--brand, #007aff); min-width: 28px; text-align: right; }
+.bit-s100 { display: flex; align-items: center; gap: 10px; margin: 8px 0; }
+.bit-s100-l { width: 100px; font-size: .85rem; }
+.bit-s100-b { flex: 1; display: flex; height: 24px; border-radius: 7px; overflow: hidden; }
+.bit-s100-b span { display: flex; align-items: center; justify-content: center; color: #fff; font-size: .75rem; font-weight: 600; text-shadow: 0 1px 1px rgba(0,0,0,.25); }
+.bit-mini { display: flex; flex-wrap: wrap; gap: 12px; }
+.bit-mk { flex: 1; min-width: 150px; background: #fff; border: 1px solid var(--bit-linea); border-radius: 14px; padding: 10px 14px; }
+.bit-mk .bit-k-v { font-size: 1.5rem; }
+.bit-ul { margin: 6px 0 0; padding-left: 18px; font-size: .86rem; line-height: 1.6; }
+.bit-cotiz { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 12px; }
+.bit-cz { background: #f7fbff; border: 1px solid var(--bit-linea); border-radius: 12px; padding: 10px 12px; font-size: .84rem; }
+.bit-dinero { display: block; font-weight: 700; color: #16886d; margin: 4px 0; }
+.bit-pred { font-size: .82rem; line-height: 1.7; }
+.bit-alerta { border-left: 5px solid var(--warn, #ff9500); }
+.bit-vacio p { color: var(--bit-mut); }
+.bit-mes { margin-top: 14px; }
+.bit-mes-h { font-weight: 700; font-size: .95rem; padding: 6px 0; border-bottom: 2px solid var(--brand, #007aff); margin-bottom: 4px; }
+.bit-mes-h span { font-weight: 400; color: var(--bit-mut); font-size: .8rem; margin-left: 6px; }
+.bit-reg { display: flex; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--bit-linea); }
+.bit-reg-d { font-family: var(--font-mono, Menlo, monospace); font-size: .9rem; color: var(--bit-mut); min-width: 24px; padding-top: 2px; }
+.bit-reg-b { flex: 1; }
+.bit-reg-t { font-size: .88rem; }
+.bit-reg-a { font-size: .84rem; margin: 2px 0 5px; }
+.bit-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.bit-chip { font-size: .7rem; padding: 2px 8px; border-radius: 999px;
+  background: color-mix(in srgb, var(--c, #8e9bb5) 14%, white); color: color-mix(in srgb, var(--c, #8e9bb5) 75%, black);
+  border: 1px solid color-mix(in srgb, var(--c, #8e9bb5) 35%, white); }
+.bit-chip.bit-gris, .bit-chip.bit-doc { background: #f1f4f9; color: #3e5378; border-color: #e1e7f0; }
+.bit-chip.bit-plata { background: #e6faf4; color: #0d6e57; border-color: #b5ecdc; font-weight: 600; }
+.bit-chip.bit-aviso { background: #fff3e0; color: #8a5200; border-color: #ffd79a; }
+.bit-chip.bit-ok { background: #e8f9ef; color: #0b7a3e; border-color: #bfeccf; }
+.bit-chip.bit-mal { background: #ffecea; color: #b3261e; border-color: #ffc9c4; }
+.bit-pie { font-size: .75rem; color: var(--bit-mut); text-align: center; margin-top: 20px; }
+@media (max-width: 1100px) { .bit-kpis { grid-template-columns: repeat(3, 1fr); } }
+@media (max-width: 900px) { .bit-kpis { grid-template-columns: repeat(2, 1fr); } .bit-g2, .bit-eqs, .bit-cotiz { grid-template-columns: 1fr; } .bit-flex { flex-wrap: wrap; } }
