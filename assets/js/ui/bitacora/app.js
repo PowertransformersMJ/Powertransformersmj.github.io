@@ -8,7 +8,8 @@ import { collection, query, orderBy, limit, getDocs, addDoc, serverTimestamp }
   from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 import { getDbSafe } from '../../firebase-init.js';
 import {
-  COL_CARGAS, MESES, leerLibro, avisosDe, resumir, registrosDelMes, pesos, millones,
+  COL_CARGAS, MESES, leerLibro, avisosDe, resumir, registrosDelMes, pesos, millones, equiposEspecializado, resumenOrdenes,
+  NOMBRE_ORDEN,
 } from '../../domain/bitacora.js';
 import {
   COL_CARGAS_PRED, leerLibroPredictivo, resumirPredictivo, avisosPredictivo,
@@ -16,7 +17,8 @@ import {
 import {
   esc, barrasMesGrupo, barrasValorMes, barrasH, dona, barra100, COLOR_GRUPO, COLOR_CONDICION, COLOR_ZONA,
 } from './graficas.js';
-import { pintarPredictivo, activarBuscadores } from './predictivo.js';
+import { pintarPredictivo, activarBuscadores, buscador } from './predictivo.js';
+import { normalizarBusqueda } from '../../domain/bitacora_predictivo.js';
 
 const SHEETJS_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
 let _sheetjs = null;
@@ -138,6 +140,8 @@ export function pintarTablero(libro) {
       <div class="bit-mut">${esc(e.subestacion)}${e.valor ? ` · ${millones(e.valor)}` : ''}</div><div class="bit-mut bit-sm">${e.familias.map(esc).join(' · ')}</div></div></div>`).join('')}</div>
     <p class="bit-nota">Varios registros del mismo equipo pueden ser cortes mensuales de una misma labor (por ejemplo, un secado en línea facturado mes a mes).</p></section>
 
+  ${listadoIntervenidos(libro)}
+
   <div class="bit-g2">
     <section class="bit-card"><h2>Cierre documental <small>columnas INFORME · FICHA TECNICA · RATIO</small></h2>
       ${barra100('Informe', s.informe)}${barra100('Ficha técnica', s.ficha)}${barra100('Ratio', s.ratio)}
@@ -154,6 +158,42 @@ export function pintarTablero(libro) {
   <section class="bit-card"><h2>Bitácora completa <small>${s.total} registros, mes a mes</small></h2>${listado}
     ${sinMes.length ? `<div class="bit-mes"><div class="bit-mes-h">Sin mes reconocible <span>${sinMes.length} registros</span></div>${sinMes.map(registro).join('')}</div>` : ''}</section>
   <p class="bit-pie">Las familias de labor son una agrupación automática por palabras clave del texto de ACTIVIDAD; el texto original se conserva en cada registro.</p>`;
+}
+
+const ordenTxt = (tipo, numero) => `${NOMBRE_ORDEN[tipo] || tipo || 'Orden'} ${numero}`;
+const COLOR_ORDEN = { CON: '#00b8d4', ODT: '#7e57ff', EME: '#ff3b30' };
+
+/** Listado de equipos intervenidos: cuántas veces y con qué consignación u ODT (2026-12-21). Buscador `ee`. */
+function listadoIntervenidos(libro) {
+  const eq = equiposEspecializado(libro);
+  const t = resumenOrdenes(libro);
+  const tarjetas = eq.map((e) => {
+    const q = normalizarBusqueda([e.clave, e.subestacion, e.departamento, e.zona, e.familias.join(' '),
+      e.intervenciones.map((x) => `${x.actividad} ${x.tipo} ${NOMBRE_ORDEN[x.tipo] || ''} ${x.numero} ${x.aliado} ${x.grupo}`).join(' ')].join(' '));
+    return `<div class="bit-equipo" data-q="${esc(q)}">
+      <div class="bit-equipo-h"><span class="bit-veces">${e.veces}</span><b>${esc(e.generico ? e.clave : e.matricula)}</b>${e.generico ? '' : ` · ${esc(e.subestacion)}`}
+        ${e.zona ? `<span class="bit-chip" style="--c:${COLOR_ZONA[e.zona] || '#8e9bb5'}">${esc(e.zona === 'BOLIVAR' ? 'Bolívar' : capital(e.zona))}</span>` : ''}
+        ${e.kva ? `<span class="bit-mut bit-sm">${e.kva.toLocaleString('es-CO')} kVA</span>` : ''}</div>
+      <div class="bit-chips">
+        <span class="bit-chip bit-gris">${e.veces} ${e.veces === 1 ? 'intervención' : 'intervenciones'}</span>
+        ${e.ordenes.map((o) => `<span class="bit-chip" style="--c:${COLOR_ORDEN[o.tipo] || '#8e9bb5'}">${esc(ordenTxt(o.tipo, o.numero))}${o.veces > 1 ? ` <b>×${o.veces}</b>` : ''}</span>`).join('')}
+        ${e.sinNumero ? `<span class="bit-chip bit-aviso">${e.sinNumero} sin número de orden</span>` : ''}
+        ${e.valor ? `<span class="bit-chip bit-plata">${pesos(e.valor)}</span>` : ''}
+        ${e.primera ? `<span class="bit-chip bit-gris">${esc(e.primera)}${e.ultimaFecha !== e.primera ? ` → ${esc(e.ultimaFecha)}` : ''}</span>` : ''}
+      </div>
+      <ul class="bit-ul bit-sm">${e.intervenciones.map((x) => `<li>${esc(x.fecha || '—')} · ${esc(x.actividad)} — <b>${x.numero ? esc(ordenTxt(x.tipo, x.numero)) : `<span class="bit-mal-t">${esc(x.tipo && x.tipo !== 'N/A' ? NOMBRE_ORDEN[x.tipo] || x.tipo : 'Orden')} sin número</span>`}</b>${x.aliado ? ` <span class="bit-mut">· ${esc(x.aliado)}</span>` : ''}</li>`).join('')}</ul>
+    </div>`;
+  }).join('');
+  return `<section class="bit-card"><h2>Equipos intervenidos y sus órdenes <small>cuántas veces se intervino cada equipo y con qué consignación u ODT · columnas CON/ODT/EME y NUMERO</small></h2>
+    <div class="bit-mini">
+      <div class="bit-mk"><div class="bit-k-v">${t.equipos}</div><div class="bit-k-l2">equipos intervenidos</div></div>
+      <div class="bit-mk"><div class="bit-k-v">${t.repetidos}</div><div class="bit-k-l2">intervenidos más de una vez</div></div>
+      <div class="bit-mk"><div class="bit-k-v">${t.consignaciones}</div><div class="bit-k-l2">consignaciones distintas</div></div>
+      <div class="bit-mk"><div class="bit-k-v">${t.odt}</div><div class="bit-k-l2">ODT distintas</div></div>
+      <div class="bit-mk"><div class="bit-k-v">${t.sinNumero}</div><div class="bit-k-l2">intervenciones sin número de orden</div></div>
+    </div>
+    ${buscador('ee', eq.length, 'Buscar: matrícula, subestación, consignación, ODT, labor…')}
+    <div data-bit-lista="ee" class="bit-equipos">${tarjetas}</div></section>`;
 }
 
 function registro(r) {
@@ -215,7 +255,7 @@ export async function montarBitacora(raiz) {
     }
     q(`${s.id}-origen`).innerHTML = `Fuente: <b>${esc(d.archivo)}</b> · cargado el ${esc(fechaCorta(d.cargadoEn))} por ${esc(d.cargadoPor?.nombre || '—')}`;
     q(`${s.id}-cuerpo`).innerHTML = s.id === 'esp' ? pintarTablero(d) : pintarPredictivo(d, ultimo.esp);
-    if (s.id === 'pred') activarBuscadores(q(`${s.id}-cuerpo`));
+    activarBuscadores(q(`${s.id}-cuerpo`));
   };
   const recargar = async () => {
     await Promise.all(SECCIONES.map(async (s) => {

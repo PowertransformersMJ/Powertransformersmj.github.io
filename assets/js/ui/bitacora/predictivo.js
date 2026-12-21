@@ -53,7 +53,7 @@ function registroPred(r, tipo) {
 }
 
 /** Buscador: caja + contador. `id` une la caja con su lista (data-bit-lista). */
-function buscador(id, total, ayuda) {
+export function buscador(id, total, ayuda) {
   return `<div class="bit-buscar"><input type="search" data-bit-buscar="${id}" placeholder="${esc(ayuda)}" aria-label="${esc(ayuda)}">
     <span class="bit-cuenta" data-bit-cuenta="${id}">${total} de ${total}</span></div>
     <p class="bit-nota bit-sin-res" data-bit-vacio="${id}" hidden>Nada coincide con la búsqueda.</p>`;

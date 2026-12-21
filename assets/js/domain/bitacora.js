@@ -212,6 +212,8 @@ const ordenDesc = (m) => [...m.entries()].sort((a, b) => b[1] - a[1]);
 
 /** Matrículas genéricas (muestreo de una zona entera), que no cuentan como equipo. */
 export const esGenerico = (mat) => /^ZONA /.test(txt(mat).toUpperCase());
+/** Un equipo concreto: ni un código de zona ni una posición genérica (RESPALDO, BANCADA, MOVIL a secas). */
+export const esEquipo = (mat) => !!mat && !esGenerico(mat) && !/^(RESPALDO|BANCADA|MOVIL)$/i.test(txt(mat));
 
 /** Todos los agregados de la pantalla. */
 export function resumir(libro) {
@@ -277,4 +279,66 @@ export function resumir(libro) {
 export function registrosDelMes(libro, mes) {
   return (libro?.registros || []).filter((r) => r.mes === mes)
     .sort((a, b) => (a.fecha || '9999') < (b.fecha || '9999') ? -1 : 1);
+}
+
+/** Clave de agrupación: la matrícula; si es genérica, «matrícula · subestación» (un RESPALDO de cada S/E es otro). */
+export const claveEquipo = (r) => (esEquipo(r.matricula) ? r.matricula : `${r.matricula || '—'} · ${r.subestacion || '—'}`);
+
+/** Nombre de la orden: CON = consignación, ODT = orden de trabajo, EME = emergencia. */
+export const NOMBRE_ORDEN = { CON: 'Consignación', ODT: 'ODT', EME: 'Emergencia' };
+
+/**
+ * Listado de equipos intervenidos (orden del Ingeniero, 2026-12-21: «listado de equipos intervenidos y cuántas veces,
+ * con la ODT y/o consignación asociada»). Cada equipo trae sus intervenciones por fecha y las órdenes distintas
+ * (tipo + número) con cuántas intervenciones cuelgan de cada una. Orden: más intervenciones primero.
+ */
+export function equiposEspecializado(libro) {
+  const m = new Map();
+  for (const r of libro?.registros || []) {
+    const k = claveEquipo(r);
+    if (!m.has(k)) {
+      m.set(k, { clave: k, matricula: r.matricula, subestacion: r.subestacion, zona: r.zona, departamento: r.departamento,
+        kva: r.kva, generico: !esEquipo(r.matricula), intervenciones: [] });
+    }
+    const e = m.get(k);
+    if (!e.kva && r.kva) e.kva = r.kva;
+    e.intervenciones.push({ fecha: r.fecha, actividad: r.actividad, familia: r.familia, grupo: r.grupo, aliado: r.aliado,
+      tipo: r.tipo, numero: r.numero, valor: r.valor, condicion: r.condicion });
+  }
+  return [...m.values()].map((e) => {
+    const iv = [...e.intervenciones].sort((a, b) => ((a.fecha || '9') < (b.fecha || '9') ? -1 : 1));
+    const ordenes = new Map();
+    for (const x of iv) {
+      if (!x.numero) continue;
+      const k = `${x.tipo || '—'} ${x.numero}`;
+      const o = ordenes.get(k) || { tipo: x.tipo || '', numero: x.numero, veces: 0 };
+      o.veces++; ordenes.set(k, o);
+    }
+    const fechas = iv.map((x) => x.fecha).filter(Boolean);
+    return {
+      ...e,
+      intervenciones: iv,
+      veces: iv.length,
+      ordenes: [...ordenes.values()],
+      sinNumero: iv.filter((x) => !x.numero).length,
+      valor: iv.reduce((a, x) => a + (x.valor || 0), 0),
+      familias: [...new Set(iv.map((x) => x.familia))],
+      primera: fechas[0] || null,
+      ultimaFecha: fechas[fechas.length - 1] || null,
+    };
+  }).sort((a, b) => b.veces - a.veces || a.clave.localeCompare(b.clave));
+}
+
+/** Totales del listado: equipos, cuántos con más de una intervención, consignaciones y ODT distintas, sin número. */
+export function resumenOrdenes(libro) {
+  const regs = libro?.registros || [];
+  const distintos = (t) => new Set(regs.filter((r) => r.tipo === t && r.numero).map((r) => r.numero)).size;
+  const eq = equiposEspecializado(libro);
+  return {
+    equipos: eq.length,
+    repetidos: eq.filter((e) => e.veces > 1).length,
+    consignaciones: distintos('CON'),
+    odt: distintos('ODT'),
+    sinNumero: regs.filter((r) => !r.numero).length,
+  };
 }
