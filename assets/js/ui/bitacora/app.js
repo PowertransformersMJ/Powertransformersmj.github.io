@@ -16,7 +16,7 @@ import {
 import {
   esc, barrasMesGrupo, barrasValorMes, barrasH, dona, barra100, COLOR_GRUPO, COLOR_CONDICION, COLOR_ZONA,
 } from './graficas.js';
-import { pintarPredictivo } from './predictivo.js';
+import { pintarPredictivo, activarBuscadores } from './predictivo.js';
 
 const SHEETJS_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
 let _sheetjs = null;
@@ -215,6 +215,7 @@ export async function montarBitacora(raiz) {
     }
     q(`${s.id}-origen`).innerHTML = `Fuente: <b>${esc(d.archivo)}</b> · cargado el ${esc(fechaCorta(d.cargadoEn))} por ${esc(d.cargadoPor?.nombre || '—')}`;
     q(`${s.id}-cuerpo`).innerHTML = s.id === 'esp' ? pintarTablero(d) : pintarPredictivo(d, ultimo.esp);
+    if (s.id === 'pred') activarBuscadores(q(`${s.id}-cuerpo`));
   };
   const recargar = async () => {
     await Promise.all(SECCIONES.map(async (s) => {

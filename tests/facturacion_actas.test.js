@@ -52,11 +52,16 @@ async function docxFicticio(texto = 'word ficticio') {
   z.file('word/document.xml', '<w:document>' + texto + '</w:document>');
   return z.generateAsync({ type: 'uint8array' });
 }
-async function zipDe(archivos, compression = 'STORE') {
+async function zipDe(archivos, compression = 'STORE', fecha) {
   const z = new JSZip();
-  for (const [n, b] of Object.entries(archivos)) z.file(n, b);
+  for (const [n, b] of Object.entries(archivos)) z.file(n, b, fecha ? { date: fecha } : undefined);
   return z.generateAsync({ type: 'uint8array', compression });
 }
+/**
+ * 99 §246.8: una hora en que la hora DOS de la cabecera del ZIP trae el byte 0x63 («c»): JSZip la guarda en UTC y la trae
+ * los minutos …:03, :11, :19, :27, :35, :43, :51 y :59 en el segundo 6 o 7 (unos 16 s por hora).
+ */
+const HORA_CON_C = new Date(Date.UTC(2026, 11, 6, 0, 43, 6));
 const NOMBRE_CIDET = 'ACTA DE CONCILIACIÓN DEPTO UNO CIDET ABRIL 2031';
 const NOMBRE_CDM = 'ACTA DE CONCILIACIÓN CDM DEPTO UNO ABRIL 2031';
 
@@ -105,10 +110,19 @@ describe('ZIP propio (sin librerías): entradas, descompresión y control', () =
   });
   test('un byte cambiado se detecta (CRC); un ZIP cortado, uno cifrado o algo que no es ZIP se niegan con un mensaje claro', async () => {
     const z = await zipDe({ 'a.txt': 'contenido ficticio de prueba' });
-    const malo = z.slice();
-    const i = malo.indexOf(0x63);                        // una «c» del contenido
-    malo[i] ^= 1;
-    await assert.rejects(A.bytesDeEntrada(A.entradasZip(malo)[0], { inflar }), (e) => e instanceof A.ErrorActa && /dañado/.test(e.message));
+    // 99 §246.8: la «c» se busca DESPUÉS de la cabecera local (30 bytes + nombre + extra), no en todo el ZIP: a HORA_CON_C
+    // la primera «c» del ZIP es de la hora DOS, el cambio caía ahí, el CRC no lo veía y la prueba fallaba según la hora.
+    const aEsaHora = await zipDe({ 'a.txt': 'contenido ficticio de prueba' }, 'STORE', HORA_CON_C);
+    for (const [cuando, zz] of [['ahora', z], ['a HORA_CON_C', aEsaHora]]) {
+      const cab = new DataView(zz.buffer, zz.byteOffset, zz.byteLength);
+      const desde = 30 + cab.getUint16(26, true) + cab.getUint16(28, true);   // donde empieza el contenido
+      const malo = zz.slice();
+      const i = malo.indexOf(0x63, desde);                 // una «c» del contenido
+      assert.ok(i >= desde && i < desde + cab.getUint32(18, true), cuando + ': la «c» es del contenido');
+      malo[i] ^= 1;
+      await assert.rejects(A.bytesDeEntrada(A.entradasZip(malo)[0], { inflar }), (e) => e instanceof A.ErrorActa && /dañado/.test(e.message), cuando);
+    }
+    assert.ok(aEsaHora.indexOf(0x63) < 30, 'a HORA_CON_C la primera «c» del ZIP está en la cabecera: el caso que fallaba');
     assert.throws(() => A.entradasZip(z.subarray(0, z.length - 10)), A.ErrorActa);
     assert.throws(() => A.entradasZip(new TextEncoder().encode('no soy un zip, solo texto de prueba')), A.ErrorActa);
     const cifrado = z.slice();

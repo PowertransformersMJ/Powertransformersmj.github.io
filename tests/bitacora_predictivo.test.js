@@ -3,6 +3,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   leerLibroPredictivo, resumirPredictivo, avisosPredictivo, seguimientoDesfavorables, pruebasDe, resultadoDe, FORMA_MATRICULA,
+  zonaDe, porZona, equiposPredictivo, normalizarBusqueda, casaBusqueda,
 } from '../assets/js/domain/bitacora_predictivo.js';
 import { leerLibro } from '../assets/js/domain/bitacora.js';
 
@@ -125,5 +126,54 @@ describe('Predictivo · seguimiento de lo desfavorable', () => {
   });
   test('sin bitácora especializada no revienta', () => {
     assert.equal(seguimientoDesfavorables(libro, null).length, 2);
+  });
+});
+
+describe('Predictivo · indicadores por zona', () => {
+  const z = porZona(libro);
+  test('zona válida; con columnas cruzadas, la de DEPARTAMENTO; si ninguna, SIN ZONA', () => {
+    assert.equal(zonaDe({ zona: 'ORIENTE', departamento: 'CESAR' }), 'ORIENTE');
+    assert.equal(zonaDe({ zona: 'CORDOBA', departamento: 'OCCIDENTE' }), 'OCCIDENTE');
+    assert.equal(zonaDe({ zona: 'X', departamento: 'Y' }), 'SIN ZONA');
+  });
+  test('reparte pruebas, termografías, valor y resultados por zona y cuenta lo corregido', () => {
+    assert.deepEqual(z.map((x) => x.zona), ['BOLIVAR', 'OCCIDENTE', 'ORIENTE']);
+    const bol = z[0]; const occ = z[1]; const ori = z[2];
+    assert.equal(bol.pruebas, 1); assert.equal(bol.termografias, 2); assert.equal(bol.desfavorables, 1); assert.equal(bol.valor, 1000000);
+    assert.equal(occ.pruebas, 2); assert.equal(occ.satisfactorias, 1); assert.equal(occ.desfavorables, 1); assert.equal(occ.corregidas, 1);
+    assert.equal(occ.termografias, 2);
+    assert.equal(ori.pruebas, 1); assert.equal(ori.sinResultado, 1);
+    const tot = z.reduce((a, x) => a + x.pruebas + x.termografias, 0);
+    assert.equal(tot, 8);
+  });
+});
+
+describe('Predictivo · listado de equipos', () => {
+  const eq = equiposPredictivo(libro);
+  test('un equipo por matrícula; respaldos agrupados con su subestación; orden por zona', () => {
+    // Bolívar · Occidente (FICTICIA CUATRO, luego FICTICIA DOS) · Oriente.
+    assert.deepEqual(eq.map((e) => e.clave), ['T9-M/M-AAA', 'T8-M/M-DDE', 'T9-A-A/M-DDD', 'Respaldo · FICTICIA DOS', 'T9-M/M-BBB', 'T9-M/M-CCC']);
+    assert.equal(eq[0].zona, 'BOLIVAR');
+    assert.ok(eq.find((e) => e.clave === 'Respaldo · FICTICIA DOS').generico);
+  });
+  test('detalle de las pruebas: tipos con su cantidad, termografías, resultados y fechas', () => {
+    const a = eq.find((e) => e.clave === 'T9-M/M-AAA');
+    assert.deepEqual(a.tipos, [['Pruebas funcionales', 1], ['Aislamiento en DC', 1], ['DRM', 1]]);
+    assert.equal(a.termografias.length, 2);
+    assert.equal(a.ultimoResultado, 'Desfavorable'); assert.equal(a.peorResultado, 'Desfavorable');
+    assert.equal(a.valor, 1000000); assert.equal(a.primera, '2026-01-15');
+    const d = eq.find((e) => e.clave === 'T8-M/M-DDE');
+    assert.deepEqual(d.tipos, []); assert.equal(d.ultimoResultado, null);
+  });
+});
+
+describe('Predictivo · buscador', () => {
+  test('sin tildes ni mayúsculas, y todas las palabras deben estar', () => {
+    const t = normalizarBusqueda('T2-A/M-BCG BOCAGRANDE Resistencia de devanado Desfavorable MONTERÍA');
+    assert.ok(casaBusqueda(t, 'bocagrande desfavorable'));
+    assert.ok(casaBusqueda(t, 'MONTERIA'));
+    assert.ok(casaBusqueda(t, 'montería'));
+    assert.ok(!casaBusqueda(t, 'bocagrande satisfactoria'));
+    assert.ok(casaBusqueda(t, '   '));
   });
 });

@@ -102,3 +102,25 @@
 .bit-seg .bit-ul { margin-top: 4px; font-size: .8rem; }
 .bit-seg-no { font-size: .8rem; color: #8a5200; background: #fff3e0; border-radius: 8px; padding: 4px 8px; display: inline-block; }
 @media (max-width: 900px) { .bit-segs { grid-template-columns: 1fr; } }
+
+/* ── Predictivo: buscadores, indicadores por zona y listado de equipos (2026-12-21) ── */
+.bit-raiz [hidden] { display: none !important; }
+.bit-buscar { display: flex; align-items: center; gap: 12px; margin: 0 0 10px; }
+.bit-buscar input { flex: 1; max-width: 560px; padding: 9px 14px; border: 1px solid #cfd9e8; border-radius: var(--r-pill, 999px);
+  font: inherit; font-size: .9rem; background: #fff; }
+.bit-buscar input:focus-visible { outline: 2px solid var(--brand, #007aff); outline-offset: 1px; }
+.bit-cuenta { font-size: .82rem; color: var(--bit-mut); white-space: nowrap; }
+.bit-zonas { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+.bit-zona { background: #fff; border: 1px solid var(--bit-linea); border-top: 4px solid var(--z, #8e9bb5); border-radius: 14px; padding: 12px 14px; }
+.bit-zona-h { font-weight: 700; font-size: 1rem; margin-bottom: 8px; }
+.bit-zona-g { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px 12px; margin-bottom: 10px; }
+.bit-zona-g b { display: block; font-size: 1.25rem; letter-spacing: -.01em; }
+.bit-zona-g span { font-size: .75rem; color: var(--bit-mut); }
+.bit-zona .bit-s100-b { height: 20px; }
+.bit-equipos { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+.bit-equipo { background: #fff; border: 1px solid var(--bit-linea); border-radius: 12px; padding: 10px 12px; }
+.bit-equipo-h { font-size: .9rem; margin-bottom: 6px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.bit-equipo .bit-ul { margin-top: 6px; }
+.bit-tipos { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.bit-tipos span { font-size: .72rem; padding: 2px 8px; border-radius: 6px; background: #f2eeff; color: #4b2fb0; border: 1px solid #ded4ff; }
+@media (max-width: 900px) { .bit-zonas, .bit-equipos { grid-template-columns: 1fr; } }
