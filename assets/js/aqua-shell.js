@@ -232,6 +232,8 @@
         <!-- 99 §240: Facturación (generadores de actas de conciliación), solo para administradores (sb-admin). -->
         <a href="${u('pages/facturacion.html')}" class="sb-item sb-admin" data-key="facturacion"><span class="i"><i data-lucide="receipt"></i></span>Facturación</a>
         <a href="${u('pages/ordenes-materiales.html')}" class="sb-item" data-key="ordenes-materiales"><span class="i"><i data-lucide="package"></i></span>Órdenes de Materiales</a>
+        <!-- Bitácora de transformadores AT (Excel del Ingeniero → bitacora_cargas; 2026-12-21). -->
+        <a href="${u('pages/bitacora.html')}" class="sb-item" data-key="bitacora"><span class="i"><i data-lucide="notebook-pen"></i></span>Bitácora</a>
         <a href="${u('pages/mantenimiento-brigada.html')}" class="sb-item" data-key="mantenimiento-brigada"><span class="i"><i data-lucide="hard-hat"></i></span>Mantenimiento Brigada</a>
         <a href="${u('pages/informe-brigada.html')}" class="sb-item" data-key="informe-brigada"><span class="i"><i data-lucide="file-text"></i></span>Informe de Mantenimiento Brigada</a>
         <a href="${u('pages/seguimiento-operativo.html')}" class="sb-item" data-key="seguimiento"><span class="i"><i data-lucide="activity"></i></span>Seguimiento Operativo</a>
