@@ -169,7 +169,8 @@ function listadoIntervenidos(libro) {
   const t = resumenOrdenes(libro);
   const tarjetas = eq.map((e) => {
     const q = normalizarBusqueda([e.clave, e.subestacion, e.departamento, e.zona, e.familias.join(' '),
-      e.intervenciones.map((x) => `${x.actividad} ${x.tipo} ${NOMBRE_ORDEN[x.tipo] || ''} ${x.numero} ${x.aliado} ${x.grupo}`).join(' ')].join(' '));
+      e.intervenciones.map((x) => `${x.actividad} ${x.tipo} ${NOMBRE_ORDEN[x.tipo] || ''} ${x.numero} ${x.aliado} ${x.grupo}`).join(' '),
+      e.sinNumero ? 'sin numero de orden' : ''].join(' '));
     return `<div class="bit-equipo" data-q="${esc(q)}">
       <div class="bit-equipo-h"><span class="bit-veces">${e.veces}</span><b>${esc(e.generico ? e.clave : e.matricula)}</b>${e.generico ? '' : ` · ${esc(e.subestacion)}`}
         ${e.zona ? `<span class="bit-chip" style="--c:${COLOR_ZONA[e.zona] || '#8e9bb5'}">${esc(e.zona === 'BOLIVAR' ? 'Bolívar' : capital(e.zona))}</span>` : ''}
@@ -192,7 +193,7 @@ function listadoIntervenidos(libro) {
       <div class="bit-mk"><div class="bit-k-v">${t.odt}</div><div class="bit-k-l2">ODT distintas</div></div>
       <div class="bit-mk"><div class="bit-k-v">${t.sinNumero}</div><div class="bit-k-l2">intervenciones sin número de orden</div></div>
     </div>
-    ${buscador('ee', eq.length, 'Buscar: matrícula, subestación, consignación, ODT, labor…')}
+    ${buscador('ee', eq.length, 'Buscar: matrícula, subestación, consignación, ODT, «sin número»…')}
     <div data-bit-lista="ee" class="bit-equipos">${tarjetas}</div></section>`;
 }
 
