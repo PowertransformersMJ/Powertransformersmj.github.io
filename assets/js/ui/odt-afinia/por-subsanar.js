@@ -19,7 +19,7 @@
 // (comun.js) solo les pide nombres que ya existían.
 // ══════════════════════════════════════════════════════════════════════════════
 
-import { h, vaciar, aviso, mensajeDe } from './comun.js';
+import { h, vaciar, aviso, mensajeDe, fechaHora } from './comun.js';
 import { crearRepositorioObs } from '../../data/odt_afinia_obs.js';
 import { ordenarLista, pendientesDeMiLado, textoConteo } from '../../domain/odt_afinia_obs.js';
 import { contadorPorSubsanar } from '../../domain/odt_afinia_obs_contador.js';
@@ -43,6 +43,21 @@ function cargarExcel() {
       .catch(() => null);
   }
   return _excel;
+}
+
+/**
+ * El seguimiento (2026-12-21: indicadores por ODT y por punto, días en la lista y la trazabilidad de las resueltas) vive
+ * en un archivo NUEVO: se carga con import() y se pregunta si trae lo que se usa (L-102). Si no carga, la lista sigue
+ * como antes (una tarjeta por ODT, resueltas incluidas).
+ */
+let _seguimiento = null;
+export function cargarSeguimiento() {
+  if (!_seguimiento) {
+    _seguimiento = import('./subsanar-seguimiento.js')
+      .then((m) => (m && ['bloqueIndicadores', 'tablaResueltas', 'textoSeguimiento', 'lineaPunto'].every((k) => typeof m[k] === 'function') ? m : null))
+      .catch(() => null);
+  }
+  return _seguimiento;
 }
 
 /**
@@ -83,7 +98,7 @@ export async function montarPorSubsanar(contenedor, p) {
 }
 
 /** La lista de ODT por subsanar de la sesión. */
-export async function montarListaObs(contenedor, { repoObs, sesion, mensaje, alIr, alContar }) {
+export async function montarListaObs(contenedor, { repoObs, sesion, mensaje, alIr, alContar, cargarEmpresas }) {
   vaciar(contenedor);
   contenedor.appendChild(h('h2', { class: 'odt-subtitulo', text: 'ODT por subsanar' }));
   contenedor.appendChild(h('p', { class: 'odt-mini', text: sesion.esAdmin ? INTRO_ADMIN : INTRO_AZT }));
@@ -101,7 +116,7 @@ export async function montarListaObs(contenedor, { repoObs, sesion, mensaje, alI
     cargando.remove();
     contenedor.appendChild(aviso(mensajeDe(e), 'error'));
     contenedor.appendChild(h('div', { class: 'odt-acciones' },
-      h('button', { type: 'button', class: 'odt-btn', text: 'Reintentar', onclick: () => montarListaObs(contenedor, { repoObs, sesion, mensaje, alIr, alContar }) })));
+      h('button', { type: 'button', class: 'odt-btn', text: 'Reintentar', onclick: () => montarListaObs(contenedor, { repoObs, sesion, mensaje, alIr, alContar, cargarEmpresas }) })));
     return null;
   }
   cargando.remove();
@@ -117,8 +132,24 @@ export async function montarListaObs(contenedor, { repoObs, sesion, mensaje, alI
   if (datos.tope) contenedor.appendChild(aviso('Se muestran ' + lista.length.toLocaleString('es-CO') + ' ODT; puede haber otras más antiguas que no aparecen en esta lista.', 'info'));
   // «Descargar Excel»: el lugar se reserva ya (sobre la lista); el bloque llega cuando carga su archivo.
   const zonaExcel = h('div', {});
+  // 2026-12-21: con el seguimiento cargado, arriba los indicadores; las tarjetas son las de las ODT abiertas (con sus
+  // días en la lista) y las resueltas pasan a la tabla de trazabilidad, donde su N.º abre la ODT como antes la tarjeta.
+  const seg = await cargarSeguimiento();
+  let tablaRes = null;
+  if (seg) {
+    try { contenedor.appendChild(seg.bloqueIndicadores(lista, { cargarEmpresas })); } catch (_) { /* sin indicadores: la lista sigue */ }
+    try { tablaRes = seg.tablaResueltas(lista, alIr); } catch (_) { tablaRes = null; }
+  }
+  const ahora = Date.now();
+  const enTarjetas = tablaRes ? lista.filter((o) => o.estado !== 'RESUELTA') : lista;
+  const conteoDe = (o) => {
+    if (!seg) return textoConteo(o);
+    try { return seg.textoSeguimiento(o, ahora, fechaHora); } catch (_) { return textoConteo(o); }
+  };
   contenedor.appendChild(zonaExcel);
-  contenedor.appendChild(h('ul', { class: 'odt-filas' }, lista.map((o) => {
+  if (tablaRes) contenedor.appendChild(h('h3', { class: 'odt-subtitulo', text: 'ODT por subsanar (abiertas)' }));
+  if (tablaRes && !enTarjetas.length) contenedor.appendChild(h('p', { class: 'odt-vacio', text: 'Ninguna ODT abierta por subsanar.' }));
+  if (enTarjetas.length) contenedor.appendChild(h('ul', { class: 'odt-filas' }, enTarjetas.map((o) => {
     const chip = chipObs(o);
     const meta = [o.subestacion, o.equipo, o.fechaPrevista ? 'prevista ' + o.fechaPrevista : '', o.azt && o.azt.nombre ? 'AZT: ' + o.azt.nombre : '']
       .filter(Boolean).join(' · ');
@@ -127,8 +158,9 @@ export async function montarListaObs(contenedor, { repoObs, sesion, mensaje, alI
         h('span', { class: 'odt-fila-nro', text: 'ODT N.º ' + o.nro }),
         h('span', { class: chip.clase, text: chip.texto }),
         h('span', { class: 'odt-fila-meta', text: meta || '—' }),
-        h('span', { class: 'odt-fila-meta odt-obs-conteo', text: textoConteo(o) })));
+        h('span', { class: 'odt-fila-meta odt-obs-conteo', text: conteoDe(o) })));
   })));
+  if (tablaRes) contenedor.appendChild(tablaRes);
   const mx = await cargarExcel();
   if (mx) {
     try { zonaExcel.appendChild(mx.bloqueDescargaExcel({ repoObs })); } catch (_) { /* sin el bloque: la lista sigue */ }

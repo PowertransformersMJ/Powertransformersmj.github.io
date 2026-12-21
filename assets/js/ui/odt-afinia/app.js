@@ -243,6 +243,30 @@ export async function montarOdtAfinia(raiz, { franja, repoObs: repoObsInyectado,
   const avisarDe = (odtId, texto) => {
     if (mensajeEsDeLaVista(location.hash, odtId)) { pendiente = { odtId, texto: texto || '' }; ir(); } else if (texto) avisoGeneral(texto);
   };
+  /**
+   * 2026-12-21 (indicadores de «Por subsanar» por contratista): el contratista de cada N.º sale del ÚLTIMO corte de
+   * «Indicadores» (la obs no lo guarda). Solo para quien puede leer los cortes (admin o lector); si no, o si falla, null
+   * y la pantalla lo dice. Se lee una vez por visita de la página (un fallo no queda guardado).
+   */
+  let empresasLeidas = null;
+  const cargarEmpresas = () => {
+    if (!empresasLeidas) {
+      empresasLeidas = (async () => {
+        const lector = !sesion.esAdmin && await lectorInd;
+        if (!sesion.esAdmin && !lector) return null;
+        const mi = await cargarIndicadores();
+        if (!mi) return null;
+        if (!repoCortes) repoCortes = mi.crearRepositorioCortes(lector ? { esLector: true } : {});
+        const { cortes } = await repoCortes.listar();
+        const ultimo = [...(cortes || [])].sort((x, y) => String(y.fechaDatos || '').localeCompare(String(x.fechaDatos || '')) || ((y.creadoEnMs || 0) - (x.creadoEnMs || 0)))[0];
+        if (!ultimo) return null;
+        const r = await repoCortes.leer(ultimo.id);
+        return new Map((r.odts || []).map((o) => [String(o.nro), String(o.empresa || '')]));
+      })();
+      empresasLeidas.catch(() => { empresasLeidas = null; });
+    }
+    return empresasLeidas;
+  };
   async function ir() {
     const a = leerAncla(location.hash);
     for (const b of nav.querySelectorAll('.odt-nav-btn')) {
@@ -280,7 +304,8 @@ export async function montarOdtAfinia(raiz, { franja, repoObs: repoObsInyectado,
           pendienteSubsanar = texto ? { ancla, texto } : null;
           if ('#' + ancla === location.hash) ir(); else location.hash = ancla;
         },
-        alContar: (datos) => { ponerContador(datos); }
+        alContar: (datos) => { ponerContador(datos); },
+        cargarEmpresas
       });
     }
     if (a.vista === 'indicadores') {

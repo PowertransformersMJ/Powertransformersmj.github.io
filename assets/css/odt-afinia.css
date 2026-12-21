@@ -249,3 +249,22 @@ textarea.odt-campo { resize: vertical; }
   .odt-raiz, .odt-franja, .odt-lienzo, .odt-vista { display: none !important; }
   .odt-solo-impresion { display: block !important; padding: 24px; font-size: 16px; }
 }
+
+/* «Por subsanar» · seguimiento (2026-12-21): indicadores por ODT y por punto, trazabilidad y línea de tiempo del punto. */
+.odt-obs-indicadores, .odt-obs-resueltas { margin: 14px 0 18px; }
+.odt-obs-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 10px 0; }
+.odt-obs-kpi { border: 1px solid var(--odt-linea, rgba(0, 40, 90, .12)); border-left: 5px solid var(--odt-marca, #007aff); border-radius: 10px; padding: 10px 12px; background: var(--odt-sup, #fff); }
+.odt-obs-kpi b { display: block; font-size: 26px; line-height: 1.15; color: var(--odt-tinta, #0d1f38); }
+.odt-obs-kpi span { font-size: 12px; color: var(--odt-tenue, #4d6485); }
+.odt-obs-kpi--odt { border-left-color: var(--odt-aviso, #7a4200); background: var(--odt-aviso-fondo, #fff4e0); }
+.odt-obs-kpi--pend { border-left-color: var(--odt-aviso, #7a4200); }
+.odt-obs-kpi--verif { border-left-color: #6b46c1; }
+.odt-obs-kpi--ok { border-left-color: var(--odt-ok, #00733b); }
+.odt-obs-kpi--tiempo { border-left-color: var(--odt-tenue, #4d6485); }
+.odt-obs-h4 { font-size: 14px; margin: 12px 0 6px; color: var(--odt-tinta-2, #1f3656); }
+.odt-obs-nota { max-width: 380px; font-size: 12px; color: var(--odt-tenue, #4d6485); }
+.odt-obs-abrir { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; cursor: pointer; }
+.odt-obs-tiempo { margin: 6px 0 0; }
+.odt-obs-pasos { margin: 4px 0 0 4px; padding: 0 0 0 14px; border-left: 3px solid var(--odt-linea-fuerte, rgba(0, 40, 90, .22)); list-style: none; font-size: 13px; }
+.odt-obs-paso { margin: 0 0 4px; }
+.odt-obs-paso--resuelta { color: var(--odt-tenue, #4d6485); }
