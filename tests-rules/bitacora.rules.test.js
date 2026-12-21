@@ -96,3 +96,38 @@ describe('Bitácora · nada se cambia ni se borra', () => {
     await assertFails(deleteDoc(doc(db('bit_tecnico'), COL, 'bit_existente')));
   });
 });
+
+// ── Pestaña 2 · Mantenimiento predictivo: bitacora_predictivo_cargas (misma forma de acceso) ──
+const COLP = 'bitacora_predictivo_cargas';
+const cargaP = (uid, extra = {}) => ({
+  version: 1, hojaPruebas: 'Pruebas FICTICIAS', hojaTermografia: 'Termografia FICTICIA',
+  pruebas: [{ ...REG, resultado: 'Satisfactoria' }], termografias: [REG],
+  archivo: 'PREDICTIVO FICTICIO.xlsx', cargadoPor: { uid, nombre: uid }, cargadoEn: serverTimestamp(), ...extra,
+});
+const ultimaP = (d) => getDocs(query(collection(d, COLP), orderBy('cargadoEn', 'desc'), limit(1)));
+
+describe('Bitácora predictiva · lectura, creación y nada se borra', () => {
+  before(async () => {
+    await testEnv.withSecurityRulesDisabled(async (c) => {
+      await setDoc(doc(c.firestore(), COLP, 'bitp_existente'), { ...cargaP('bit_admin'), cargadoEn: Timestamp.now() });
+    });
+  });
+  test('el técnico SÍ lee la última; sin límite NO; visitante y anónimo NO', async () => {
+    await assertSucceeds(ultimaP(db('bit_tecnico')));
+    await assertFails(getDocs(collection(db('bit_tecnico'), COLP)));
+    await assertFails(ultimaP(db('bit_visit')));
+    await assertFails(getDoc(doc(anon(), COLP, 'bitp_existente')));
+  });
+  test('el admin SÍ crea; el técnico NO; ni a nombre de otro, ni vacía, ni con campos extra', async () => {
+    await assertSucceeds(setDoc(doc(db('bit_admin'), COLP, 'bitp_nueva'), cargaP('bit_admin')));
+    await assertSucceeds(setDoc(doc(db('bit_admin'), COLP, 'bitp_solo_termo'), cargaP('bit_admin', { pruebas: [] })));
+    await assertFails(setDoc(doc(db('bit_tecnico'), COLP, 'bitp_t'), cargaP('bit_tecnico')));
+    await assertFails(setDoc(doc(db('bit_admin'), COLP, 'bitp_otro'), cargaP('bit_tecnico')));
+    await assertFails(setDoc(doc(db('bit_admin'), COLP, 'bitp_vacia'), cargaP('bit_admin', { pruebas: [], termografias: [] })));
+    await assertFails(setDoc(doc(db('bit_admin'), COLP, 'bitp_extra'), cargaP('bit_admin', { registros: [REG] })));
+  });
+  test('ni el admin actualiza ni borra', async () => {
+    await assertFails(updateDoc(doc(db('bit_admin'), COLP, 'bitp_existente'), { archivo: 'otro.xlsx' }));
+    await assertFails(deleteDoc(doc(db('bit_admin'), COLP, 'bitp_existente')));
+  });
+});

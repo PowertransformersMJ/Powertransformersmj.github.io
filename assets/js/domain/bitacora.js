@@ -1,6 +1,5 @@
 // SGM · TRANSPOWER — Bitácora de transformadores AT · DOMINIO PURO (sin Firebase ni DOM; se prueba en Node).
-// Lee el libro «BITACORA TRAFOS AT <año>» que lleva el Ingeniero (hojas Ejecucion_TX, Ejecucion_Predictivo,
-// Ejecucion_Izaje_Transporte, Garantias_WEG y Ahorro_Potencial_BT), lo normaliza, saca los agregados de la
+// Lee el libro «BITACORA TRAFOS AT <año>» de MANTENIMIENTO ESPECIALIZADO (solo su hoja Ejecucion_TX), lo normaliza, saca los agregados de la
 // pantalla y señala lo que conviene corregir en el Excel. Cada hoja llega como filas (arreglos de celdas, como
 // las da SheetJS con `header: 1, raw: true`): las fechas son números de serie de Excel o texto «dd/mm/aaaa».
 // El texto original de cada registro se conserva; la «familia» de labor es una agrupación por palabras clave.
@@ -8,10 +7,6 @@
 export const COL_CARGAS = 'bitacora_cargas';
 export const VERSION_FORMATO = 1;
 export const HOJA_TX = 'Ejecucion_TX';
-export const HOJA_PRED = 'Ejecucion_Predictivo';
-export const HOJA_IZAJE = 'Ejecucion_Izaje_Transporte';
-export const HOJA_WEG = 'Garantias_WEG';
-export const HOJA_AHORRO = 'Ahorro_Potencial_BT';
 
 export const MESES = ['ENERO', 'FEBRERO', 'MARZO', 'ABRIL', 'MAYO', 'JUNIO', 'JULIO', 'AGOSTO', 'SEPTIEMBRE', 'OCTUBRE', 'NOVIEMBRE', 'DICIEMBRE'];
 export const MESES_CORTOS = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
@@ -149,40 +144,18 @@ export function leerEjecucion(filas, { desplazamiento = 1 } = {}) {
   return out;
 }
 
-/** Hoja Ahorro_Potencial_BT → cotizaciones { titulo, total } y sus renglones aparte (sin arreglos anidados, L-30). */
-export function leerAhorro(filas) {
-  const cotizaciones = [];
-  const renglones = [];
-  let actual = -1;
-  for (const f of filas || []) {
-    const c = (f || []).filter((x) => txt(x) !== '');
-    if (c.length === 1 && /MANTENIMIENTO/i.test(txt(c[0]))) {
-      cotizaciones.push({ titulo: txt(c[0]), total: null });
-      actual = cotizaciones.length - 1;
-    } else if (actual >= 0 && c.length === 4 && !/DESCRIPCION/i.test(clave(c[0]))) {
-      renglones.push({ cotizacion: actual, descripcion: txt(c[0]), unitario: numeroDinero(c[1]), cantidad: numeroDinero(c[2]), total: numeroDinero(c[3]) });
-    } else if (actual >= 0 && c.length === 1 && numeroDinero(c[0]) != null) {
-      cotizaciones[actual].total = numeroDinero(c[0]);
-    }
-  }
-  return { cotizaciones, renglones };
-}
-
 /**
  * Libro completo. `hojas` = { nombreHoja: filas }. `desplazamientos` (opcional) = fila de Excel de la 1.ª fila de cada hoja
  * (si la hoja empieza en la fila 1, es 1). Devuelve lo que se guarda en Firestore (sin la sesión ni la hora).
  */
 export function leerLibro(hojas, desplazamientos = {}) {
-  const libro = {
+  // Solo la hoja de la bitácora (orden del Ingeniero, 2026-12-21: «esas páginas aparte de la bitácora no la tengas en cuenta»).
+  // Predictivo, Izaje, Garantías WEG y Ahorro Potencial BT del mismo libro NO se leen ni se guardan.
+  return {
     version: VERSION_FORMATO,
     hojas: Object.keys(hojas || {}),
     registros: leerEjecucion(hojas?.[HOJA_TX], { desplazamiento: desplazamientos[HOJA_TX] ?? 1 }),
-    predictivo: leerEjecucion(hojas?.[HOJA_PRED], { desplazamiento: desplazamientos[HOJA_PRED] ?? 1 }),
-    izaje: leerEjecucion(hojas?.[HOJA_IZAJE], { desplazamiento: desplazamientos[HOJA_IZAJE] ?? 1 }),
-    garantias: leerEjecucion(hojas?.[HOJA_WEG], { desplazamiento: desplazamientos[HOJA_WEG] ?? 1 }),
-    ...leerAhorro(hojas?.[HOJA_AHORRO]),
   };
-  return libro;
 }
 
 /** Lo que conviene corregir en el Excel. Cada aviso es una frase lista para mostrar. */
@@ -206,16 +179,6 @@ export function avisosDe(libro) {
     }
     if (r.aliado && GRUPOS.includes(r.aliado)) av.push(`Fila ${r.fila}${quien}: ALIADO = «${r.aliado}»; en el resto de la hoja ese es un GRUPO, no un aliado.`);
   }
-  const totales = new Map((libro.cotizaciones || []).filter((c) => c.total != null).map((c) => [c.total, c.titulo]));
-  for (const r of regs.filter((x) => x.grupo === 'BT' && x.valor != null)) {
-    const t = totales.get(r.valor);
-    av.push(`Fila ${r.fila} (${r.matricula}, brigada BT): trae VALOR ${pesos(r.valor)}${t ? `, idéntico al total de la cotización «${t}» de la hoja ${HOJA_AHORRO}` : ''}.`);
-  }
-  const anioRegs = moda(regs.map((r) => r.fecha?.slice(0, 4)).filter(Boolean));
-  const aniosPred = [...new Set((libro.predictivo || []).map((r) => r.fecha?.slice(0, 4)).filter(Boolean))];
-  if (anioRegs && aniosPred.some((a) => a !== anioRegs)) {
-    av.push(`Hoja ${HOJA_PRED}: sus ${libro.predictivo.length} registros tienen fecha de ${aniosPred.join(', ')}, no de ${anioRegs}.`);
-  }
   if (regs.every((r) => !r.backlog)) av.push(`Columna BACKLOG: vacía en los ${regs.length} registros.`);
   const conValor = regs.filter((r) => r.valor != null).length;
   av.push(`Columna VALOR: llena en ${conValor} de ${regs.length} registros (los de brigada BT no llevan valor).`);
@@ -224,14 +187,6 @@ export function avisosDe(libro) {
   const distintas = new Set(regs.map((r) => r.actividad)).size;
   av.push(`ACTIVIDAD: ${distintas} textos distintos para ${regs.length} registros; hay variantes de escritura de la misma labor.`);
   return av;
-}
-
-function moda(arr) {
-  const c = new Map();
-  for (const x of arr) c.set(x, (c.get(x) || 0) + 1);
-  let mejor = null; let n = 0;
-  for (const [k, v] of c) if (v > n) { mejor = k; n = v; }
-  return mejor;
 }
 
 /** «$ 58.670.000» (pesos colombianos, sin decimales). */
@@ -315,14 +270,6 @@ export function resumir(libro) {
     pendientesDoc: regs.filter((r) => r.informe === 'NO' || r.ficha === 'NO').length,
     sinCierre: regs.filter((r) => !r.informe && !r.ficha && !r.ratio).length,
     ultimo: ultimo ? { fecha: ultimo.fecha, matricula: ultimo.matricula } : null,
-    predictivo: (libro?.predictivo || []).length,
-    aniosPredictivo: [...new Set((libro?.predictivo || []).map((r) => r.fecha?.slice(0, 4)).filter(Boolean))],
-    izaje: (libro?.izaje || []).length,
-    garantias: (libro?.garantias || []).length,
-    cotizaciones: (libro?.cotizaciones || []).map((c, i) => ({
-      ...c, renglones: (libro.renglones || []).filter((r) => r.cotizacion === i).map((r) => r.descripcion),
-    })),
-    ahorroTotal: (libro?.cotizaciones || []).reduce((a, c) => a + (c.total || 0), 0),
   };
 }
 

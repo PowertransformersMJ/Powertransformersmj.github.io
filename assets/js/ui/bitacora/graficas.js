@@ -39,19 +39,22 @@ export function barrasMesGrupo(porMesGrupo, porGrupo) {
   return s + `<div class="bit-leyenda">${leyenda}</div>`;
 }
 
-/** Barras del valor registrado por mes (millones). */
+/** Barras del valor registrado por mes (millones). Cada gráfica lleva su PROPIO degradado: con un id repetido, la
+ *  pestaña visible tomaba el de la oculta (display:none) y sus barras no se pintaban (maqueta del 2026-12-21). */
+let _gradiente = 0;
 export function barrasValorMes(valorPorMes) {
+  const gid = `bitGT${++_gradiente}`;
   const W = 760, H = 230, pl = 58, pb = 28, pt = 26, cw = (W - pl - 10) / 12;
   const max = Math.max(...valorPorMes, 0);
   if (!max) return '<p class="bit-nota">El Excel no trae valores en ningún mes.</p>';
   const p = paso(max, 5); const top = Math.ceil(max / p) * p;
   const y = (v) => H - pb - (v / top) * (H - pb - pt);
   let s = `<svg viewBox="0 0 ${W} ${H}" class="bit-svg" role="img" aria-label="Valor registrado por mes">`;
-  s += '<defs><linearGradient id="bitGT" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6fe6c8"/><stop offset="1" stop-color="#16886d"/></linearGradient></defs>';
+  s += `<defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6fe6c8"/><stop offset="1" stop-color="#16886d"/></linearGradient></defs>`;
   for (let v = 0; v <= top; v += p) s += `<line x1="${pl}" x2="${W - 6}" y1="${y(v)}" y2="${y(v)}" class="bit-rej"/><text x="${pl - 6}" y="${y(v) + 4}" class="bit-eje" text-anchor="end">${Math.round(v / 1e6).toLocaleString('es-CO')} M</text>`;
   valorPorMes.forEach((v, m) => {
     const x = pl + m * cw + cw * 0.18, w = cw * 0.64;
-    if (v) s += `<rect x="${x}" y="${y(v)}" width="${w}" height="${H - pb - y(v)}" fill="url(#bitGT)" rx="3"><title>${MESES_CORTOS[m]}: ${pesos(v)}</title></rect><text x="${x + w / 2}" y="${y(v) - 5}" class="bit-val" text-anchor="middle">${Math.round(v / 1e6).toLocaleString('es-CO')}</text>`;
+    if (v) s += `<rect x="${x}" y="${y(v)}" width="${w}" height="${H - pb - y(v)}" fill="url(#${gid})" rx="3"><title>${MESES_CORTOS[m]}: ${pesos(v)}</title></rect><text x="${x + w / 2}" y="${y(v) - 5}" class="bit-val" text-anchor="middle">${Math.round(v / 1e6).toLocaleString('es-CO')}</text>`;
     s += `<text x="${x + w / 2}" y="${H - 9}" class="bit-eje" text-anchor="middle">${MESES_CORTOS[m]}</text>`;
   });
   return s + '</svg>';

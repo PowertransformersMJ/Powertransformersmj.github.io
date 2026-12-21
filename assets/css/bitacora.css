@@ -81,3 +81,24 @@
 .bit-pie { font-size: .75rem; color: var(--bit-mut); text-align: center; margin-top: 20px; }
 @media (max-width: 1100px) { .bit-kpis { grid-template-columns: repeat(3, 1fr); } }
 @media (max-width: 900px) { .bit-kpis { grid-template-columns: repeat(2, 1fr); } .bit-g2, .bit-eqs, .bit-cotiz { grid-template-columns: 1fr; } .bit-flex { flex-wrap: wrap; } }
+
+/* ── Pestañas «Mantenimiento especializado» / «Mantenimiento predictivo» (radios + CSS; 2026-12-21) ── */
+.bit-pestanas { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 16px; padding: 6px; border-radius: var(--r-pill, 999px);
+  background: rgba(255,255,255,.88); box-shadow: 0 1px 2px rgba(0,40,90,.08); width: fit-content; }
+.bit-radio { position: absolute; opacity: 0; pointer-events: none; }
+.bit-pestana { padding: 8px 18px; border-radius: var(--r-pill, 999px); font-weight: 600; font-size: .9rem; color: #3e5378; cursor: pointer; }
+.bit-pestana:hover { background: #eef4ff; }
+.bit-radio:checked + .bit-pestana { background: var(--brand, #007aff); color: #fff; }
+.bit-radio:focus-visible + .bit-pestana { outline: 2px solid var(--brand, #007aff); outline-offset: 2px; }
+.bit-panel { display: none; }
+.bit-raiz:has(#bit-p-esp:checked) .bit-panel[data-panel="esp"],
+.bit-raiz:has(#bit-p-pred:checked) .bit-panel[data-panel="pred"] { display: block; }
+.bit-kpi.bit-rojo { border-top-color: var(--danger, #ff3b30); }
+.bit-alerta-roja { border-left: 5px solid var(--danger, #ff3b30); }
+.bit-rojo-t { color: #b3261e; font-weight: 600; }
+.bit-segs { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+.bit-seg { background: #fff; border: 1px solid var(--bit-linea); border-radius: 14px; padding: 10px 14px; }
+.bit-seg-h { font-size: .9rem; }
+.bit-seg .bit-ul { margin-top: 4px; font-size: .8rem; }
+.bit-seg-no { font-size: .8rem; color: #8a5200; background: #fff3e0; border-radius: 8px; padding: 4px 8px; display: inline-block; }
+@media (max-width: 900px) { .bit-segs { grid-template-columns: 1fr; } }
