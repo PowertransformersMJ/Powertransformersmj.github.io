@@ -2277,6 +2277,99 @@ service cloud.firestore {
       }
     }
 
+    // ── Archivos guardados del Informe Brigada (99 §271, pedido del Ingeniero del 2026-12-18) ──
+    // Una META por archivo, sin bytes (van en Storage: informes_brigada_guardados/{gid}/{aid}).
+    //   · 'subido': informe hecho por fuera (PDF o Word); gid = 'g' + 20; sin informe de SGM.
+    //   · 'generado': el PDF que SGM arma de una versión EMITIDA; gid = informeId + '_v' + n + '_pdf' y, si un admin
+    //     retiró el anterior, + '_r' + k (k = 1..9; cada uno exige el anterior retirado: un solo vigente por versión).
+    //     Atado a versiones/{n} por su huella, al equipo y a la actividad; nunca de un anulado; lo guarda quien EMITIÓ
+    //     esa versión o un admin (que además sea editor).
+    //     LÍMITE: la regla no ve los bytes. Un editor podría registrar un PDF que no salió de SGM; la huella solo
+    //     garantiza que no cambió DESPUÉS de guardarlo (la página la comprueba al bajarlo).
+    // Lee el equipo (list con limit <= 200); crea un editor; RETIRA solo un admin con perfil y motivo
+    // (vigente → retirado, nada más cambia); nadie borra. Documentos por evaluación: subido 2, generado <= 5,
+    // retirar 1, leer <= 2. Mismas constantes en assets/js/domain/informe_brigada_guardados.js.
+    function ibgClaves() {
+      return ['esquema', 'origen', 'tipo', 'nombre', 'tamano', 'huella', 'almacen', 'ruta', 'equipo_ref', 'titulo',
+              'fecha', 'nota', 'informeId', 'version', 'reemplazo', 'huellaVersion', 'estado', 'retiro', 'subidoPor', 'en'];
+    }
+    function ibgRuta(g) { return /databases/$(database)/documents/informes_brigada_guardados/$(g); }
+    // AAAA-MM-DD con un día que existe en ese mes y que no pase de HOY en Bogotá (UTC-5, como odtHoyBogota).
+    // El 29/02 pasa en cualquier año: el bisiesto lo frena la página.
+    function ibgFecha(f) {
+      let t = request.time - duration.value(5, 'h');
+      return f is string && f.matches('^20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$')
+        && int(f[8:10]) <= [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][int(f[5:7]) - 1]
+        && int(f[0:4]) * 10000 + int(f[5:7]) * 100 + int(f[8:10]) <= t.year() * 10000 + t.month() * 100 + t.day();
+    }
+    // 1..180, sin controles ni marcas invisibles o de dirección (disfrazan la extensión en la lista).
+    function ibgNombre(n) {
+      return n is string && n.size() >= 1 && n.size() <= 180
+        && !n.matches('(?s).*[\\p{Cc}\\x{00AD}\\x{200B}-\\x{200F}\\x{202A}-\\x{202E}\\x{2060}-\\x{2064}\\x{2066}-\\x{2069}\\x{FEFF}].*');
+    }
+    function ibgMeta(d, gid) {
+      return d.keys().hasOnly(ibgClaves()) && d.keys().hasAll(ibgClaves())
+        && d.esquema == 'ibg@1'
+        && d.tipo in ['pdf', 'docx', 'doc']
+        && ibgNombre(d.nombre)
+        && d.tamano is int && d.tamano >= 1 && d.tamano <= 50 * 1024 * 1024
+        && ibrHuella(d.huella)
+        && d.almacen == 'storage'
+        && d.ruta is string && d.ruta.matches('^informes_brigada_guardados/' + gid + '/a[A-Za-z0-9]{20}$')
+        && ibrEquipoRef(d.equipo_ref)
+        && ibrActividad(d.titulo)
+        && ibgFecha(d.fecha)
+        && d.nota is string && d.nota.size() <= 500
+        && d.estado == 'vigente' && d.retiro == null
+        && ibrAutor(d.subidoPor) && d.en == request.time;
+    }
+    function ibgSubido(d, gid) {
+      return d.origen == 'subido' && gid.matches('^g[A-Za-z0-9]{20}$')
+        && d.informeId == '' && d.version == 0 && d.reemplazo == 0 && d.huellaVersion == '';
+    }
+    function ibgBase(d) { return d.informeId + '_v' + string(d.version) + '_pdf'; }
+    function ibgFormaGenerado(d, gid) {
+      return d.origen == 'generado' && d.tipo == 'pdf'
+        && d.informeId is string && d.informeId.matches('^[A-Za-z0-9_-]{1,64}$')
+        && d.version is int && d.version >= 1 && d.version <= 9999
+        && d.reemplazo is int && d.reemplazo >= 0 && d.reemplazo <= 9
+        && gid == ibgBase(d) + (d.reemplazo == 0 ? '' : '_r' + string(d.reemplazo))
+        && ibrHuella(d.huellaVersion);
+    }
+    // Lee el informe, su versión y, si es un reemplazo, el PDF anterior (solo se llama con la forma ya revisada).
+    function ibgDeVersion(d) {
+      let n = string(d.version);
+      let inf = get(ibrRutaInforme(d.informeId)).data;
+      return exists(ibrRutaVersion(d.informeId, n))
+        && d.huellaVersion == get(ibrRutaVersion(d.informeId, n)).data.huella
+        && (get(ibrRutaVersion(d.informeId, n)).data.emitidoPor.uid == request.auth.uid || (hasProfile() && isAdmin()))
+        && inf.estado != 'anulado'
+        && d.equipo_ref == inf.equipo_ref
+        && d.titulo == inf.actividad
+        && (d.reemplazo == 0
+          || get(ibgRuta(ibgBase(d) + (d.reemplazo == 1 ? '' : '_r' + string(d.reemplazo - 1)))).data.estado == 'retirado');
+    }
+
+    match /informes_brigada_guardados/{gid} {
+      allow get: if isTeamMember();
+      allow list: if isTeamMember() && request.query.limit <= 200;
+      allow create: if ibrEditor() && ibgMeta(request.resource.data, gid)
+        && (ibgSubido(request.resource.data, gid)
+          || (ibgFormaGenerado(request.resource.data, gid) && ibgDeVersion(request.resource.data)));
+      allow update: if hasProfile() && isAdmin()
+        && resource.data.estado == 'vigente'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['estado', 'retiro'])
+        && request.resource.data.estado == 'retirado'
+        && request.resource.data.retiro is map
+        && request.resource.data.retiro.keys().hasOnly(['motivo', 'por', 'en'])
+        && request.resource.data.retiro.keys().hasAll(['motivo', 'por', 'en'])
+        && request.resource.data.retiro.motivo is string
+        && request.resource.data.retiro.motivo.size() >= 10 && request.resource.data.retiro.motivo.size() <= 500
+        && ibrAutor(request.resource.data.retiro.por)
+        && request.resource.data.retiro.en == request.time;
+      allow delete: if false;
+    }
+
     // Solo con almacen == 'firestore': logos (los lee el equipo) y firmas de terceros (solo editores).
     match /informes_brigada_bin/{b} {
       allow get: if (resource.data.clase == 'firma' && ibrEditor())

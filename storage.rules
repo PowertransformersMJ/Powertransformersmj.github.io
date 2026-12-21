@@ -269,6 +269,27 @@ service firebase.storage {
       allow update, delete: if false;
     }
 
+    // ── Archivos guardados del Informe Brigada (99 §271) ──
+    // Informes hechos por fuera (PDF o Word) y el PDF que SGM arma de cada versión EMITIDA (y sus reemplazos _r1.._r9).
+    // La meta vive en Firestore (informes_brigada_guardados/{gid}); aquí solo los bytes. Se suben SOLO como
+    // application/octet-stream (nada se sirve como HTML ni SVG; la página tipa por los bytes), de 1 B a 50 MB,
+    // nunca encima de algo (resource == null) y con su huella SHA-256 en los metadatos. BAJAR: solo un editor
+    // o un administrador con perfil (llevan firmas de terceros y datos personales). `get` y no `read`: nadie
+    // lista; nadie cambia ni borra. TOPE de dos documentos de Firestore (L-144): ibrEditor lee el perfil y la
+    // configuración; el administrador se mira en el MISMO perfil (isAdmin() sumaría /admins). Esta regla no ve
+    // la meta (sería un tercer documento): un archivo retirado se sigue bajando si se conoce su ruta.
+    match /informes_brigada_guardados/{gid}/{aid} {
+      allow get: if ibrEditor()
+        || (hasProfile() && profile().rol == 'admin' && profile().activo == true);
+      allow create: if resource == null && ibrEditor()
+        && (gid.matches('^g[A-Za-z0-9]{20}$') || gid.matches('^[A-Za-z0-9_-]{1,64}_v[1-9][0-9]{0,3}_pdf(_r[1-9])?$'))
+        && aid.matches('^a[A-Za-z0-9]{20}$')
+        && request.resource.size >= 1 && request.resource.size <= 50 * 1024 * 1024
+        && request.resource.contentType == 'application/octet-stream'
+        && ibrHuella(request.resource.metadata.huella);
+      allow list, update, delete: if false;
+    }
+
     // ── Resto: cerrado por defecto ──
     match /{allPaths=**} {
       allow read, write: if false;

@@ -69,7 +69,12 @@ async function cargarDependencias() {
   const PEREZOSOS = {
     papel: './papel.js',
     word: './exportar-word.js',
-    imagenes: './imagenes.js'
+    imagenes: './imagenes.js',
+    // Archivos guardados y PDF de las versiones (99 §271): se piden al abrir la ventana del equipo,
+    // «Versiones» o la pestaña «Todos los informes».
+    guardados: './guardados.js',
+    todos: './todos.js',
+    pdfGuardar: './pdf-guardar.js'
   };
   dep.cargar = (k) => {
     if (!PEREZOSOS[k]) return Promise.reject(new Error('módulo desconocido: ' + k));
@@ -219,7 +224,11 @@ export async function montarInformeBrigada(raiz, { fuente, forzarLocal = false, 
     autor() { return { uid: usuario.uid, nombre: usuario.nombre }; },
     avisar: () => {},
     resolverUrls: null,
-    resolverBytes: null
+    resolverBytes: null,
+    // Trabajos que no deben cortarse al cerrar o recargar la página (A9): claves '<informeId>_v<n>'
+    // de un PDF guardándose (los llena pdf-guardar.js) y gids de archivos subiéndose (guardados.js).
+    pdfEnCurso: new Set(),
+    subidasEnCurso: new Set()
   };
 
   // Arma quien está en la lista de editores (decisión 3), también en modo local: el repositorio
@@ -237,6 +246,29 @@ export async function montarInformeBrigada(raiz, { fuente, forzarLocal = false, 
     ? dep.almacen.resolverBytes(refs, opcionesResolver(o))
     : Promise.reject(new Error('El almacén no sabe leer bytes todavía.')));
 
+  /* archivos guardados y PDF de las versiones (99 §271): todo por import(), al usarlo */
+  let repoGuardados = null;
+  const moduloGuardados = () => (ctx.modo === 'local'
+    ? import('../../data/informes_brigada_guardados_local.js')
+    : import('../../data/informes_brigada_guardados.js'));
+  ctx.cargarGuardados = () => {
+    if (!repoGuardados) {
+      const sesion = () => ctx.usuario;   // { uid, nombre, rol, activo }: la misma que decide ctx.esAdmin y ctx.puedeEditar
+      repoGuardados = moduloGuardados().then((m) => (ctx.modo === 'local'
+        ? m.crearRepositorioGuardadosLocal({ repoInformes: ctx.repo, sesion, config: () => ctx.config })
+        : m.crearRepositorioGuardados({ sesion, config: () => ctx.config })));
+      repoGuardados.catch(() => { repoGuardados = null; });
+    }
+    return repoGuardados;
+  };
+  ctx.prepararArchivo = (archivo, o) => moduloGuardados().then((m) => m.prepararArchivo(archivo, o));
+  ctx.guardarPdf = (o) => dep.cargar('pdfGuardar')
+    .then((m) => m.guardarPdfDeVersion({ ctx, ...o }))
+    .catch((err) => { console.warn('[informe-brigada] PDF:', err); ctx.avisar('No se pudo cargar la parte de la página que guarda el PDF. Recargue con Cmd + Shift + R.', 'error', 0); return { estado: 'error', codigo: 'red' }; });
+  ctx.pintarPdfVersiones = (o) => dep.cargar('guardados')
+    .then((G) => G.pintarPdfEnVersiones({ ctx, ...o }))
+    .catch((err) => console.warn('[informe-brigada] PDF en versiones:', err));
+
   /* armazón */
   raiz.classList.add('ibr-raiz');
   raiz.innerHTML = ''
@@ -246,7 +278,12 @@ export async function montarInformeBrigada(raiz, { fuente, forzarLocal = false, 
     +   '<summary>Configuración del informe · solo administrador</summary>'
     +   '<div data-ibr="config"></div>'
     + '</details>'
-    + '<section data-ibr="listado" aria-label="Parque de transformadores"></section>'
+    + '<div class="tab-bar ibr-pestanas ibr-pestanas-pagina" role="tablist" aria-label="Vista" data-ibr="pestanas">'
+    +   '<button type="button" role="tab" id="ibrTabParque" aria-controls="ibrPanelParque" aria-selected="true" class="is-active" data-ibr-pestana="parque">Parque</button>'
+    +   '<button type="button" role="tab" id="ibrTabTodos" aria-controls="ibrPanelTodos" aria-selected="false" tabindex="-1" data-ibr-pestana="todos">Todos los informes</button>'
+    + '</div>'
+    + '<section data-ibr="listado" id="ibrPanelParque" role="tabpanel" aria-labelledby="ibrTabParque"></section>'
+    + '<section data-ibr="todos" id="ibrPanelTodos" role="tabpanel" aria-labelledby="ibrTabTodos" hidden></section>'
     + '<section data-ibr="editor" hidden aria-label="Informe abierto"></section>';
   const $ = (s) => raiz.querySelector('[data-ibr="' + s + '"]');
   const cajaAvisos = $('avisos');
@@ -334,9 +371,13 @@ export async function montarInformeBrigada(raiz, { fuente, forzarLocal = false, 
     if (editorActual) { editorActual.destruir(); editorActual = null; }
     $('editor').hidden = true;
     $('editor').innerHTML = '';
-    $('listado').hidden = false;
+    $('pestanas').hidden = false;
+    $('listado').hidden = pestana !== 'parque';
+    $('todos').hidden = pestana !== 'todos';
     try { history.replaceState(null, '', location.pathname + location.search); } catch (_) { /* sin historial: nada */ }
     listado.refrescarConteo();
+    // Al volver de un informe con «Todos» delante, se relee: un informe recién emitido no sigue diciendo «borrador».
+    if (pestana === 'todos' && todos) todos.refrescar();
   }
 
   async function abrirInforme(id) {
@@ -345,7 +386,9 @@ export async function montarInformeBrigada(raiz, { fuente, forzarLocal = false, 
     catch (err) { ctx.avisar('No se pudo abrir el informe: ' + ((err && err.message) || err), 'error'); return; }
     if (!doc) { ctx.avisar('Ese informe ya no existe (o no está en este navegador).', 'aviso'); mostrarListado(); return; }
     if (editorActual) editorActual.destruir();
+    $('pestanas').hidden = true;
     $('listado').hidden = true;
+    $('todos').hidden = true;
     const cont = $('editor');
     cont.hidden = false;
     try { history.replaceState(null, '', location.pathname + location.search + '#informe=' + encodeURIComponent(id)); } catch (_) { /* nada */ }
@@ -354,12 +397,62 @@ export async function montarInformeBrigada(raiz, { fuente, forzarLocal = false, 
   }
 
   function abrirVentanaEquipo(equipo) {
-    abrirSelector({
+    const v = abrirSelector({
       ctx, equipo,
       alAbrir: (id) => abrirInforme(id),
       alCrear: (doc) => { listado.refrescarConteo(); abrirInforme(doc.id); }
     });
+    // «Archivos guardados» del equipo (99 §271), debajo de sus informes.
+    dep.cargar('guardados')
+      .then((G) => { if (v && v.el && v.el.isConnected) G.montarArchivosDelEquipo(v, { ctx, equipo }); })
+      .catch((err) => console.warn('[informe-brigada] archivos guardados:', err));
   }
+
+  /* pestañas de la página: «Parque» y «Todos los informes» (99 §271) */
+  let pestana = 'parque';
+  let todos = null;
+  let montandoTodos = null;
+  function ponerPestanaPagina(p) {
+    pestana = p === 'todos' ? 'todos' : 'parque';
+    raiz.querySelectorAll('[data-ibr-pestana]').forEach((t) => {
+      const on = t.getAttribute('data-ibr-pestana') === pestana;
+      t.classList.toggle('is-active', on);
+      t.setAttribute('aria-selected', on ? 'true' : 'false');
+      t.tabIndex = on ? 0 : -1;
+    });
+    $('listado').hidden = pestana !== 'parque';
+    $('todos').hidden = pestana !== 'todos';
+    if (pestana !== 'todos') return;
+    if (todos) { todos.alMostrar(); return; }
+    if (montandoTodos) return;
+    montandoTodos = dep.cargar('todos').then((T) => { todos = T.montarTodos($('todos'), { ctx, alAbrirInforme: abrirInforme }); return todos.alMostrar(); })
+      .catch((err) => {
+        console.warn('[informe-brigada] todos los informes:', err);
+        if (!todos) $('todos').innerHTML = '<div class="ibr-nota ibr-nota--error">No se pudo cargar «Todos los informes». Recargue con Cmd + Shift + R.</div>';
+      })
+      .finally(() => { montandoTodos = null; });
+  }
+  $('pestanas').addEventListener('click', (ev) => {
+    const t = ev.target.closest('[data-ibr-pestana]');
+    if (t) ponerPestanaPagina(t.getAttribute('data-ibr-pestana'));
+  });
+  $('pestanas').addEventListener('keydown', (ev) => {
+    if (ev.key !== 'ArrowRight' && ev.key !== 'ArrowLeft') return;
+    const p = pestana === 'todos' ? 'parque' : 'todos';
+    ponerPestanaPagina(p);
+    const t = raiz.querySelector('[data-ibr-pestana="' + p + '"]');
+    if (t) t.focus();
+  });
+  function mostrarTodos() {
+    if (editorActual) mostrarListado();
+    ponerPestanaPagina('todos');
+  }
+
+  // Guardia de la PÁGINA (A9): un PDF guardándose o un archivo subiéndose no dependen del editor
+  // (salir al parque no los corta); cerrar o recargar la página, sí.
+  window.addEventListener('beforeunload', (ev) => {
+    if (ctx.pdfEnCurso.size || ctx.subidasEnCurso.size) { ev.preventDefault(); ev.returnValue = ''; }
+  });
 
   /* datos del parque */
   const limite = Number(dep.limites.LIMITE_TRANSFORMADORES) || LIMITE_PARQUE_POR_DEFECTO;
@@ -386,6 +479,7 @@ export async function montarInformeBrigada(raiz, { fuente, forzarLocal = false, 
     ctx,
     abrirInforme,
     mostrarListado,
+    mostrarTodos,
     recargarListado: () => listado.refrescarConteo()
   };
 }

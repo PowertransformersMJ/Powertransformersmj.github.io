@@ -379,3 +379,17 @@
 /* Miniatura de la firma registrada, ya limpia, tal como se estampa (§163.14) */
 .ibr-cfg-firma-vista { display: block; max-width: 180px; max-height: 44px; margin: 4px 0 2px; padding: 3px 8px; background: #fff; border: 1px solid rgba(0, 40, 90, .12); border-radius: 6px; }
 .ibr-cfg-firma-vista[hidden] { display: none; }
+
+/* ── Archivos guardados y «Todos los informes» (99 §271) ─────────────────── */
+.ibr-pestanas-pagina { margin-bottom: 12px; }
+/* `.tab-bar` pone display:flex, que le gana a [hidden]: sin esta línea las pestañas seguirían a la vista con un informe abierto. */
+.ibr-pestanas-pagina[hidden] { display: none; }
+.ibr-guardados { margin-top: 14px; }
+.ibr-g-cargar summary { cursor: pointer; font-weight: 600; margin: 8px 0; }
+.ibr-g-form { display: grid; gap: 10px; }
+.ibr-g-retirado { opacity: .6; }
+.ibr-g-retirado b { text-decoration: line-through; }
+.ibr-chip-tipo { font-family: var(--ibr-mono, ui-monospace, monospace); }
+.ibr-ver-acciones { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; }
+.ibr-ver-pdf { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; }
+.ibr-todos-acciones { display: flex; flex-wrap: wrap; gap: 6px; }
