@@ -3,7 +3,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   leerLibro, leerEjecucion, avisosDe, resumir, familiaDe, fechaDe, numeroDinero, siNo, registrosDelMes,
-  HOJA_TX, FAMILIA_OTRAS, esGenerico, pesos, millones,
+  HOJA_TX, FAMILIA_OTRAS, esGenerico, pesos, millones, esEquipo, claveEquipo, equiposEspecializado, resumenOrdenes,
 } from '../assets/js/domain/bitacora.js';
 
 const CAB = ['FECHA', 'MES', 'ING DE MANTENIMIENTO', 'MATRICULA', 'CONDICION', 'POTENCIA (KVA)', 'SUBESTACION', 'DEPARTAMENTO',
@@ -135,5 +135,41 @@ describe('Bitácora · resumen', () => {
   test('formato de pesos colombianos', () => {
     assert.equal(pesos(4513021118), '$ 4.513.021.118');
     assert.equal(millones(4513021118), '$ 4.513 M');
+  });
+});
+
+describe('Bitácora · equipos intervenidos y sus órdenes', () => {
+  const R = (o) => ({ fecha: null, actividad: 'LABOR FICTICIA', familia: 'Otras', subestacion: 'FICTICIA', zona: 'ORIENTE', tipo: '', numero: '', valor: null, ...o });
+  const libro = { registros: [
+    R({ matricula: 'T9-X/Y-AAA', fecha: '2026-03-01', tipo: 'CON', numero: '100001', valor: 1000 }),
+    R({ matricula: 'T9-X/Y-AAA', fecha: '2026-01-10', tipo: 'CON', numero: '100001', valor: 500 }),
+    R({ matricula: 'T9-X/Y-AAA', fecha: '2026-02-01', tipo: 'ODT', numero: '20000001' }),
+    R({ matricula: 'T9-X/Y-AAA', fecha: '2026-04-01', tipo: 'CON', numero: '' }),
+    R({ matricula: 'RESPALDO', subestacion: 'FICTICIA UNO', tipo: 'ODT', numero: '20000002' }),
+    R({ matricula: 'RESPALDO', subestacion: 'FICTICIA DOS', tipo: 'ODT', numero: '20000002' }),
+    R({ matricula: 'T9-X/Y-BBB', fecha: '2026-05-05', tipo: 'N/A', numero: '' }),
+  ] };
+  test('genéricos: RESPALDO de cada subestación es otro equipo; una matrícula real no', () => {
+    assert.equal(esEquipo('RESPALDO'), false);
+    assert.equal(esEquipo('ZONA ORIENTE'), false);
+    assert.equal(esEquipo('MOVIL SIEMENS'), true);
+    assert.equal(claveEquipo({ matricula: 'RESPALDO', subestacion: 'FICTICIA UNO' }), 'RESPALDO · FICTICIA UNO');
+    assert.equal(claveEquipo({ matricula: 'T9-X/Y-AAA', subestacion: 'X' }), 'T9-X/Y-AAA');
+  });
+  test('cuántas veces, órdenes distintas con su conteo, sin número y orden por fecha', () => {
+    const eq = equiposEspecializado(libro);
+    assert.deepEqual(eq.map((e) => [e.clave, e.veces]),
+      [['T9-X/Y-AAA', 4], ['RESPALDO · FICTICIA DOS', 1], ['RESPALDO · FICTICIA UNO', 1], ['T9-X/Y-BBB', 1]]);
+    const a = eq[0];
+    assert.deepEqual(a.ordenes, [{ tipo: 'CON', numero: '100001', veces: 2 }, { tipo: 'ODT', numero: '20000001', veces: 1 }]);
+    assert.equal(a.sinNumero, 1);
+    assert.equal(a.valor, 1500);
+    assert.deepEqual(a.intervenciones.map((x) => x.fecha), ['2026-01-10', '2026-02-01', '2026-03-01', '2026-04-01']);
+    assert.equal(a.primera, '2026-01-10');
+    assert.equal(a.ultimaFecha, '2026-04-01');
+  });
+  test('totales: equipos, repetidos, consignaciones y ODT distintas, sin número', () => {
+    assert.deepEqual(resumenOrdenes(libro), { equipos: 4, repetidos: 1, consignaciones: 1, odt: 2, sinNumero: 2 });
+    assert.deepEqual(resumenOrdenes({}), { equipos: 0, repetidos: 0, consignaciones: 0, odt: 0, sinNumero: 0 });
   });
 });

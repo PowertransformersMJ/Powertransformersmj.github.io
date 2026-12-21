@@ -121,6 +121,9 @@
 .bit-equipo { background: #fff; border: 1px solid var(--bit-linea); border-radius: 12px; padding: 10px 12px; }
 .bit-equipo-h { font-size: .9rem; margin-bottom: 6px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .bit-equipo .bit-ul { margin-top: 6px; }
+.bit-veces { min-width: 26px; height: 26px; padding: 0 6px; border-radius: 13px; background: var(--brand, #007aff); color: #fff;
+  font-weight: 700; font-size: .8rem; display: inline-flex; align-items: center; justify-content: center; }
+.bit-mal-t { color: #b3261e; }
 .bit-tipos { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 .bit-tipos span { font-size: .72rem; padding: 2px 8px; border-radius: 6px; background: #f2eeff; color: #4b2fb0; border: 1px solid #ded4ff; }
 @media (max-width: 900px) { .bit-zonas, .bit-equipos { grid-template-columns: 1fr; } }

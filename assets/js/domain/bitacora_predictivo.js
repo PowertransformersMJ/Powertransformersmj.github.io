@@ -3,7 +3,7 @@
 // resultado en OBSERVACIONES) y hoja de TERMOGRAFÍA (solo cobertura). Las hojas se reconocen por palabra clave del
 // nombre («PRUEBA…», «TERMOGRAF…»), porque el libro trae erratas en los nombres. Reusa el lector de bitacora.js.
 // Las pruebas y el resultado salen del TEXTO del Excel (palabras clave); el texto original se conserva siempre.
-import { leerEjecucion, txt, MESES, DEPARTAMENTOS, esGenerico } from './bitacora.js';
+import { leerEjecucion, txt, MESES, DEPARTAMENTOS, esGenerico, esEquipo, claveEquipo } from './bitacora.js';
 
 export const COL_CARGAS_PRED = 'bitacora_predictivo_cargas';
 export const VERSION_PREDICTIVO = 1;
@@ -73,7 +73,6 @@ const contar = (arr, f) => {
 };
 /** Forma habitual: T1-M/M-XXX · T1A-A/M-XXX · TPT1-XXX13.8 · KDR-04. */
 export const FORMA_MATRICULA = /^(T\d+A?-[AM]\/M-[A-Z]{2,4}|TPT\d+-[A-Z]+[\d.]*|KDR-\d+)$/;
-const esEquipo = (mat) => mat && !esGenerico(mat) && !/^(RESPALDO|BANCADA|MOVIL)$/i.test(mat);
 
 /** Hallazgos desfavorables y lo que se hizo DESPUÉS al mismo equipo según la bitácora especializada (por matrícula). */
 export function seguimientoDesfavorables(libroPred, libroEsp) {
@@ -228,7 +227,6 @@ export function porZona(libro) {
 }
 
 /** Clave del equipo en el listado: la matrícula; un respaldo, bancada o móvil se agrupa con su subestación. */
-const claveEquipo = (r) => (esEquipo(r.matricula) ? r.matricula : `${r.matricula || '—'} · ${r.subestacion || '—'}`);
 const ORDEN_RESULTADO = { Desfavorable: 0, 'Por revisar': 1, Satisfactoria: 2, 'Sin resultado': 3 };
 
 /** Listado de equipos con el detalle de las pruebas que se les hicieron. Orden: zona, subestación, matrícula. */
