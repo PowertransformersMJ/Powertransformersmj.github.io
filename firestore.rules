@@ -546,6 +546,31 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // ══════════════════════════════════════════════════════════════
+    // Aviso de FIRMA PENDIENTE por correo (99 §278, pedido del Ingeniero del 2026-12-22). Interruptor propio:
+    // odt_afinia_config/aviso_firma {activo, recordatorio, correo, nombre, uid}: solo un administrador con perfil, y
+    // solo para SU propia firma (uid == el suyo). El estado y la cola los escribe solo el servidor.
+    match /odt_afinia_config/aviso_firma {
+      allow get: if hasProfile() && isAdmin();
+      allow create, update: if hasProfile() && isAdmin()
+        && request.resource.data.size() == 5
+        && request.resource.data.keys().hasOnly(['activo', 'recordatorio', 'correo', 'nombre', 'uid'])
+        && request.resource.data.activo is bool && request.resource.data.recordatorio is bool
+        && odtCumCorreo(request.resource.data.correo)
+        && request.resource.data.nombre is string && request.resource.data.nombre.matches('^\\S(.{0,78}\\S)?$')
+        && request.resource.data.uid == request.auth.uid;
+      allow list, delete: if false;
+    }
+    match /odt_afinia_config/aviso_firma_estado {
+      allow get: if hasProfile() && isAdmin();
+      allow list, create, update, delete: if false;
+    }
+    match /odt_afinia_correos_firma/{id} {
+      allow get: if hasProfile() && isAdmin();
+      allow list: if request.query.limit <= 20 && hasProfile() && isAdmin();
+      allow create, update, delete: if false;
+    }
+
     // ── Gate legacy F12 cerrado ──
     match /gate_codes/{hash} {
       allow read, write: if false;

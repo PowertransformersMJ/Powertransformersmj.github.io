@@ -38,6 +38,7 @@ import { montarVistaCorte, BARRA_FIJA_PX } from './indicadores-vista.js';
 import { montarCargar } from './indicadores-cargar.js';
 import { montarSeccionLectores } from './indicadores-lectores.js';
 import { montarSeccionAvisos } from './indicadores-avisos.js';
+import { montarSeccionAvisoFirma } from './indicadores-aviso-firma.js';
 import {
   introLector, INTRO_LECTOR, VACIO_LECTOR, MSG_CARGAR_SOLO_ADMIN, MSG_CARGAR_SOLO_ADMIN_SIN_CORTES, MSG_SIN_ACCESO, ultimoCorteDeTodos
 } from '../../domain/odt_afinia_ind_lectores.js';
@@ -162,6 +163,7 @@ export async function montarIndicadores(contenedor, p) {
   if (esAdmin) {
     try { montarSeccionLectores(contenedor, { repoLectores, repoOdt, sesion }); } catch (_) { /* sin la sección: los indicadores siguen */ }
     try { montarSeccionAvisos(contenedor, { repoCumplimiento, sesion }); } catch (_) { /* sin la sección: los indicadores siguen */ }
+    try { montarSeccionAvisoFirma(contenedor, { sesion }); } catch (_) { /* sin la sección: los indicadores siguen */ }
   }
   if (errorHistorial) {
     contenedor.appendChild(aviso(mensajeDe(errorHistorial), 'error'));
