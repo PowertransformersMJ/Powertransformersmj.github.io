@@ -57,6 +57,8 @@ import { crearDepsCumplimiento, esAdminConPerfil } from './cumplimiento.mjs';
 import { crearDepsRemitente, crearVerificadorGoogle, responderHttp } from './cumplimiento_remitente.mjs';
 import * as RESUMEN from './domain/odt_afinia_cumplimiento_resumen.js';
 import { crearOperacionesResumen } from './cumplimiento_resumen.mjs';
+import * as AVISO_FIRMA from './domain/odt_afinia_aviso_firma.js';
+import { crearAvisoFirma } from './aviso_firma.mjs';
 
 // G010: lee la config de umbrales editada por el admin (F18) con
 // fallback al baseline si el doc no existe o la lectura falla —
@@ -992,6 +994,8 @@ export const avisosCorreoRemitente = onRequest(
   },
   async (req, res) => {
     const deps = crearDepsRemitente({ db, FieldValue, verificarToken: verificarTokenGoogle, logica: REMITENTE, log: registroCumplimiento, resumen: resumenCumplimiento() });
+    // 99 §278: el aviso de firma pendiente viaja por la misma llamada, con su cola y su interruptor propios.
+    deps.firma = crearAvisoFirma({ db, FieldValue, logica: AVISO_FIRMA, remitente: REMITENTE });
     await responderHttp(req, res, (sol) => REMITENTE.atenderRemitente(sol, deps));
   }
 );

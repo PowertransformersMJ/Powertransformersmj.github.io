@@ -48,6 +48,8 @@ const NUEVOS = [
   'assets/js/data/odt_afinia_cumplimiento.js',
   'assets/js/ui/odt-afinia/indicadores-cumplimiento.js',
   'assets/js/ui/odt-afinia/indicadores-avisos.js',
+  // 99 §278: el aviso de firma pendiente (interruptor propio).
+  'assets/js/domain/odt_afinia_aviso_firma.js', 'assets/js/data/odt_afinia_aviso_firma.js', 'assets/js/ui/odt-afinia/indicadores-aviso-firma.js',
   // El script de Google que envía los avisos (99 §236, 2026-11-26): su dominio, su repositorio y su bloque de pantalla.
   'assets/js/domain/odt_afinia_cumplimiento_remitente.js',
   'assets/js/data/odt_afinia_cumplimiento_script.js',
@@ -227,7 +229,9 @@ describe('pantalla: pasos escondidos de verdad, sin HTML y sin salidas del docum
         // El emisor de los tokens de identidad de Google (un texto que se compara, no algo que se carga; 99 §236).
         ...(p === 'assets/js/domain/odt_afinia_cumplimiento_remitente.js' ? ['https://accounts.google.com'] : []),
         // La imagen de la firma de los correos, en el propio sitio (no es una librería; 99 §261).
-        ...(p === 'assets/js/domain/odt_afinia_cumplimiento_avisos.js' ? ['https://powertransformersmj.github.io/assets/img/icono-correo/transformador-bujes.gif'] : [])];
+        ...(p === 'assets/js/domain/odt_afinia_cumplimiento_avisos.js' ? ['https://powertransformersmj.github.io/assets/img/icono-correo/transformador-bujes.gif'] : []),
+        // El enlace del correo para abrir la ODT en el propio sitio (99 §278).
+        ...(p === 'assets/js/domain/odt_afinia_aviso_firma.js' ? ['https://powertransformersmj.github.io/pages/firma-odt-afinia.html#odt='] : [])];
       for (const u of urls) assert.ok(permitidas.includes(u), p + ': ' + u);
     }
   });

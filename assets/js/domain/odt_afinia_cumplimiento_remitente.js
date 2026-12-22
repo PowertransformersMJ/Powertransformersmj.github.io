@@ -31,6 +31,9 @@
 //     es válida (TEXTO_ESTADO.sinConfig, y la respuesta sigue siendo 403 'sin_config');
 //   · corrector 99 §236: la cola se pide con listarCola(limite, estados, {responsableNorm}): los más viejos primero y
 //     solo los del responsable configurado (los de otro responsable nunca salen y no deben taparla).
+//   · 99 §278 (2026-12-22): el AVISO DE FIRMA PENDIENTE viaja por esta misma llamada, con su cola y su interruptor
+//     propios: deps.firma (opcional, functions/aviso_firma.mjs) {esId(id), pendientes({ahoraMs, cupo, nuevoPrestamo, conocidos}),
+//     cerrar(id, {prestamo, ok, error, marca})}. Si falla, los avisos de cumplimiento salen igual.
 // Todo lo que toca la red o la base llega INYECTADO en `deps` (functions/cumplimiento_remitente.mjs; las pruebas de
 // functions/tests/ usan dobles): verificarToken(token) → payload (lanza si no vale) · leerConfig() ·
 // guardarEstado(cambios) · listarCola(limite, estados) → [{id, …}] · prestar(id, {ahoraMs, prestamo, responsable}) →
@@ -243,12 +246,21 @@ export async function atenderRemitente(sol, deps) {
 }
 
 async function pendientes(c, config, ahoraMs, deps, estado) {
-  if (config.activo !== true) {
-    await estado(TEXTO_ESTADO.inactivo);
-    return { ok: true, activo: false, correos: [] };
-  }
   const n = Number(c.cupo);
-  const cupo = c.cupo === undefined || c.cupo === null || !Number.isFinite(n) ? Infinity : Math.max(0, Math.floor(n));
+  const cupoTotal = c.cupo === undefined || c.cupo === null || !Number.isFinite(n) ? Infinity : Math.max(0, Math.floor(n));
+  // 99 §278: el aviso de firma tiene su propio interruptor; una falla suya no detiene los avisos de cumplimiento.
+  let firma = [];
+  if (deps.firma) {
+    try { firma = await deps.firma.pendientes({ ahoraMs, cupo: cupoTotal, nuevoPrestamo: deps.nuevoPrestamo, conocidos: config.para }); } catch (e) {
+      if (typeof deps.log === 'function') deps.log('error', 'Aviso de firma: falló su turno', { error: textoTecnico(e) });
+    }
+  }
+  const masFirma = firma.length ? ' Y ' + firma.length + ' de firma pendiente.' : '';
+  if (config.activo !== true) {
+    await estado(TEXTO_ESTADO.inactivo + masFirma);
+    return { ok: true, activo: false, correos: firma };
+  }
+  const cupo = cupoTotal - firma.reduce((s, x) => s + destinatarios(x), 0);
   // Corrector 99 §236: los más viejos primero y solo los del responsable configurado (así los de otro no la tapan).
   const cola = await deps.listarCola(CANDIDATOS_MAX, ['pendiente', 'en_envio'], { responsableNorm: normalizarNombre(config.responsable) });
   const elegibles = (cola || []).map((x) => ({ x, d: decidirPrestamo(x, { ahoraMs, responsable: config.responsable }) })).filter((y) => y.d !== 'no')
@@ -264,11 +276,16 @@ async function pendientes(c, config, ahoraMs, deps, estado) {
       try { await deps.marcarAvisosDeCorreo(x.id, { ids: idsAvisos(p), estado: 'error' }); } catch (_) { /* los libera avisosAbandonados */ }
     }
   }
-  await estado(textoPendientes(correos.length, topes));
-  return { ok: true, activo: true, correos };
+  await estado(textoPendientes(correos.length, topes) + masFirma);
+  return { ok: true, activo: true, correos: [...firma, ...correos] };
 }
 
 async function resultado(c, deps, estado, r, log) {
+  if (deps.firma && deps.firma.esId(c.id) && esPrestamo(c.prestamo) && typeof c.ok === 'boolean') {
+    const d = await deps.firma.cerrar(c.id, { prestamo: c.prestamo, ok: c.ok, error: typeof c.error === 'string' ? c.error : '', marca: deps.marca() });
+    await estado(d === 'enviado' ? 'Informó que envió el aviso de firma pendiente.' : d === 'error' ? 'Informó que no pudo enviar el aviso de firma pendiente: ' + textoErrorScript(c.error) : 'Informó sobre un aviso de firma que ya estaba registrado o no existe (no cambia nada).');
+    return r(200, { ok: true, registrado: d === 'enviado' || d === 'error', estado: d });
+  }
   if (!esIdCorreo(c.id) || !esPrestamo(c.prestamo) || typeof c.ok !== 'boolean') {
     await estado(TEXTO_ESTADO.resultadoInvalido);
     return r(400, { ok: false, error: 'resultado_invalido', mensaje: 'Falta el id del correo, el préstamo o el resultado (ok).' });
