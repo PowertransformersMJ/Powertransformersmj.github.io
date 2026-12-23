@@ -37,6 +37,7 @@ import { textoDePagina, CLAVES_ZONA, ANCLAS_CALIBRADAS } from '../../domain/odt_
 import { revisarCasillas } from '../../domain/odt_afinia_casilla.js';
 import { revisarEstructura } from '../../domain/odt_afinia_estructura.js';
 import { esPdf, prepararPartes, presupuesto, huella } from '../../domain/odt_afinia_partes.js';
+import { calcularAcomodo, aplicarAcomodo, textoAcomodo } from '../../domain/odt_afinia_acomodar.js';
 import { esFechaDMA } from '../../domain/odt_afinia_textos.js';
 import { MSG_FALTA_LISTA_BLANCA } from '../../data/odt_afinia.js';
 import { h, vaciar, aviso, mensajeDe, cargarPdfLib, fechaHora } from './comun.js';
@@ -105,17 +106,35 @@ export async function montarPublicar(contenedor, { repo, sesion, alPublicar }) {
     zonaArchivo.appendChild(h('p', { class: 'odt-cargando', text: 'Leyendo el archivo…' }));
     let lectura = null;
     try {
-      const bytes = new Uint8Array(await archivo.arrayBuffer());
+      let bytes = new Uint8Array(await archivo.arrayBuffer());
       if (!vigente()) return;
       if (!esPdf(bytes)) throw new Error('El archivo no es un PDF.');
       const pres = presupuesto(bytes.length);
       if (!pres.ok) throw new Error(pres.mensaje);
-      const preparado = await prepararPartes(bytes);
+      let preparado = await prepararPartes(bytes);
       const PDFLib = await cargarPdfLib();
-      const estructura = await estructuraConPdfLib(bytes.slice(), PDFLib);
+      let estructura = await estructuraConPdfLib(bytes.slice(), PDFLib);
       if (!vigente()) return;
       lectura = await leerParaPublicar(bytes);
       if (!vigente()) { lectura.cerrar(); return; }
+      // 99 §279 (2026-12-23): la misma orden de Afinia exportada en otro tamaño o corrida se lleva a su sitio ANTES de
+      // validar. Si no se puede, sigue la original y la validación de siempre dice por qué se rechaza.
+      let acomodo = null;
+      const ac = estructura.cifrado || estructura.acroForm ? { necesario: false } : calcularAcomodo(conTextos(estructura, lectura.itemsPorPagina).paginas);
+      if (ac.necesario && ac.ok) {
+        let nuevos = null;
+        try { nuevos = await aplicarAcomodo(bytes, ac.acomodo, { PDFLib, huellaOriginal: preparado.huella }); } catch (_) { nuevos = null; }
+        if (!vigente()) { lectura.cerrar(); return; }
+        if (nuevos && presupuesto(nuevos.length).ok) {
+          acomodo = { texto: textoAcomodo(ac.acomodo), huellaOriginal: preparado.huella };
+          lectura.cerrar(); lectura = null;
+          bytes = nuevos;
+          preparado = await prepararPartes(bytes);
+          estructura = await estructuraConPdfLib(bytes.slice(), PDFLib);
+          lectura = await leerParaPublicar(bytes);
+          if (!vigente()) { lectura.cerrar(); return; }
+        }
+      }
       lecturaViva = lectura;
       const doc = conTextos(estructura, lectura.itemsPorPagina);
       const nrosLeidos = nrosEnTexto(textoDePagina(lectura.itemsPorPagina[0] || []));
@@ -126,8 +145,11 @@ export async function montarPublicar(contenedor, { repo, sesion, alPublicar }) {
         h('dl', { class: 'odt-datos' },
           h('div', { class: 'odt-dato' }, h('dt', { text: 'Archivo' }), h('dd', { text: archivo.name })),
           h('div', { class: 'odt-dato' }, h('dt', { text: 'Tamaño' }), h('dd', { text: (bytes.length / 1024).toFixed(0) + ' KB en ' + preparado.partes.length + ' parte(s)' })),
-          h('div', { class: 'odt-dato' }, h('dt', { text: 'Huella SHA-256' }), h('dd', { class: 'odt-mono odt-romper', text: preparado.huella }))),
-        h('p', { class: 'odt-mini', text: 'Esta huella identifica el archivo byte a byte: compárela con la del archivo en su equipo antes de publicar.' }));
+          acomodo ? h('div', { class: 'odt-dato' }, h('dt', { text: 'Huella del archivo original' }), h('dd', { class: 'odt-mono odt-romper', text: acomodo.huellaOriginal })) : null,
+          h('div', { class: 'odt-dato' }, h('dt', { text: acomodo ? 'Huella de la ODT acomodada (la que se publica)' : 'Huella SHA-256' }), h('dd', { class: 'odt-mono odt-romper', text: preparado.huella }))),
+        acomodo
+          ? aviso('Esta ODT ' + acomodo.texto + ' para que las firmas caigan en sus casillas. Su contenido no cambió: revise las dos páginas en la vista previa antes de publicar.', 'aviso')
+          : h('p', { class: 'odt-mini', text: 'Esta huella identifica el archivo byte a byte: compárela con la del archivo en su equipo antes de publicar.' }));
       // Un contenedor NUEVO por elección: una vista vieja que termine tarde pinta en un nodo retirado.
       const vista = h('div', { class: 'odt-vista-archivo' });
       vaciar(zonaVista); zonaVista.appendChild(vista);
