@@ -1,6 +1,8 @@
 // Bitácora de transformadores AT · dominio puro. Datos INVENTADOS (repo público): ninguna matrícula, valor ni orden real.
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { readFileSync, readdirSync } from 'node:fs';
 import {
   leerLibro, leerEjecucion, avisosDe, resumir, familiaDe, fechaDe, numeroDinero, siNo, registrosDelMes,
   HOJA_TX, FAMILIA_OTRAS, esGenerico, pesos, millones, esEquipo, claveEquipo, equiposEspecializado, resumenOrdenes,
@@ -172,4 +174,17 @@ describe('Bitácora · equipos intervenidos y sus órdenes', () => {
     assert.deepEqual(resumenOrdenes(libro), { equipos: 4, repetidos: 1, consignaciones: 1, odt: 2, sinNumero: 2 });
     assert.deepEqual(resumenOrdenes({}), { equipos: 0, repetidos: 0, consignaciones: 0, odt: 0, sinNumero: 0 });
   });
+});
+
+// app.js importa Firebase desde la red y ninguna prueba lo carga: el 2026-12-26 salió a producción con un salto de línea
+// dentro de una cadena y la Bitácora no abría, con la CI en verde (99 §281). Aquí se revisa la sintaxis de cada archivo.
+describe('Bitácora · la pantalla se puede cargar', () => {
+  const dir = new URL('../assets/js/ui/bitacora/', import.meta.url);
+  const sintaxis = (codigo) => execFileSync(process.execPath, ['--input-type=module', '-e',
+    `import vm from 'node:vm'; import fs from 'node:fs'; new vm.SourceTextModule(fs.readFileSync(0, 'utf8'));`],
+  { input: codigo, stdio: 'pipe', env: { ...process.env, NODE_OPTIONS: '--experimental-vm-modules' } });
+  for (const f of readdirSync(dir).filter((x) => x.endsWith('.js'))) {
+    test(`sintaxis de ${f}`, () => { sintaxis(readFileSync(new URL(f, dir), 'utf8')); });
+  }
+  test('el control falla con una cadena partida', () => { assert.throws(() => sintaxis("const a = 'x\ny';")); });
 });
