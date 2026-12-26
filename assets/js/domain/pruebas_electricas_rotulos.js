@@ -1,0 +1,260 @@
+// ══════════════════════════════════════════════════════════════
+// PRUEBAS ELÉCTRICAS — Cómo se leen los rótulos de un informe · dominio puro
+// ──────────────────────────────────────────────────────────────
+// Cada laboratorio (y la IA que lo transcribe) escribe distinto la misma cosa:
+// «tan_delta», «Factor de potencia», «H1-H0», «MT Fase A», «M Ω», «110/34.5 kV».
+// Aquí, y SOLO aquí, se decide qué prueba es un bloque, qué fase, qué devanado, qué
+// unidad y qué tensión. Había tres copias de «qué prueba es» y no coincidían: una
+// capacitancia salía calificada como tan δ porque contiene «tan» (99 §285).
+//
+// Sin imports: lo usa todo el dominio. Funciones puras. node --test.
+// ══════════════════════════════════════════════════════════════
+
+/** Minúsculas, sin tildes y con guiones bajos como espacios. */
+export const llano = (s) => String(s == null ? '' : s)
+  .normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/_+/g, ' ').trim();
+
+const numero = (v) => {
+  if (v === '' || v == null || typeof v === 'boolean') return null;
+  const n = Number(typeof v === 'string' ? v.replace(',', '.') : v);
+  return Number.isFinite(n) ? n : null;
+};
+
+/* ─── Qué prueba es ───────────────────────────────────────────── */
+
+// Análisis del ACEITE (gases, fisicoquímicos, furanos…): no es una prueba eléctrica
+// del transformador y no se califica con estos criterios.
+export const ES_NO_ELECTRICA = /\bdga\b|gas(es)?\s*disuelt|cromatograf|aceite|fisicoquimic|\bfisico\b|furan|humedad.*papel|tension\s*interfacial|\bift\b|acidez/;
+
+// Yugos, herrajes y bastidor (IEEE Tabla 9) también son «el núcleo», no un devanado.
+const RE_NUCLEO = /nucle|yugo|herraje|(^|[^a-z])(core|clamps?|frame)([^a-z]|$)/;
+// «tan», «tand», «tan δ», «tangente»… como palabra: «capaciTANcia» y «reacTANcia» no.
+const RE_TAN = /(^|[^a-z])tan(d|g|gente|delta|gent)?([^a-z]|$)|factor\s*(de\s*)?(potencia|disipacion)|power\s*factor|(^|[^a-z])fp([^a-z]|$)/;
+const RE_AISL = /aisl|megg|megado|(^|[^a-z])ir([^a-z]|$)/;
+const RE_IP = /(^|[^a-z])(ip|pi|i\.\s?p)([^a-z]|$)|indice.*polariz|polarization index/;
+const RE_DAR = /(^|[^a-z])(dar|iad)([^a-z]|$)|absorcion/;
+
+// En ORDEN: gana la primera. Lo específico va antes que lo general.
+const FAMILIAS = [
+  ['collar', /collar/],
+  ['bushing', /bush|buje/],
+  ['sfra', /sfra|respuesta en frecuencia|barrido de frecuencia/],
+  ['dfr', /(^|[^a-z])(dfr|fds)([^a-z]|$)|espectroscop/],
+  ['drm', /(^|[^a-z])drm([^a-z]|$)|resist\w*\s*dinamic|dynamic resist/],
+  ['excitacion', /excit|magnetiz/],
+  ['reactancia', /reactanc|^dispersion|leakage|(flujo|inductancia) de dispersion|impedancia.*(corto|dispers)|(^|[^a-z])(uk|zcc|ucc)([^a-z]|$)/],
+  ['reactancia', /^(?!.*(caracteristic|entrada)).*(impedanc|(^|[^a-z])z\s*\(?%|%\s*z([^a-z]|$)|short.circuit)/],
+  ['relacion', /(^|[^a-z])(relac|ttr([^a-z]|$)|turns? ratio)/],
+  ['tand', RE_TAN],
+  ['aislamiento', RE_AISL],
+  ['aislamiento', RE_IP], // un bloque aparte de «IP» o «DAR/PI» es de aislamiento
+  ['aislamiento', RE_DAR],
+  // La de contactos, puesta a tierra o transición del conmutador no es de devanados.
+  ['resistencia', /^(?!.*(contact|tierra|transicion|conmutacion)).*(resist|ohmic)/],
+  ['drm', /oltc|conmutad|(^|[^a-z])ltc([^a-z]|$)/]
+];
+
+/**
+ * Familia de la prueba de un bloque, o null si no es ninguna de las que tienen
+ * criterio en NETA o IEEE. Manda la clave que puso la IA (`prueba`); el título se
+ * usa si falta, o para afinar (el aislamiento DEL NÚCLEO no es el de devanados).
+ * @param {string|object} prueba  clave de la prueba, o el bloque entero
+ * @param {string} [titulo]
+ * @returns {string|null}
+ */
+export function familiaPrueba(prueba, titulo = '') {
+  if (prueba && typeof prueba === 'object') {
+    const f = familiaPrueba(prueba.prueba, prueba.titulo);
+    // «Aislamiento del transformador y núcleo»: si alguna lectura es de un devanado, el
+    // bloque es de aislamiento y la fila del núcleo se separa después.
+    const conDevanado = () => (prueba.series || []).some((s) => s && [s.nombre,
+      ...(s.puntos || []).map((q) => (q && typeof q.x === 'string' ? q.x : ''))].some(devanadoDe));
+    return f === 'nucleo' && !RE_NUCLEO.test(llano(prueba.prueba)) && conDevanado() ? 'aislamiento' : f;
+  }
+  const p = llano(prueba), t = llano(titulo);
+  const texto = p || t;
+  const hallada = FAMILIAS.find(([, re]) => re.test(texto));
+  const f = hallada ? hallada[0] : null;
+  if (f !== 'dfr' && ES_NO_ELECTRICA.test(texto)) return null;
+  const todo = `${p} ${t}`;
+  if (f === 'reactancia' && /secuencia|homopolar|transferencia/.test(todo)) return null;
+  // El factor de potencia del ACEITE (ASTM D924) no es el del aislamiento, ni la
+  // resistencia de unos contactos es la de un devanado.
+  const deDevanado = /devan|arroll|aislamiento|seccion/.test(t);
+  if ((f === 'tand' || f === 'resistencia') && !deDevanado
+    && /del aceite|aceite (dielectric|aislante|mineral)|d\s*-?\s*924|oil power factor/.test(t)) return null;
+  if (f === 'resistencia' && !deDevanado && /contacto|transicion|puesta a tierra/.test(t)) return null;
+  // Aislamiento del núcleo: tiene su propio criterio (NETA D.11, IEEE Tabla 9).
+  const nucleo = RE_NUCLEO.test(todo) && !/devan|arroll/.test(todo) && !devanadoDe(todo);
+  if (nucleo && (f === 'aislamiento' || f === 'resistencia')) return 'nucleo';
+  if (nucleo && !f && (/^(nucleo|core)$/.test(texto) || /resist|tierra|tanque/.test(todo))) return 'nucleo';
+  // «factor_potencia» con título «Factor de potencia de bujes C1».
+  if (f === 'tand' && /buje|bushing/.test(t) && !/devan|transform/.test(t)) return 'bushing';
+  // «collar_bujes» con título «Factor de potencia de bujes (C1)»: no hubo collar.
+  if (f === 'collar' && !/collar/.test(t) && /buje|bushing/.test(t) && RE_TAN.test(t)) return 'bushing';
+  return f;
+}
+
+/** La fila o la serie es la del núcleo a tierra («AT – núcleo» es de un devanado). */
+export const esNucleo = (rotulo) => RE_NUCLEO.test(llano(rotulo)) && !devanadoDe(rotulo);
+
+/* ─── Índices de aislamiento (no son ohmios) ──────────────────── */
+/** Índice de polarización (R 10 min / R 1 min). Una «corriente de polarización» no lo es. */
+export const esIP = (rotulo) => { const r = llano(rotulo); return RE_IP.test(r) && !RE_DAR.test(r); };
+// «IA» (índice de absorción) solo vale como rótulo entero: suelto podría ser otra cosa.
+export const esDAR = (rotulo) => { const r = llano(rotulo); return RE_DAR.test(r) || /^i\.?\s?a\.?$/.test(r); };
+
+/* ─── Fase y devanado ─────────────────────────────────────────── */
+const FASE = { A: 'A', B: 'B', C: 'C', R: 'A', S: 'B', T: 'C', U: 'A', V: 'B', W: 'C', 1: 'A', 2: 'B', 3: 'C' };
+const sinTildes = (s) => String(s == null ? '' : s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[–—−]/g, '-').trim();
+
+/**
+ * Par de fases o de terminales distintos («H1-H2», «r-s», «AB»): es una medida ENTRE
+ * dos fases (conexión en delta), no la de una fase. Devuelve su clave o null.
+ */
+export function parDe(rotulo) {
+  const t = sinTildes(rotulo);
+  let m = t.match(/(?:^|[^A-Za-z0-9])([HXY])([123])\s*-?\s*\1([123])(?![0-9])/i);
+  if (m && m[2] !== m[3]) return `${m[1]}${m[2]}${m[3]}`.toUpperCase();
+  m = t.match(/(?:^|[^A-Za-z0-9])([ABCRSTUVW])\s*-\s*([ABCRSTUVW])(?![A-Za-z0-9])/i);
+  if (m && m[1].toUpperCase() !== m[2].toUpperCase()) return `${m[1]}${m[2]}`.toUpperCase();
+  m = t.match(/(?:^|[^A-Za-z0-9])[1-4]([UVW])[12]?\s*-\s*[1-4]?([UVW])[12]?(?![A-Za-z0-9])/i); // «1U-1V» (IEC)
+  if (m && m[1].toUpperCase() !== m[2].toUpperCase()) return `${m[1]}${m[2]}`.toUpperCase();
+  m = t.match(/(?:^|[^A-Za-z0-9])(AB|BC|CA|AC|BA|CB)(?![A-Za-z0-9])/);
+  return m ? m[1] : null;
+}
+
+/** Fase A/B/C de un rótulo («Fase A», «MT-B», «H1-H0», «X0X3», «r-n», «1U», «2V-2N»…), o null. */
+export function faseDe(rotulo) {
+  const t = sinTildes(rotulo);
+  if (!t) return null;
+  let m = t.match(/(?:^|[^A-Za-z])(?:fase|phase|ph)\s*[-:._]?\s*([ABCRSTUVW123])(?![A-Za-z0-9])/i);
+  if (m && !parDe(t)) return FASE[m[1].toUpperCase()];
+  if (parDe(t)) return null;
+  m = t.match(/(?:^|[^A-Za-z0-9])[HXY]([0123])(?:\s*-?\s*(?:[HXY]?([0123])|P?N))?(?![0-9])/i);
+  if (m) return FASE[m[1] !== '0' ? m[1] : m[2]] || null;
+  if (/^[abcrstuvw]$/i.test(t)) return FASE[t.toUpperCase()];
+  m = t.match(/^([RSTUVW])\s*-?\s*N$/i)
+    || t.match(/(?:^|[^A-Za-z0-9])([ABCRSTUVW])\s*-\s*P?N(?![A-Za-z0-9])/i)
+    || t.match(/(?:^|[^A-Za-z0-9])[1-4]([UVW])[12]?(?:\s*-\s*[1-4]?(?:P?N|[UVW][12]?))?(?![A-Za-z0-9])/i) // bornes IEC
+    || t.match(/(?:^|[^A-Za-z0-9])(?:AT|MT|BT|HV|LV)\s*[-:·]?\s*([UVW])(?![A-Za-z0-9])/); // «AT-T» es a tierra, no la fase T
+  if (m) return FASE[m[1].toUpperCase()];
+  // Letra suelta en MAYÚSCULA: la «a» minúscula es una preposición, y «(A)» amperios.
+  m = t.replace(/\([^)]*\)/g, ' ').match(/(?:^|[^A-Za-z0-9])([ABC])(?:\s*-?\s*N)?(?![A-Za-z0-9])/);
+  return m ? m[1] : null;
+}
+
+const DEV_PALABRA = { at: 'AT', hv: 'AT', alta: 'AT', primario: 'AT', mt: 'MT', media: 'MT', secundario: 'MT', bt: 'BT', lv: 'BT', baja: 'BT', terciario: 'BT', terc: 'BT' };
+const DEV_BORNE = { h: 'AT', x: 'MT', y: 'BT', 1: 'AT', 2: 'MT', 3: 'BT' };
+
+/** Devanado(s) de un rótulo: 'AT', 'MT', 'BT', 'AT/MT'… o '' si no lo dice. */
+export function devanadoDe(rotulo) {
+  const t = llano(rotulo);
+  const unicos = (a) => [...new Set(a)].join('/');
+  const palabras = [...t.matchAll(/(?:^|[^a-z0-9])(at|hv|alta|primario|mt|media|secundario|bt|lv|baja|terciario|terc)(?![a-z0-9])/g)].map((m) => DEV_PALABRA[m[1]]);
+  if (palabras.length) return unicos(palabras);
+  const bornes = [...t.matchAll(/(?:^|[^a-z0-9])([hxy])\d/g)].map((m) => DEV_BORNE[m[1]]);
+  if (bornes.length) return unicos(bornes);
+  const iec = [...t.matchAll(/(?:^|[^a-z0-9])([123])[uvw][12]?(?![a-z0-9])/g)].map((m) => DEV_BORNE[m[1]]);
+  if (iec.length) return unicos(iec);
+  return /^[hxy]$/.test(t) ? DEV_BORNE[t] : '';
+}
+
+/**
+ * Lo que queda de un rótulo al quitarle la fase y el devanado (toma, tensión…). El dígito
+ * de un borne IEC se conserva como «dev1»: 1U y 2U son devanados distintos.
+ */
+export function restoDe(rotulo) {
+  return llano(sinTildes(rotulo))
+    .replace(/(fase|phase|ph)\s*[-:.]?\s*[abcrstuvw123](?![a-z0-9])/g, ' ')
+    .replace(/(^|[^a-z0-9])[hxy]\d(\s*-?\s*([hxy]?\d|p?n))?(?![a-z0-9])/g, ' ')
+    .replace(/(^|[^a-z0-9])(at|hv|alta|primario|mt|media|secundario|bt|lv|baja|terciario|terc)(?![a-z0-9])/g, ' ')
+    .replace(/(^|[^a-z0-9])([1-4])[uvw][12]?(\s*-\s*[1-4]?(p?n|[uvw][12]?))?(?![a-z0-9])/g, '$1dev$2 ')
+    .replace(/(^|[^a-z0-9])[abcrstuvw](\s*-\s*([abcrstuvw]|p?n))?(?![a-z0-9])/g, ' ')
+    .replace(/[^a-z0-9.%]+/g, ' ').trim();
+}
+
+/* ─── Unidades ────────────────────────────────────────────────── */
+
+/** Unidad de capacitancia (pF, nF, µF). «PF» en mayúsculas es factor de potencia. */
+export const esCapacitancia = (unidad) => /[pnµμu]F(?![A-Za-z])/.test(String(unidad == null ? '' : unidad));
+
+/**
+ * Factor para llevar una resistencia de AISLAMIENTO a GΩ, o null si la unidad no se
+ * reconoce (sin unidad no se adivina: 800 MΩ leídos como 800 GΩ saldrían en verde).
+ */
+export function factorGohm(unidad) {
+  const u = String(unidad == null ? '' : unidad).normalize('NFKC').replace(/[\u2126Ω]/g, 'ohm').replace(/\s+/g, '').toLowerCase();
+  if (/^\(?(t|tera)ohm/.test(u)) return 1e3;
+  if (/^\(?(g|giga|gig)ohm/.test(u)) return 1;
+  if (/^\(?(m|mega|meg)ohm/.test(u)) return 1e-3; // en aislamiento no hay miliohmios
+  if (/^\(?(k|kilo)ohm/.test(u)) return 1e-6;
+  return /^\(?ohm/.test(u) ? 1e-9 : null;
+}
+
+/** Minutos de un rótulo de tiempo («30 s», «1 min», «60», «10'»), o null. */
+export function minutosDe(rotulo, ejeEnSegundos = false) {
+  const t = llano(rotulo);
+  let m = t.match(/(\d+(?:[.,]\d+)?)\s*(min|minutos?|')(?![a-z])/);
+  if (m) return numero(m[1]);
+  m = t.match(/(\d+(?:[.,]\d+)?)\s*(s|seg|segundos?|sec|")(?![a-z])/);
+  if (m) return numero(m[1]) / 60;
+  const n = /^\d+(?:[.,]\d+)?$/.test(t) ? numero(t) : null;
+  return n == null ? null : (ejeEnSegundos ? n / 60 : n);
+}
+
+/* ─── Tensiones de placa ──────────────────────────────────────── */
+
+/**
+ * Tensiones nominales en kV, de mayor a menor, de «110/34.5/13.8 kV», «480 / 208 V»
+ * o «110.000/13.200 V». Un número por devanado (la regulación «± 8×1.25%» no cuenta).
+ * @returns {number[]}
+ */
+export function tensionesKv(texto) {
+  const t = String(texto == null ? '' : texto).replace(/√\s*3/g, '')
+    // La regulación («± 8×1.25%», «+/- 2x2.5%», «+6/-10 x 1.25%») no es un devanado…
+    .replace(/\(?\s*(?:±|\+\s*\/?\s*-|-\s*\/\s*\+|\+\s*\d+\s*\/\s*-\s*\d+)\s*\d*(?:[.,]\d+)?\s*(?:[x×*]\s*\d+(?:[.,]\d+)?)?\s*%?\s*\)?/gi, ' ')
+    // …y «110 000 V» es un solo número.
+    .replace(/(?<![\d.,])\d{1,3}(?:[\s\u00a0\u202f]\d{3})+(?![\d.,]*\d)/g, (n) => n.replace(/\s/g, ''));
+  let partes = t.split(/\/|;|,\s+/);
+  if (partes.filter((p) => /\d/.test(p)).length < 2) partes = t.split(/\s*[-–—]\s*(?=\d)/);
+  const leidas = partes.map((p) => {
+    const m = p.match(/\d[\d.,]*/);
+    if (!m) return null;
+    const u = p.slice(m.index + m[0].length).match(/(?:^|[^a-z])(k)?v(?![a-z])/i);
+    return { crudo: m[0].replace(/[.,]+$/, ''), unidad: u ? (u[1] ? 'kV' : 'V') : null };
+  }).filter(Boolean);
+  let heredada = null;
+  for (let i = leidas.length - 1; i >= 0; i--) { // la unidad se escribe una vez, al final
+    if (leidas[i].unidad) heredada = leidas[i].unidad;
+    else leidas[i].unidad = heredada;
+  }
+  const valores = leidas.map(({ crudo, unidad }) => {
+    const miles = /^\d{1,3}([.,]\d{3})+$/.test(crudo) && unidad === 'V';
+    return { n: numero(miles ? crudo.replace(/[.,]/g, '') : crudo), unidad };
+  }).filter((v) => v.n != null && v.n > 0);
+  // Sin unidad escrita: un número de más de 1000 solo puede estar en voltios.
+  const enVoltios = valores.some((v) => !v.unidad && v.n > 1000);
+  const kv = valores.map((v) => ((v.unidad === 'V' || (!v.unidad && enVoltios)) ? v.n / 1000 : v.n));
+  return kv.sort((a, b) => b - a);
+}
+
+/**
+ * Tensión nominal (kV) de un devanado según las de la placa, o null. En una unidad de dos
+ * tensiones rotulada MT–BT (13.8/0.48 kV) el devanado «MT» es el de MAYOR tensión: se
+ * sabe por los demás rótulos del informe. «X» y «secundario» siguen siendo el menor.
+ * @param {string} dev  'AT' | 'MT' | 'BT'
+ * @param {number[]} kvs
+ * @param {Array<string>} [rotulos]  todos los rótulos de la misma prueba
+ */
+export function kvDevanado(dev, kvs, rotulos = []) {
+  const v = Array.isArray(kvs) ? kvs : [];
+  if (!v.length) return null;
+  const dice = (re) => rotulos.some((r) => re.test(llano(r)));
+  if (dev === 'MT' && v.length === 2 && dice(/(^|[^a-z0-9])(mt|media)([^a-z0-9]|$)/)
+    && !rotulos.some((r) => devanadoDe(r).includes('AT'))) return v[0];
+  if (dev === 'AT') return v[0];
+  if (dev === 'MT') return v.length > 1 ? v[1] : null;
+  if (dev === 'BT') return v.length > 1 ? v[v.length - 1] : null;
+  return null;
+}

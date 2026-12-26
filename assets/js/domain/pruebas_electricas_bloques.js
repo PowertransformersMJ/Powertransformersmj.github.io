@@ -21,6 +21,15 @@
 // Funciones puras, sin DOM ni Firestore. Testeable con node --test.
 // ══════════════════════════════════════════════════════════════
 
+import { ES_NO_ELECTRICA, familiaPrueba, llano, faseDe } from './pruebas_electricas_rotulos.js';
+import { claveDesviacion, desbalancePorToma } from './pruebas_electricas_fases.js';
+import { metricaPrueba } from './pruebas_electricas_multinorma.js';
+
+// Se movieron a su propio módulo (99 §285); se exportan también desde aquí porque el
+// resto del tablero los importa de «bloques».
+export { desbalanceFases, desbalancePorDevanado } from './pruebas_electricas_fases.js';
+export { soloAislamiento, ipMinimo, contextoBloque, derivarBushing } from './pruebas_electricas_medicion.js';
+
 export const BLOQUES_SCHEMA_VERSION = 1;
 
 // Topes duros (escala + seguridad): un informe real cabe holgado debajo.
@@ -116,7 +125,7 @@ export function sanitizarBloque(b) {
     limite:        num(src.limite),         // línea roja (límite normativo)
     guia:          num(src.guia),           // línea ámbar (guía)
     limite_desbalance: num(src.limite_desbalance), // criterio de desbalance entre fases (%)
-    invertir:      src.invertir === true,   // límite es MÍNIMO (p.ej. aislamiento ≥1 GΩ)
+    invertir:      src.invertir === true,   // límite es MÍNIMO (p.ej. aislamiento)
     calif:         str(src.calif, 40),      // calificación global del bloque
     observaciones: str(src.observaciones, 1200) // análisis crítico de la IA (cap amplio: el tope TXT de 240 lo cortaba a media frase)
   };
@@ -172,10 +181,12 @@ export function derivarTablaTAP(bloque) {
   // Clave `extra` que YA es la desviación reportada por el informe (p.ej. "%DIF"
   // en relación = desviación vs placa). Si existe, la columna Desv. la usa en vez
   // de derivarla vs promedio (consistente con la gráfica de desviación).
-  const devKey = extraKeys.find((k) => /%?\s*dif|desviaci|\bdesv\b/i.test(k)) || null;
+  const devKey = familiaPrueba(bloque) === 'relacion' ? claveDesviacion(series) : null;
 
-  const esMultiFase = series.length >= 2;
-  const addDesv = esMultiFase;
+  // Solo se comparan FASES del mismo devanado: ni AT con MT, ni 2 kV con 10 kV.
+  const entreFases = new Map(desbalancePorToma(bloque.prueba, bloque).map((d) => [String(d.x), d.y]));
+  const seComparan = ['excitacion', 'relacion', 'resistencia'].includes(familiaPrueba(bloque)) || series.every((s) => faseDe(s.nombre));
+  const addDesv = series.length >= 2 && seComparan && (!!devKey || xs.some((x) => entreFases.has(String(x))));
   // NO se añade columna de veredicto/Evaluación: el VEREDICTO es del panel
   // multi-norma (valor vs cada norma + consolidado), nunca un "OK" por fila
   // (ni de la IA ni derivado) — L-36/L-42. La tabla es DATOS (incl. Desv. %).
@@ -193,7 +204,6 @@ export function derivarTablaTAP(bloque) {
       row.push(ex && ex[k] != null ? ex[k] : '');
     }
     if (addDesv) {
-      const nums = vals.filter((v) => v != null);
       let d = null;
       if (devKey) {
         // El informe ya reporta la desviación por fila (%DIF vs placa): el peor
@@ -205,19 +215,8 @@ export function derivarTablaTAP(bloque) {
           if (dv != null && (worst == null || Math.abs(dv) > Math.abs(worst))) worst = dv;
         }
         d = worst;
-      } else if (nums.length >= 2) {
-        if (bloque.prueba === 'excitacion') {
-          // Criterio IEEE: % entre las DOS corrientes laterales (mayores) —
-          // Δ = (I_mayor − I_2ª) / I_mayor × 100. Se divide entre la MAYOR (como
-          // el informe del laboratorio). La fase central es naturalmente menor
-          // (núcleo de 3 columnas) → se excluye del cálculo.
-          const sorted = nums.slice().sort((a, b) => b - a);
-          d = sorted[0] ? ((sorted[0] - sorted[1]) / Math.abs(sorted[0])) * 100 : null;
-        } else {
-          // Relación / resistencia: máxima desviación de una fase vs el promedio.
-          const prom = nums.reduce((a, b) => a + b, 0) / nums.length;
-          d = prom ? Math.max(...nums.map((v) => Math.abs((v - prom) / prom) * 100)) : null;
-        }
+      } else {
+        d = entreFases.get(key) ?? null;
       }
       row.push(d == null ? '' : +d.toFixed(3));
     }
@@ -259,51 +258,11 @@ export function quitarColumnasVeredicto(tabla) {
   return { columnas: quitar(cols), filas: filas.map(quitar) };
 }
 
-/**
- * Deriva el FP de bujes CANÓNICO (peor tan δ y peor desviación de C1 vs placa)
- * a partir de los bloques de bushing/buje (ADR-013). Puro y portable: lo usan
- * el shell (carga/reproceso cliente) y la Cloud Function (reproceso server-side)
- * → una sola fuente de verdad. `null` si el informe no trae bujes.
- * @param {Array} bloques
- * @returns {{fp_max_pct:number|null, dc1_max_pct:number|null}|null}
- */
-export function derivarBushing(bloques) {
-  const bs = (Array.isArray(bloques) ? bloques : []).filter((b) => b && /bushing|buje/i.test(b.prueba || ''));
-  if (!bs.length) return null;
-  let fpMax = null, dc1Max = null;
-  for (const b of bs) {
-    for (const s of (b.series || [])) {
-      for (const p of (s.puntos || [])) {
-        if (typeof p.y === 'number') fpMax = (fpMax == null) ? p.y : Math.max(fpMax, p.y);
-        const ex = p.extra || {};
-        const placa = Number(ex['Cap. placa (pF)'] ?? ex['Cap placa (pF)']);
-        const med = Number(ex['Cap. medida (pF)'] ?? ex['Cap medida (pF)']);
-        if (Number.isFinite(placa) && placa && Number.isFinite(med)) {
-          const d = Math.abs((med - placa) / placa) * 100;
-          dc1Max = (dc1Max == null) ? d : Math.max(dc1Max, d);
-        }
-      }
-    }
-  }
-  if (fpMax == null && dc1Max == null) return null;
-  return {
-    fp_max_pct: fpMax != null ? +fpMax.toFixed(4) : null,
-    dc1_max_pct: dc1Max != null ? +dc1Max.toFixed(3) : null
-  };
-}
-
 // Familias de prueba para la vista MULTI-AÑO (clave canónica + dirección del
 // "peor caso" + si su gráfica es de barras). `inv:true` = peor es el MÍNIMO
 // (aislamiento: bajar es malo); el resto, peor = MÁXIMO.
-const FAMILIAS_MA = [
-  { key: 'tand',        re: /tan|fp.*(devan|aisl|transform)|factor de potencia(?!.*buje)/i, inv: false },
-  { key: 'bushing',     re: /bushing|buje/i,                inv: false },
-  { key: 'excitacion',  re: /excitaci/i,                    inv: false },
-  { key: 'relacion',    re: /relaci/i,                      inv: false },
-  { key: 'resistencia', re: /resist.*(devan|arroll)|^resistencia/i, inv: false },
-  { key: 'aislamiento', re: /aislamiento|megado|\bIR\b/i,   inv: true },
-  { key: 'collar',      re: /collar/i,                      inv: false }
-];
+const FAMILIAS_MA = ['tand', 'bushing', 'excitacion', 'relacion', 'resistencia', 'aislamiento', 'collar']
+  .map((key) => ({ key, inv: key === 'aislamiento' }));
 
 // Familias que NO se pintan en el overlay genérico "Demás pruebas · todos los años":
 //   · 'tand' → tiene su propio panel condensado y filtrable (ADR-029), no se duplica.
@@ -322,22 +281,16 @@ export function excluidaDelOverlay(prueba) {
   return FAMILIAS_EXCLUIDAS_OVERLAY.has(prueba) || /^otros:/.test(String(prueba == null ? '' : prueba));
 }
 
-// Pruebas que NO son ELÉCTRICAS: análisis FÍSICO-QUÍMICO del aceite (DGA/gases
-// disueltos, fisicoquímicos, furanos, humedad del papel…). Este tablero es de
-// PRUEBAS ELÉCTRICAS (el director: "esto es pruebas eléctricas y no análisis de
-// aceite"). Aunque la IA llegara a extraer una tabla de aceite de un informe
-// mixto, NO debe contaminar el tablero eléctrico → se excluye del multi-año.
-const ES_NO_ELECTRICA = /\bdga\b|gas(es)?\s*disuelt|cromatograf|aceite|fisicoqu[ií]mic|\bfisico\b|furan|humedad.*papel|tensi[oó]n\s*interfacial|\bift\b|acidez/i;
-
+// Este tablero es de PRUEBAS ELÉCTRICAS (el director: "esto es pruebas eléctricas y no
+// análisis de aceite"): una tabla de aceite de un informe mixto queda fuera
+// (`ES_NO_ELECTRICA`). Qué prueba es cada bloque lo decide `familiaPrueba`, la misma
+// función que usan los criterios y las gráficas.
 export function familiaMA(bloque) {
+  const familia = familiaPrueba(bloque);
+  const propia = FAMILIAS_MA.find((f) => f.key === familia);
+  if (propia) return propia;
   const p = String((bloque && (bloque.prueba || bloque.titulo)) || '').toLowerCase();
-  // Coincidencia directa por clave canónica primero.
-  const directa = FAMILIAS_MA.find((f) => f.key === p);
-  if (directa) return directa;
-  const reMatch = FAMILIAS_MA.find((f) => f.re.test(p));
-  if (reMatch) return reMatch;
-  // Excluir análisis de aceite (no es prueba eléctrica) — ver ES_NO_ELECTRICA.
-  if (ES_NO_ELECTRICA.test(p)) return null;
+  if (!familia && ES_NO_ELECTRICA.test(llano(p))) return null;
   // Fallback GENÉRICO (ADR-027): cualquier OTRA prueba ELÉCTRICA presente en el
   // informe (SFRA, reactancia de dispersión, IR de núcleo, LTC/DRM, DFR…) NO se
   // descarta — obtiene su PROPIA familia keyed por su clave canónica/título, para
@@ -386,6 +339,31 @@ export function ordenInforme(repLabel, ano) {
   const m = String(repLabel == null ? '' : repLabel).match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
   if (m) return Number(m[3]) * 10000 + Number(m[2]) * 100 + Number(m[1]);
   return (Number(ano) || 0) * 10000;
+}
+
+// Pruebas a las que alguna norma les pone número: un informe que solo trae SFRA o DRM no
+// dice si la unidad está «dentro» o «fuera».
+const CON_NUMERO = ['tand', 'bushing', 'excitacion', 'relacion', 'resistencia', 'aislamiento', 'nucleo', 'reactancia', 'collar'];
+const calificables = (inf) => CON_NUMERO.filter((k) => metricaPrueba(k, inf) != null).length;
+
+/**
+ * Los informes del más viejo al más nuevo, por FECHA y no solo por año. A igual fecha,
+ * va de último el que trae más pruebas calificables (un libro de pruebas y otro de SFRA
+ * del mismo día). No muta.
+ */
+export function ordenarInformes(informes) {
+  const clave = (inf) => {
+    const orden = ordenInforme(etiquetaFecha(inf.fecha, inf.ano), inf.ano);
+    return [inf.ano != null ? Number(inf.ano) || 0 : Math.floor(orden / 10000), orden, calificables(inf)];
+  };
+  return (Array.isArray(informes) ? informes : []).filter(Boolean).map((inf) => ({ inf, k: clave(inf) }))
+    .sort((a, b) => a.k[0] - b.k[0] || a.k[1] - b.k[1] || a.k[2] - b.k[2]).map((e) => e.inf);
+}
+
+/** El informe que dice cómo está la unidad HOY: el último con alguna prueba calificable. */
+export function informeVigente(informes) {
+  const orden = ordenarInformes(informes);
+  return orden.filter((inf) => calificables(inf) > 0).pop() || orden[orden.length - 1] || null;
 }
 
 // Etiqueta corta de CONFIGURACIÓN de un informe para desambiguar dos del MISMO día

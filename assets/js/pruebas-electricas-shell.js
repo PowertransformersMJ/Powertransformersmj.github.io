@@ -30,16 +30,24 @@ import {
   listarInformes, eliminarPDF
 } from './data/pruebas_electricas.js';
 import {
-  sanitizarInforme, validarInforme, confirmarSerie, detectarAno, CRITERIOS_NORMA, UMBRAL_DESBALANCE,
-  minNetaGohm, kvAT, normalizarSerie
+  sanitizarInforme, validarInforme, confirmarSerie, detectarAno, CRITERIOS_NORMA,
+  minNetaGohm, normalizarSerie
 } from './domain/pruebas_electricas_schema.js';
 import { extraerMediciones } from './domain/pruebas_electricas_extraccion.js';
 import {
   cargarPdfJs, PDFJS_CMAP_URL, PDFJS_FONTS_URL, PDFJS_OPCIONES_SEGURAS
 } from './pdfjs-loader.js';
-import { derivarBushing, bloquesMultiAno, ordenInforme, configInforme, etiquetaFecha, familiaMA, excluidaDelOverlay } from './domain/pruebas_electricas_bloques.js';
+import { conCriterios } from './domain/pruebas_electricas_criterios.js';
+import { evaluarMultiNorma, segmentarPorCuerpo, CUERPOS, ORDEN_CUERPOS, esEquipoNuevo, pruebasEditadas } from './domain/pruebas_electricas_multinorma.js';
+import {
+  derivarBushing, bloquesMultiAno, ordenInforme, ordenarInformes, informeVigente, configInforme,
+  etiquetaFecha, familiaMA, excluidaDelOverlay
+} from './domain/pruebas_electricas_bloques.js';
+import { completarInforme, unirTand } from './domain/pruebas_electricas_medicion.js';
+import { familiaPrueba, tensionesKv } from './domain/pruebas_electricas_rotulos.js';
 import { renderMatriz, estadoVigente, lineaTiempoInformes, calificarPrueba } from './ui/pruebas/semaforo.js';
-import { ESTADOS, calificarTanDelta } from './domain/pruebas_electricas_semaforo.js';
+import { ESTADOS } from './domain/pruebas_electricas_semaforo.js';
+import { celdaCuerpoHtml, criteriosPorNormaHtml, insigniaCuerpo, sinVeredicto } from './ui/pruebas/normas-html.js';
 import { renderInformes } from './ui/pruebas/tabla-pruebas.js';
 import { mountBloques, svgBloque } from './ui/pruebas/grafico-generico.js';
 import { montarPanelTand } from './ui/pruebas/tand-panel.js';
@@ -60,7 +68,9 @@ const state = {
   bloquesCache: new Map(),
   // Cache de narrativa de tendencia (F3) por clave unidad+nº de informes:
   // on-demand, no se re-pide a la IA mientras la unidad no cambie de informes.
-  narrativaCache: new Map()
+  narrativaCache: new Map(),
+  // Unidades cuya narrativa se está pidiendo ahora mismo (una llamada por unidad).
+  narrativaEnCurso: new Set()
 };
 
 const $ = (id) => document.getElementById(id);
@@ -69,79 +79,31 @@ const $ = (id) => document.getElementById(id);
 const norm = (s) => String(s == null ? '' : s)
   .normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
-// Resuelve el criterio normativo (fórmula+umbral+norma) de un bloque a partir
-// de su clave de familia (tolerante a sinónimos de la IA: tan_delta, bushing_*,
-// oltc…). Autoritativo desde el dominio, NO del texto de la IA.
-function criterioDe(prueba) {
-  const p = norm(prueba);
-  if (!p) return null;
-  if (CRITERIOS_NORMA[p]) return CRITERIOS_NORMA[p];
-  if (p.includes('tan')) return CRITERIOS_NORMA.tand;
-  if (p.includes('excit')) return CRITERIOS_NORMA.excitacion;
-  if (p.includes('relac')) return CRITERIOS_NORMA.relacion;
-  if (p.includes('aisl')) return CRITERIOS_NORMA.aislamiento;
-  if (p.includes('resist')) return CRITERIOS_NORMA.resistencia;
-  if (p.includes('bush') || p.includes('buje')) return CRITERIOS_NORMA.bushing;
-  if (p.includes('collar')) return CRITERIOS_NORMA.collar;
-  if (p.includes('drm') || p.includes('oltc') || p.includes('conmutad')) return CRITERIOS_NORMA.drm;
-  return null;
-}
-// Resuelve el umbral de desbalance normativo (%) de un bloque por su familia.
-function desbalanceDe(prueba) {
-  const p = norm(prueba);
-  if (!p) return null;
-  if (p in UMBRAL_DESBALANCE) return UMBRAL_DESBALANCE[p];
-  if (p.includes('excit')) return UMBRAL_DESBALANCE.excitacion;
-  if (p.includes('relac')) return UMBRAL_DESBALANCE.relacion;
-  if (p.includes('aisl')) return null;
-  if (p.includes('resist')) return UMBRAL_DESBALANCE.resistencia;
-  return null;
-}
-// Enriquece cada bloque (copia superficial; no muta el cache): adjunta el
-// `criterio` verificable, el `limite_desbalance` normativo del dominio (si la IA
-// no lo dio) y, para aislamiento, el mínimo NETA por CLASE DE TENSIÓN (no el
-// genérico ≥1 GΩ): a 110 kV el mínimo son decenas de GΩ → recalifica "pobre".
-function conCriterios(data, kv) {
-  const bloques = (data && data.bloques) || [];
-  const minNeta = minNetaGohm(kv);
-  return {
-    ...data,
-    bloques: bloques.map((b) => {
-      if (!b) return b;
-      const out = { ...b };
-      const c = criterioDe(b.prueba);
-      if (c) out.criterio = c;
-      // El criterio de desbalance es de DOMINIO (normativo), NO el que emita la
-      // IA: si el dominio tiene umbral para esta prueba, SOBRESCRIBE el de la IA
-      // (p.ej. resistencia: NETA 2%, aunque la IA haya puesto 5%). L-36.
-      if (b.grafica !== 'barra' && (b.series || []).length >= 2) {
-        const u = desbalanceDe(b.prueba);
-        if (u != null) out.limite_desbalance = u;
-      }
-      // Aislamiento (bloque en GΩ): límite = mínimo NETA de la clase de tensión.
-      if (minNeta != null && norm(b.prueba).includes('aisl') && /g\s*Ω|gohm/i.test(b.unidad || '')) {
-        out.limite = minNeta;
-        out.invertir = true; // el límite es un MÍNIMO (mayor es mejor)
-        const ys = (b.series || []).flatMap((s) => (s.puntos || []).map((p) => p.y)).filter((v) => v != null);
-        const peor = ys.length ? Math.min(...ys) : null;
-        if (peor != null && peor < minNeta) out.calif = 'investigar'; // por debajo de NETA → pobre
-      }
-      return out;
-    })
-  };
-}
-// Tensión AT (kV) de la unidad activa, para el mínimo NETA de aislamiento.
-function kvUnidadActiva() {
+// Los criterios de cada bloque (fórmula, límites, norma) los adjunta el dominio:
+// `conCriterios` (pruebas_electricas_criterios.js). Aquí no se escribe ninguno.
+
+// Tensiones de placa (kV, de mayor a menor) de la unidad activa. NETA fija el mínimo de
+// aislamiento por la tensión de CADA devanado (Tabla 100.5), así que hacen falta todas.
+function kvsUnidadActiva() {
   const u = state.unidadActiva || {};
-  return kvAT(u.tensiones || (u.identidad && u.identidad.tensiones));
+  return tensionesKv(u.tensiones || (u.identidad && u.identidad.tensiones));
 }
-// Tensión AT (kV) de UN informe: prioriza la placa CONGELADA del informe (config
-// móvil: cada despliegue su tensión); cae a la de la unidad activa. Así los
-// bloques de cada informe se evalúan contra SU clase de tensión.
-function kvDeInforme(inf) {
-  const k = inf && inf.identidad && kvAT(inf.identidad.tensiones);
-  return (k != null) ? k : kvUnidadActiva();
+// Tensiones de UN informe: prioriza la placa CONGELADA del informe (config móvil: cada
+// despliegue su tensión); cae a la de la unidad activa.
+function kvsDeInforme(inf) {
+  const kvs = tensionesKv(inf && inf.identidad && inf.identidad.tensiones);
+  return kvs.length ? kvs : kvsUnidadActiva();
 }
+// Lo que la calificación necesita de la placa: el mínimo de la clase y las tensiones.
+const opcionesNorma = (kvs) => ({ minNeta: minNetaGohm(kvs[0]), kvs });
+// Lo mismo para la tendencia: las tensiones del informe vigente (los que no traen placa
+// propia se leen con ellas).
+function baseTendencia(docs) {
+  const kvs = kvsDeInforme(informeVigente(docs));
+  return { minClase: minNetaGohm(kvs[0]), kvs };
+}
+// Los bloques de un informe con su criterio: su placa y si es la recepción de un equipo nuevo.
+const criteriosDe = (data, inf) => conCriterios(data, kvsDeInforme(inf), { equipoNuevo: esEquipoNuevo(inf) });
 
 /* ─── Seed: unidad + 3 informes base (datos reales históricos) ─── */
 // La capa de datos emite [] cuando Firebase no está activo ("solo datos
@@ -161,7 +123,7 @@ function mergeUnidades(live) {
 // (subir 6 PDFs guarda 6 informes, aunque compartan año o no traigan año).
 function mergeInformes(unidadId, live) {
   void unidadId;
-  return (live || []).slice().sort((a, b) => (a.ano || 0) - (b.ano || 0));
+  return ordenarInformes(live);
 }
 
 // Ya no hay libros base de solo lectura → todos los libros reales son borrables.
@@ -387,7 +349,7 @@ function esAdmin() {
 // (misma calificación que la matriz, vía lineaTiempoInformes). De un vistazo
 // muestra la historia de la unidad y si va degradando.
 function timelineHtml(informes) {
-  const linea = lineaTiempoInformes(informes, { minNeta: minNetaGohm(kvUnidadActiva()) });
+  const linea = lineaTiempoInformes(informes, opcionesNorma(kvsUnidadActiva()));
   if (linea.length < 2) return ''; // con un solo punto no hay cronología que mostrar
   const nodos = linea.map((p) => {
     const et = p.ano != null ? String(p.ano) : (p.fecha || '—');
@@ -414,7 +376,7 @@ function renderTendenciaUI(informes) {
     cont.innerHTML = '<p class="muted small">Selecciona un libro para ver su tendencia.</p>';
     return;
   }
-  const bloques = bloquesTendencia(docs);
+  const bloques = bloquesTendencia(docs, baseTendencia(docs));
   if (!bloques.length) {
     cont.innerHTML = '<p class="muted small">Sin métricas tendenciables en los informes de esta unidad.</p>';
     return;
@@ -428,7 +390,7 @@ function renderTendenciaUI(informes) {
     + timelineHtml(docs)
     + narrativaSectionHtml(docs)
     + '<div id="tendencia-bloques"></div>';
-  mountBloques($('tendencia-bloques'), conCriterios({ bloques }, kvUnidadActiva()));
+  mountBloques($('tendencia-bloques'), criteriosDe({ bloques }, informeVigente(docs)));
   pintarNarrativaCache(docs); // restaura la narrativa ya generada para esta unidad
 }
 
@@ -445,8 +407,7 @@ function trendMarker(m) {
 }
 function diagnosticoUnidadHtml(docs) {
   // El veredicto vigente usa la clase del informe MÁS RECIENTE (su placa).
-  const vigente = (docs || []).slice().sort((a, b) => (a.ano || 0) - (b.ano || 0)).pop();
-  const analisis = analisisTendencia(docs, { minClase: minNetaGohm(kvDeInforme(vigente)) });
+  const analisis = analisisTendencia(docs, baseTendencia(docs));
   if (!analisis.length) return '';
   const cuenta = analisis.reduce((a, m) => {
     const c = m.estado ? m.estado.clase : 'b-n'; a[c] = (a[c] || 0) + 1; return a;
@@ -460,7 +421,9 @@ function diagnosticoUnidadHtml(docs) {
     (((b.estado && b.estado.nivel) ?? -1) - ((a.estado && a.estado.nivel) ?? -1)));
   const filas = ordenadas.map((m) => {
     const badge = m.estado ? `<span class="badge ${m.estado.clase}">${esc(m.estado.etiqueta)}</span>` : '<span class="badge b-n">s/d</span>';
-    const div = m.divergen ? '<span class="pe-diag-div" title="Las normas divergen">⊳</span>' : '';
+    const div = m.divergen ? '<span class="pe-diag-div" title="Una norma acepta el valor y la otra no">⊳</span>' : '';
+    const porNorma = segmentarPorCuerpo(m)
+      .map((c) => `<span class="mn-mini" title="${esc(c.nombre)}: ${esc(c.estado.nivel >= 0 ? c.estado.etiqueta : sinVeredicto(c))}">${insigniaCuerpo(c.id)}<span class="dot ${c.estado.dot}"></span></span>`).join('');
     const acc = m.accion || {};
     const accBadge = `<span class="badge ${esc(acc.clase || 'b-n')}" title="Acción de mantenimiento">${esc(acc.etiqueta || '—')}</span>`;
     const rel = m.relevante ? '<span title="Cambio relevante" style="color:#dc2626;font-weight:700">●</span> ' : '';
@@ -477,14 +440,14 @@ function diagnosticoUnidadHtml(docs) {
     const proy = m.proyeccion
       ? `<p class="pe-diag-rec" style="margin:2px 0 0"><b>Proyección</b> — ${esc(m.proyeccion.texto)}</p>`
       : '';
-    return `<details class="pe-diag-row"${m.relevante ? ' open' : ''}${hi}><summary>${rel}<span class="pe-diag-m">${esc(m.titulo)}</span> ${badge} ${accBadge} ${trendMarker(m)} ${div}</summary>`
+    return `<details class="pe-diag-row"${m.relevante ? ' open' : ''}${hi}><summary>${rel}<span class="pe-diag-m">${esc(m.titulo)}</span> ${badge} ${porNorma} ${accBadge} ${trendMarker(m)} ${div}</summary>`
       + cambios + proy
       + `<p class="pe-diag-rec"><b>${esc(acc.etiqueta || 'Acción')} · criterio + diagnóstico</b> — ${esc(acc.texto || m.recomendacion)}</p></details>`;
   }).join('');
   const relevantes = analisis.filter((m) => m.relevante).map((m) => m.titulo);
   const empeoran = analisis.filter((m) => m.tendencia === 'empeora').map((m) => m.titulo);
   const aviso = (relevantes.length || empeoran.length)
-    ? `<p class="pe-diag-watch">⚠ ${relevantes.length ? `Cambios relevantes: ${esc(relevantes.join(' · '))}. ` : ''}${empeoran.length ? `Empeorando vs informe previo: ${esc(empeoran.join(' · '))}. ` : ''}La tendencia pesa tanto como el valor (IEEE C57.152).</p>`
+    ? `<p class="pe-diag-watch">⚠ ${relevantes.length ? `Cambios relevantes: ${esc(relevantes.join(' · '))}. ` : ''}${empeoran.length ? `Empeorando vs informe previo: ${esc(empeoran.join(' · '))}. ` : ''}IEEE pide comparar con los ensayos anteriores; NETA lo pide en resistencia de devanados, SFRA, DRM y DFR.</p>`
     : '';
   const leyenda = '<p class="muted small" style="margin:6px 0 0">Acción: '
     + '<span class="badge b-g">Preventiva</span> rutina · '
@@ -501,7 +464,9 @@ function diagnosticoUnidadHtml(docs) {
 // narrativa cacheada se invalida (la clave cambia) y se vuelve a ofrecer.
 function narrativaKey(informes) {
   const u = state.unidadActiva || {};
-  return `${u.id || u.serie || '-'}#${(informes || []).length}`;
+  // Los bloques llegan después que los informes: lo narrado sin ellos no sirve de caché.
+  const conBloques = (informes || []).filter((i) => i && i.medido).length;
+  return `${u.id || u.serie || '-'}#${(informes || []).length}#${conBloques}`;
 }
 
 // Convierte la narrativa (markdown breve de la IA) a HTML SEGURO: escapa todo,
@@ -529,7 +494,7 @@ function narrativaToHtml(texto) {
 // Sección de la narrativa: botón on-demand + contenedor. Solo se ofrece si hay
 // tendencia real (>=2 puntos en alguna métrica); con un solo informe no aplica.
 function narrativaSectionHtml(informes) {
-  if (!resumenTendenciaParaIA(informes).length) return '';
+  if (!resumenTendenciaParaIA(informes, baseTendencia(informes)).length) return '';
   return '<section class="pe-narrativa" id="narrativa-sec">'
     + '<div class="pe-narrativa-head">'
     + '<h4>Narrativa de tendencia <span class="norm">lectura por IA</span></h4>'
@@ -544,35 +509,59 @@ function narrativaSectionHtml(informes) {
 function pintarNarrativaCache(informes) {
   const cont = $('narrativa-cont');
   if (!cont) return;
-  const cache = state.narrativaCache.get(narrativaKey(informes));
+  const key = narrativaKey(informes);
+  const cache = state.narrativaCache.get(key);
   if (cache) cont.innerHTML = narrativaToHtml(cache);
+  else if (state.narrativaEnCurso.has(key)) marcarNarrativaEnCurso();
+  else if (isReady() && (informes || []).some((i) => i && i.id && !i._seed && !state.bloquesCache.has(i.id))) {
+    // Sin las mediciones completas la IA narraría datos a medias, y la clave cambiaría
+    // en mitad de la llamada.
+    const btn = $('btn-narrar');
+    if (btn) btn.disabled = true;
+    cont.innerHTML = '<p class="muted small">Cargando las mediciones…</p>';
+  }
+}
+
+// La pestaña se vuelve a pintar mientras la IA responde (llegan los bloques, entra otro
+// informe): el botón y el recuadro se buscan de nuevo cada vez, nunca se guardan.
+function marcarNarrativaEnCurso() {
+  const btn = $('btn-narrar'), cont = $('narrativa-cont');
+  if (btn) btn.disabled = true;
+  if (cont) cont.innerHTML = '<p class="muted small">Generando narrativa con IA…</p>';
 }
 
 async function onGenerarNarrativa() {
   const btn = $('btn-narrar');
   const cont = $('narrativa-cont');
-  if (!btn || !cont) return;
   const informes = state.informes || [];
   const key = narrativaKey(informes);
+  if (!btn || !cont || state.narrativaEnCurso.has(key)) return;
   const cacheado = state.narrativaCache.get(key);
   if (cacheado) { cont.innerHTML = narrativaToHtml(cacheado); return; }
-  const metricas = resumenTendenciaParaIA(informes);
+  const metricas = resumenTendenciaParaIA(informes, baseTendencia(informes));
   if (!metricas.length) {
     cont.innerHTML = '<p class="muted small">No hay tendencia suficiente para narrar (se requieren 2+ informes).</p>';
     return;
   }
-  btn.disabled = true;
-  cont.innerHTML = '<p class="muted small">Generando narrativa con IA…</p>';
+  state.narrativaEnCurso.add(key);
+  marcarNarrativaEnCurso();
+  // Solo se escribe si en pantalla sigue la unidad que se narró.
+  const escribir = (html) => {
+    const c = $('narrativa-cont');
+    if (c && narrativaKey(state.informes) === key) c.innerHTML = html;
+  };
   try {
     const u = state.unidadActiva || {};
     const res = await narrarTendencia({ serie: u.serie || u.id, metricas });
     state.narrativaCache.set(key, res.narrativa);
-    cont.innerHTML = narrativaToHtml(res.narrativa);
+    escribir(narrativaToHtml(res.narrativa));
   } catch (err) {
     console.warn('[pruebas-electricas] narrarTendencia', err);
-    cont.innerHTML = `<p class="muted small">No se pudo generar la narrativa: ${esc(err && err.message || 'error')}.</p>`;
+    escribir(`<p class="muted small">No se pudo generar la narrativa: ${esc(err && err.message || 'error')}.</p>`);
   } finally {
-    btn.disabled = false;
+    state.narrativaEnCurso.delete(key);
+    const b = $('btn-narrar');
+    if (b && narrativaKey(state.informes) === key) b.disabled = false;
     if (window.lucide && window.lucide.createIcons) window.lucide.createIcons();
   }
 }
@@ -594,7 +583,7 @@ const COLORES_ANO = ['#1d4ed8', '#0d9488', '#dc2626', '#7c3aed', '#ea580c', '#08
 /**
  * Abre la ficha normativa de una prueba en un panel legible.
  *
- * El repositorio trae DIEZ fichas curadas (`docs/pruebas/*.json`) con qué mide
+ * El repositorio trae una ficha curada por prueba (`docs/pruebas/*.json`) con qué mide
  * cada ensayo, contra qué normas y con qué umbrales. Solo dos tenían botón; las
  * otras ocho estaban publicadas y sin forma de abrirlas. Se MUESTRAN, no solo
  * se descargan: el criterio se consulta al lado del veredicto (ADR-067).
@@ -684,13 +673,19 @@ function descargarFichaPrueba(fichaId, nombre) {
 function montarMultiAno() {
   const cont = $('pe-consolidado');
   if (!cont) return;
-  const docs = (state.informes || []).filter((i) => i && i.id && !i._seed)
-    .slice().sort((a, b) => (a.ano || 0) - (b.ano || 0));
+  // El apartado "Nomenclatura y secciones de aislamiento" (#nomencl) se reubica
+  // DENTRO del segmento tan δ ("Factor de potencia a los devanados", ADR-049). Si en
+  // un render previo quedó dentro de `cont`, rescátalo a su contenedor estable ANTES
+  // de cualquier innerHTML para no destruirlo; luego se re-inserta en el panel tan δ.
+  const nomNode = document.getElementById('nomencl');
+  const scopeHome = document.getElementById('tablero-scope');
+  if (nomNode && scopeHome && cont.contains(nomNode)) scopeHome.appendChild(nomNode);
+  const docs = ordenarInformes((state.informes || []).filter((i) => i && i.id && !i._seed));
   const items = docs.map((inf) => {
     const d = state.bloquesCache.get(inf.id);
     // `config` (estrella/delta del grupo de conexión) → desambigua dos informes
     // del MISMO día (trafo móvil doble config, ADR-014/028).
-    return { ano: inf.ano, fecha: inf.fecha, id: inf.id, config: configInforme(inf), bloques: (d && d.bloques) || [] };
+    return { ano: inf.ano, fecha: inf.fecha, id: inf.id, config: configInforme(inf), ...opcionesNorma(kvsDeInforme(inf)), equipoNuevo: esEquipoNuevo(inf), bloques: (d && d.bloques) || [] };
   }).filter((it) => it.bloques.length);
   // El FACTOR DE POTENCIA / tan δ de devanados se CONDENSA en su propio panel
   // (tendencia año tras año + filtros año/grupo/tensión/devanado) — ADR-029, a
@@ -699,18 +694,18 @@ function montarMultiAno() {
   const esTand = (b) => { const f = familiaMA(b); return !!f && f.key === 'tand'; }; // reconoce tan/FP/factor de potencia (no solo "tan")
   const tandItems = docs.map((inf) => {
     const d = state.bloquesCache.get(inf.id);
-    const t = ((d && d.bloques) || []).find(esTand);
-    return t ? { id: inf.id, label: etiquetaFecha(inf.fecha, inf.ano), ano: inf.ano, config: configInforme(inf), bloque: t } : null;
+    const t = unirTand(((d && d.bloques) || []).filter(esTand)); // puede traer varios bloques
+    return t ? { id: inf.id, label: etiquetaFecha(inf.fecha, inf.ano), ano: inf.ano, config: configInforme(inf), kvAT: kvsDeInforme(inf)[0] ?? null, bloque: t } : null;
   }).filter(Boolean);
   // La CORRIENTE DE EXCITACIÓN se condensa en su propio panel (espejo del tan δ;
-  // discrimina por NIVEL DE TENSIÓN + patrón 2+1 + W de pérdidas — ADR-041). Ya
+  // discrimina por NIVEL DE TENSIÓN + patrón de fases + W de pérdidas — ADR-041). Ya
   // está EXCLUIDA del overlay genérico vía `excluidaDelOverlay`; aquí cada informe
   // aporta TODOS sus bloques de excitación (puede traer varios niveles).
   const esExc = (b) => { const f = familiaMA(b); return !!f && f.key === 'excitacion'; };
   const excItems = docs.map((inf) => {
     const d = state.bloquesCache.get(inf.id);
     const excs = ((d && d.bloques) || []).filter(esExc).map((b) => ({ titulo: b.titulo, bloque: b }));
-    return excs.length ? { id: inf.id, label: etiquetaFecha(inf.fecha, inf.ano), ano: inf.ano, config: configInforme(inf), excs } : null;
+    return excs.length ? { id: inf.id, label: etiquetaFecha(inf.fecha, inf.ano), ano: inf.ano, config: configInforme(inf), kvs: kvsDeInforme(inf), excs } : null;
   }).filter(Boolean);
   const bloques = bloquesMultiAno(items).filter((b) => !excluidaDelOverlay(b.prueba));
   // Panel "Valores por prueba" (ADR-044/045): acordeón por nivel + diagnóstico/
@@ -728,13 +723,6 @@ function montarMultiAno() {
     cont.innerHTML = '<p class="muted small">Aún no hay gráficas extraídas para superponer. Abre/sube informes con análisis IA.</p>';
     return;
   }
-  // El apartado "Nomenclatura y secciones de aislamiento" (#nomencl) se reubica
-  // DENTRO del segmento tan δ ("Factor de potencia a los devanados", ADR-049). Si en
-  // un render previo quedó dentro de `cont`, rescátalo a su contenedor estable ANTES
-  // de limpiar (innerHTML='') para no destruirlo; luego se re-inserta en el panel tan δ.
-  const nomNode = document.getElementById('nomencl');
-  const scopeHome = document.getElementById('tablero-scope');
-  if (nomNode && scopeHome && cont.contains(nomNode)) scopeHome.appendChild(nomNode);
   cont.innerHTML = '';
   // SEGMENTO "Factor de Potencia / Tan δ — devanados" (espejo del de excitación,
   // ADR-048): unifica en UNA tarjeta el conjunto completo en el orden actual →
@@ -747,7 +735,7 @@ function montarMultiAno() {
     const seg = document.createElement('section'); seg.className = 'pe-seg'; seg.id = 'seg-tand';
     const head = document.createElement('div'); head.className = 'pe-seg-head';
     head.innerHTML = '<span class="pe-seg-ico">tanδ</span><div><div class="pe-seg-tl">Factor de Potencia / Tan δ — devanados</div>'
-      + '<div class="pe-seg-sub">aislamiento por sección · NETA 100.3 ≤ 0.5% / IEEE 62 ≤ 1%</div></div>';
+      + '<div class="pe-seg-sub">aislamiento por sección · NETA e IEEE: ≤ 0.5% · IEEE: 1.0% es el límite de servicio</div></div>';
     const acts = document.createElement('div'); acts.className = 'pe-seg-actions';
     const btnJson = document.createElement('button'); btnJson.type = 'button'; btnJson.className = 'pe-seg-json';
     btnJson.textContent = '⬇ JSON de esta prueba';
@@ -782,7 +770,7 @@ function montarMultiAno() {
     const seg = document.createElement('section'); seg.className = 'pe-seg'; seg.id = 'seg-excitacion';
     const head = document.createElement('div'); head.className = 'pe-seg-head';
     head.innerHTML = '<span class="pe-seg-ico">Iexc</span><div><div class="pe-seg-tl">Corriente de excitación</div>'
-      + '<div class="pe-seg-sub">patrón 2+1 · NETA §7.2.2.D.6 / IEEE Std 62 · por nivel de tensión</div></div>';
+      + '<div class="pe-seg-sub">por nivel de tensión · NETA: patrón de fases · IEEE: externas ≤ 10%</div></div>';
     const acts = document.createElement('div'); acts.className = 'pe-seg-actions';
     const btnJson = document.createElement('button'); btnJson.type = 'button'; btnJson.className = 'pe-seg-json';
     btnJson.textContent = '⬇ JSON de esta prueba';
@@ -933,8 +921,37 @@ function montarMultiAno() {
   pintarTodo();
 }
 
+// Lo que la calificación necesita y solo está en los bloques del informe: el FP y la
+// capacitancia de cada buje frente a SU placa, el índice de polarización y lo que el
+// informe trae medido sin campo canónico (núcleo, reactancia, bobinas de la relación).
+// Se deriva EN MEMORIA cada vez (no escribe en Firestore), así un informe guardado hace
+// meses se califica con el mismo criterio que uno nuevo (99 §285).
+function completarDeBloques(informes) {
+  for (const inf of informes || []) {
+    const d = inf && state.bloquesCache.get(inf.id);
+    if (!d || !d.bloques || !d.bloques.length) continue;
+    const { medido, bushing, ip_min } = completarInforme(inf, d.bloques);
+    Object.assign(inf, { medido }, bushing ? { bushing } : {}, ip_min != null ? { ip_min } : {});
+  }
+}
+
+// Tendencia (cada métrica contra su norma) + KPI del estado vigente. Determinista
+// desde los campos canónicos (no IA). Se repinta al llegar los bloques.
+function pintarVeredictos() {
+  completarDeBloques(state.informes);
+  renderTendenciaUI(state.informes);
+  const est = estadoVigente(state.informes, opcionesNorma(kvsUnidadActiva()));
+  const ult = informeVigente(state.informes);
+  const kpiEstado = $('kpi-estado');
+  if (kpiEstado) {
+    kpiEstado.textContent = ult ? `${est.etiqueta || '—'}` : '—';
+    kpiEstado.title = ult ? `Informe vigente ${etiquetaFecha(ult.fecha, ult.ano)}` : '';
+  }
+}
+
 function renderInformesUI(informes) {
   state.informes = informes || [];
+  completarDeBloques(state.informes);
   const u = state.unidadActiva || {};
 
   // Scorecard: arranca con la matriz canónica (multi-año) como base/fallback;
@@ -942,11 +959,7 @@ function renderInformesUI(informes) {
   // con el scorecard derivado de la lectura IA (fuente de verdad, sin los
   // errores de mapeo rígido — ADR-007 / rediseño). Las secciones de detalle
   // rígidas se retiraron: el cuerpo del informe son los bloques.
-  renderMatriz($('matrix'), state.informes, { minNeta: minNetaGohm(kvUnidadActiva()) });
-
-  // Tendencia temporal (multi-informe): evolución de la métrica clave de cada
-  // prueba vs su umbral. Determinista desde los campos canónicos (no IA).
-  renderTendenciaUI(state.informes);
+  renderMatriz($('matrix'), state.informes, opcionesNorma(kvsUnidadActiva()));
 
   // Historial + KPI de conteo
   renderInformes($('reportlist'), state.informes, {
@@ -955,16 +968,7 @@ function renderInformesUI(informes) {
     canDelete: isReady() && esAdmin()
   });
 
-  // KPI estado vigente (NETA-aware: aislamiento por clase de tensión)
-  const est = estadoVigente(state.informes, { minNeta: minNetaGohm(kvUnidadActiva()) });
-  const docs = state.informes.slice().sort((a, b) => (a.ano || 0) - (b.ano || 0));
-  const ult = docs[docs.length - 1];
-  const kpiEstado = $('kpi-estado');
-  if (kpiEstado) {
-    const txt = ult ? `${est.etiqueta || '—'}` : '—';
-    kpiEstado.textContent = txt;
-    kpiEstado.title = ult ? `Informe vigente ${ult.ano}` : '';
-  }
+  pintarVeredictos();
 
   // Análisis detallado (bloques flexibles, ADR-006): carga perezosa async,
   // no bloquea el render normativo de arriba.
@@ -1029,6 +1033,7 @@ async function montarBloques(unidadId, informes) {
   const reales = (informes || []).filter((i) => i && i.id && !i._seed);
   if (!isReady() || !unidadId || !reales.length) {
     cont.innerHTML = '<p class="muted small">Sin análisis detallado para esta unidad.</p>';
+    montarMultiAno(); // que no queden en pantalla las gráficas de la unidad anterior
     return;
   }
   await Promise.all(reales.map(async (inf) => {
@@ -1044,8 +1049,10 @@ async function montarBloques(unidadId, informes) {
   // La unidad pudo cambiar mientras cargaba: aborta si ya no es la activa.
   const act = state.unidadActiva && (state.unidadActiva.id || state.unidadActiva.serie);
   if (act !== unidadId) return;
+  completarDeBloques(reales);
+  pintarVeredictos();
   const admin = esAdmin();
-  const ordenados = reales.slice().sort((a, b) => (b.ano || 0) - (a.ano || 0)); // vigente primero
+  const ordenados = ordenarInformes(reales).reverse(); // el más reciente primero
   // Informes mostrables (con diagnóstico; admin ve también los sin gráficas, para
   // inspeccionar el crudo). El director NO quiere TODOS apilados verticalmente: se
   // muestra UNO a la vez (defecto = vigente) con su detalle COMPLETO — gráficas +
@@ -1061,7 +1068,7 @@ async function montarBloques(unidadId, informes) {
   } else {
     // Etiquetas con desambiguación estrella/delta del mismo día (ADR-028).
     const etq = etiquetasInformes(mostrables);
-    let selId = mostrables[0].id; // vigente por defecto
+    let selId = informeVigente(mostrables).id; // el vigente por defecto
     const selBar = document.createElement('div');
     selBar.className = 'pe-fase-chips';
     selBar.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:0 0 12px';
@@ -1074,6 +1081,11 @@ async function montarBloques(unidadId, informes) {
       const data = state.bloquesCache.get(inf.id);
       const enc = encabezadoInforme(inf);
       if (enc) detalle.appendChild(enc);
+      const mano = FAMILIAS_SCORE.filter((f) => corregidaAMano(inf, f.key)).map((f) => f.label);
+      if (mano.length) {
+        detalle.appendChild(Object.assign(document.createElement('p'), { className: 'muted small', textContent:
+          `Corregido a mano en este informe: ${mano.join(' · ')}. El resultado y la tendencia usan el dato corregido; estas gráficas y tablas muestran lo que se leyó del PDF.` }));
+      }
       const grupo = document.createElement('div');
       grupo.className = 'pe-bloque-grupo';
       grupo.setAttribute('data-bloque-ano', inf.ano != null ? String(inf.ano) : '');
@@ -1086,7 +1098,7 @@ async function montarBloques(unidadId, informes) {
         // duplicarlo (ADR-036, corrige el sobre-retiro de ADR-035). El resto de bloques
         // del informe (bujes, relación, resistencia, aislamiento…) se conservan.
         const esTand = (b) => { const f = familiaMA(b); return !!f && f.key === 'tand'; };
-        const datos = conCriterios(data, kvDeInforme(inf));
+        const datos = criteriosDe(data, inf);
         const sinTand = { ...datos, bloques: (datos.bloques || []).filter((b) => !esTand(b)) };
         if (sinTand.bloques.length) {
           const box = document.createElement('div');
@@ -1131,16 +1143,13 @@ async function montarBloques(unidadId, informes) {
   // errores del mapeo rígido). Con VARIOS → se conserva la matriz canónica
   // multi-año (columnas por año = evolución, Etapa 3) ya renderizada en
   // renderInformesUI; no se sobreescribe.
-  const vigente = ordenados.find((inf) => {
-    const d = state.bloquesCache.get(inf.id);
-    return d && d.bloques && d.bloques.length;
-  });
+  // El mismo informe vigente del KPI y de la tendencia, aunque se haya digitado a mano.
+  const vigente = informeVigente(ordenados);
   if (vigente) {
     // Scorecard del informe VIGENTE SIEMPRE arriba (aunque haya varios informes):
     // discrimina cada prueba — incluido el FP de bujes (C1) aparte del FP del
     // transformador. La evolución multi-año vive en la pestaña Tendencia.
-    // Enriquecido (no crudo) → refleja la recalificación normativa (NETA por clase).
-    renderScorecard($('matrix'), conCriterios(state.bloquesCache.get(vigente.id), kvDeInforme(vigente)), vigente);
+    renderScorecard($('matrix'), state.bloquesCache.get(vigente.id), vigente);
   }
 }
 
@@ -1178,103 +1187,71 @@ function encabezadoInforme(inf) {
 // El veredicto SIEMPRE sale de los valores medidos contra el criterio normativo
 // (dominio), NUNCA de la calificación textual del laboratorio/IA. Solo se
 // muestran las pruebas REALMENTE presentes (sin "OK" fantasma).
-//   · canónicas (tand/excitacion/relacion/resistencia/aislamiento/drm): vía
-//     `calificarPrueba` sobre las mediciones (aislamiento = NETA por clase).
-//   · bujes (C1): derivado del peor tan δ medido del bloque vs el límite norma.
+// Cada fila enseña lo que pide NETA y lo que pide IEEE por separado, con SU veredicto,
+// y al final el resultado (el más estricto). Los criterios y las páginas salen del
+// catálogo multi-norma; aquí solo está el rótulo de cada prueba (99 §285).
 const FAMILIAS_SCORE = [
-  { key: 'tand',        blockKeys: ['tand', 'tan_delta'],               label: 'Tan δ / FP · aislamiento del transformador', criterio: 'FP ≤ 1% (IEEE 62)', ficha: '01-factor-potencia-aislamiento' },
-  { key: 'bushing',     blockKeys: ['bushing', 'bushing_capacitancia'], label: 'Factor de potencia de bujes (C1)',           criterio: 'tan δ ≤ 1% (IEEE 62 / C57.19.100)', ficha: '02-factor-potencia-bujes' },
-  { key: 'excitacion',  blockKeys: ['excitacion'],                      label: 'Corriente de excitación',        criterio: 'Δ fases ≤ 10% (IEEE C57.152)', ficha: '03-corriente-excitacion' },
-  { key: 'relacion',    blockKeys: ['relacion'],                        label: 'Relación de transformación',     criterio: '±0.5% vs placa (IEEE C57.152 §7.2.10 / NETA 7.2.2)', ficha: '04-relacion-transformacion' },
-  { key: 'resistencia', blockKeys: ['resistencia'],                     label: 'Resistencia de devanados',       criterio: 'Δ fases ≤ 2% (NETA ATS §7.2.2.D.8)', ficha: '05-resistencia-devanados' },
-  { key: 'aislamiento', blockKeys: ['aislamiento'],                     label: 'Resistencia de aislamiento (CC)', criterio: '≥ mínimo NETA por clase', ficha: '06-resistencia-aislamiento' },
-  { key: 'collar',      blockKeys: ['collar'],                          label: 'Collar caliente / pérdidas en bujes', criterio: '< 100 mW', ficha: '07-collar-caliente' },
-  { key: 'drm',         blockKeys: ['drm', 'oltc'],                     label: 'DRM · conmutador (OLTC)',        criterio: '40–70 ms', ficha: '08-drm-conmutador' },
+  { key: 'tand', label: 'Tan δ / FP · aislamiento del transformador',  ficha: '01-factor-potencia-aislamiento' },
+  { key: 'bushing', label: 'Factor de potencia de bujes (C1)',  ficha: '02-factor-potencia-bujes' },
+  { key: 'excitacion', label: 'Corriente de excitación',  ficha: '03-corriente-excitacion' },
+  { key: 'relacion', label: 'Relación de transformación',  ficha: '04-relacion-transformacion' },
+  { key: 'resistencia', label: 'Resistencia de devanados',  ficha: '05-resistencia-devanados' },
+  { key: 'aislamiento', label: 'Resistencia de aislamiento (CC)',  ficha: '06-resistencia-aislamiento' },
+  { key: 'nucleo', label: 'Aislamiento del núcleo',  ficha: '11-aislamiento-nucleo' },
+  { key: 'reactancia', label: 'Reactancia de dispersión',  ficha: '12-reactancia-dispersion' },
+  { key: 'collar', label: 'Collar caliente / pérdidas en bujes',  ficha: '07-collar-caliente' },
+  { key: 'drm', label: 'DRM · conmutador (OLTC)',  ficha: '08-drm-conmutador' },
   // SFRA y DFR: pruebas que SIEMPRE se listan (aunque no se hayan hecho), a pedido
-  // del director. Su criterio es COMPARATIVO (no hay pasa/no-pasa numérico): SFRA
-  // compara huellas por banda; DFR mide % de humedad del papel. Sin motor canónico
-  // → si el informe trae el bloque, "realizada · comparar vs huella"; si no, "No realizada".
-  { key: 'sfra',        blockKeys: ['sfra'],                            label: 'SFRA · respuesta en frecuencia', criterio: 'Comparación por bandas vs huella (DL/T 911 · IEEE C57.149 · IEC 60076-18)', ficha: '09-sfra-respuesta-frecuencia' },
-  { key: 'dfr',         blockKeys: ['dfr'],                             label: 'DFR · espectroscopía dieléctrica', criterio: 'Humedad del papel < 2% (CIGRE TB 349/414 · IEEE C57.161)', ficha: '10-dfr-espectroscopia-dielectrica' }
+  // del director. Ni NETA ni IEEE les ponen un número que las apruebe: si el informe
+  // trae el bloque, "Realizada · comparar…"; si no, "No realizada".
+  { key: 'sfra', label: 'SFRA · respuesta en frecuencia',  ficha: '09-sfra-respuesta-frecuencia' },
+  { key: 'dfr', label: 'DFR · espectroscopía dieléctrica',  ficha: '10-dfr-espectroscopia-dielectrica' }
 ];
 
-// Veredicto NORMATIVO del bloque de bujes: peor tan δ medido vs el límite (mismo
-// criterio que tan δ del transformador, IEEE 62). No usa el texto de la IA.
-function estadoBushing(bloques) {
-  const ys = bloques.filter((b) => b && /bushing/.test(b.prueba || ''))
-    .flatMap((b) => (b.series || []).flatMap((s) => (s.puntos || []).map((p) => p.y)))
-    .filter((v) => typeof v === 'number');
-  if (!ys.length) return null;
-  const max = Math.max(...ys);
-  // TODO-15a: ΔC1 vs placa (criterio PRIMARIO NETA ±5%) entra al veredicto
-  // del scorecard — >5% investiga aunque el FP esté verde. |Δ| absoluto →
-  // nunca rojo automático (la condena exige dirección/tendencia).
-  const d = derivarBushing(bloques);
-  const dc1 = d && d.dc1_max_pct;
-  let estado = calificarTanDelta(max);
-  let texto = `${max.toFixed(2)}%`;
-  if (dc1 != null && dc1 > 5) {
-    if (estado.nivel < ESTADOS.NARANJA.nivel) estado = ESTADOS.NARANJA;
-    texto += ` · ΔC1 ${dc1.toFixed(1)}%`;
-  }
-  return { estado, texto };
-}
+// Prueba cuyo dato corrigió una persona en «Editar datos».
+const corregidaAMano = (inf, key) => Array.isArray(inf && inf.editados) && inf.editados.includes(key);
+
+// Pruebas que se comparan, sin número que las apruebe ni en NETA ni en IEEE.
+const COMPARA_CON = { sfra: 'comparar con la huella de referencia', dfr: 'comparar con el ensayo anterior', drm: 'comparar con el ensayo anterior' };
 
 function renderScorecard(cont, data, inf) {
   if (!cont) return;
   const bloques = (data && data.bloques) || [];
-  if (!bloques.length) return; // sin bloques: conserva el fallback canónico
-  const kv = kvDeInforme(inf); // clase del PROPIO informe (config móvil)
-  const minNeta = minNetaGohm(kv);
+  const opts = opcionesNorma(kvsDeInforme(inf)); // tensiones del PROPIO informe (config móvil)
+  const presentes = new Set(bloques.map((b) => familiaPrueba(b)));
   // SIEMPRE se listan TODAS las pruebas, cada una en su fila INDEPENDIENTE — el FP
   // de bujes (C1) separado del FP del transformador. Una prueba sin dato medido
   // NO se oculta ni se fusiona: se marca "No realizada" (su ausencia es señal,
   // independiente de si se hizo o no ese año). (Decisión del director; no tocar.)
+  const nota = (key) => (corregidaAMano(inf, key) ? ' · dato corregido a mano' : '');
   const filas = FAMILIAS_SCORE.map((fam) => {
-    const r = (fam.key === 'bushing')
-      ? estadoBushing(bloques)
-      : calificarPrueba(fam.key, inf, { minNeta });
-    const criterio = (fam.key === 'aislamiento' && minNeta != null)
-      // TODO-04/ADR-053: el mínimo POR CLASE no está en NETA Tabla 100.5
-      // (esa tabla solo da el piso 5 GΩ >5 kV) — es criterio interno ⚠️
-      // pendiente de confirmar contra MO.00418 Ed.02.
-      ? `≥ ${minNeta} GΩ · por clase ${kv} kV (interno ⚠️ · piso NETA 100.5: 5 GΩ)`
-      : fam.criterio;
-    if (r && r.estado && r.estado !== ESTADOS.NEUTRAL) {
-      return { label: fam.label, criterio, estado: r.estado, texto: r.texto, ficha: fam.ficha };
+    const r = calificarPrueba(fam.key, inf, opts);
+    const fila = { ...fam, cuerpos: r.cuerpos };
+    if (r.estado.nivel >= 0) return { ...fila, estado: r.estado, texto: r.texto, nota: nota(fam.key), medida: true };
+    // Sin veredicto de norma: se distingue «se hizo, y se compara» de «no se hizo».
+    if (r.estado === ESTADOS.COMPARATIVO || presentes.has(fam.key)) {
+      const dato = r.estado === ESTADOS.COMPARATIVO ? `${r.texto} · ` : '';
+      const cierre = COMPARA_CON[fam.key] || 'el informe no trae el dato que la norma califica';
+      return { ...fila, estado: ESTADOS.COMPARATIVO, texto: `Realizada · ${dato}${cierre}`, nota: nota(fam.key) };
     }
-    // Sin veredicto canónico. Pruebas COMPARATIVAS (SFRA/DFR: sin pasa/no-pasa
-    // numérico): si el informe TRAE el bloque, se marca "realizada · comparar vs
-    // huella" (ámbar = requiere interpretación vs baseline, conforme a la norma);
-    // si no, "No realizada" — la fila SIEMPRE aparece con su criterio (director).
-    const presente = (fam.blockKeys || [fam.key]).some((bk) =>
-      bloques.some((b) => new RegExp('\\b' + bk, 'i').test(String(b.prueba || ''))));
-    if (presente && (fam.key === 'sfra' || fam.key === 'dfr')) {
-      return { label: fam.label, criterio, estado: ESTADOS.AMBAR, texto: 'realizada · comparar vs huella', ficha: fam.ficha };
-    }
-    return { label: fam.label, criterio, estado: ESTADOS.NEUTRAL, texto: 'No realizada', ficha: fam.ficha };
+    return { ...fila, estado: ESTADOS.NEUTRAL, texto: 'No realizada' };
   });
   const cap = inf
-    ? `Informe ${inf.ano || 's/a'} · calificación DERIVADA de los valores medidos contra los criterios normativos — independiente de la calificación del laboratorio. Las pruebas no realizadas se listan igual.`
+    ? `Informe ${inf.ano || 's/a'} · cada valor medido se compara por separado con NETA e IEEE; el resultado es el más estricto. No depende de la calificación del laboratorio. Las pruebas no realizadas se listan igual.`
     : 'Calificación derivada de las normas.';
   const body = filas.map((f) => {
-    const esNd = f.estado === ESTADOS.NEUTRAL;
-    const contenido = esNd
+    const contenido = (f.estado.nivel < 0
       ? esc(f.texto)
-      : `${esc(f.estado.etiqueta)}${(f.texto && f.texto !== 'OK') ? ` · ${esc(f.texto)}` : ''}`;
-    // Botón a la ficha normativa de la prueba. El repo trae DIEZ fichas
-    // curadas (`docs/pruebas/*.json`) con qué mide cada ensayo, sus normas y
-    // sus límites, y solo DOS estaban enlazadas: las ocho restantes estaban
-    // publicadas y no había forma de abrirlas desde ninguna pantalla (ADR-067).
-    const btnFicha = f.ficha
-      ? `<button type="button" class="pe-ficha-btn" data-ficha="${esc(f.ficha)}" `
-        + `title="Ver el criterio normativo de esta prueba">criterio</button>`
-      : '';
-    return `<tr><td class="cfg">${esc(f.label)}</td>` +
-      `<td><span class="cellbox ${f.estado.clase}"><span class="dot ${f.estado.dot}"></span>${contenido}</span></td>` +
-      `<td class="muted small">${esc(f.criterio)} ${btnFicha}</td></tr>`;
+      : `${esc(f.estado.etiqueta)}${(f.texto && f.texto !== 'OK') ? ` · ${esc(f.texto)}` : ''}`) + esc(f.nota || '');
+    // Botón a la ficha normativa de la prueba (`docs/pruebas/*.json`, ADR-067).
+    const btnFicha = `<button type="button" class="pe-ficha-btn" data-ficha="${esc(f.ficha)}" `
+      + 'title="Ver el criterio normativo de esta prueba">criterio</button>';
+    return `<tr><td class="cfg">${esc(f.label)} ${btnFicha}</td>`
+      + f.cuerpos.map((c) => `<td class="mn-celda" data-norma="${esc(c.id)}">${celdaCuerpoHtml(c, !!f.medida)}</td>`).join('')
+      + `<td><span class="cellbox ${f.estado.clase}"><span class="dot ${f.estado.dot}"></span>${contenido}</span></td></tr>`;
   }).join('');
-  cont.innerHTML = `<table><thead><tr><th>Prueba</th><th>Calificación normativa</th><th>Criterio · norma</th></tr></thead><tbody>${body}</tbody></table>` +
+  const ths = ORDEN_CUERPOS.map((id) => `<th>${esc(CUERPOS[id].nombre)}<br><span class="mn-alc">${esc(CUERPOS[id].alcance)}</span></th>`).join('');
+  cont.innerHTML = `<table class="mn-score"><thead><tr><th>Prueba</th>${ths}<th>Resultado</th></tr></thead><tbody>${body}</tbody></table>` +
     `<p class="muted small" style="margin-top:8px">${esc(cap)}</p>`;
 }
 
@@ -1325,6 +1302,7 @@ function escucharInformes(unidadId) {
 function seleccionarUnidad(u) {
   state.unidadActiva = u;
   state.bloquesCache.clear(); // cache de bloques es por unidad: invalida al cambiar
+  montarMultiAno();           // y se limpian las gráficas de la unidad anterior
   marcarLibroActivo();
   // Sin libro seleccionado el tablero no muestra datos (solo el estado vacío).
   const scope = $('tablero-scope');
@@ -1474,24 +1452,17 @@ function sincronizarSeleccion() {
   seleccionarUnidad(actual || null);
 }
 
-// Llena la tabla "Criterios de calificación" (Ensayo|Fórmula|Criterio|Norma)
-// desde el dominio normativo (CRITERIOS_NORMA) — fuente única, no HTML estático.
+// Llena la tabla "Criterios de calificación" (Ensayo | Fórmula | NETA | IEEE) desde
+// el dominio normativo — fuente única, no HTML estático.
 function renderCriteriosNorma() {
   const tb = $('criterios-norma-tbody');
   if (!tb) return;
-  const LABELS = {
-    tand: 'Tangente δ / FP', bushing: 'Factor de potencia de bujes (C1)',
-    excitacion: 'Corriente de excitación', relacion: 'Relación de transformación',
-    resistencia: 'Resistencia de devanados', aislamiento: 'Resistencia de aislamiento',
-    collar: 'Collar caliente', drm: 'DRM · conmutador (OLTC)'
-  };
-  const orden = ['tand', 'bushing', 'excitacion', 'relacion', 'resistencia', 'aislamiento', 'collar', 'drm'];
-  const filas = orden.filter((k) => CRITERIOS_NORMA[k]).map((k) => {
-    const c = CRITERIOS_NORMA[k];
-    return `<tr><td>${esc(LABELS[k] || k)}</td><td class="muted small">${esc(c.formula || '—')}</td>`
-      + `<td>${esc(c.umbral || '—')}</td><td class="muted small">${esc(c.norma || '—')}</td></tr>`;
+  tb.innerHTML = FAMILIAS_SCORE.map((fam) => {
+    const c = CRITERIOS_NORMA[fam.key];
+    const cuerpos = segmentarPorCuerpo(evaluarMultiNorma(fam.key, null));
+    return `<tr><td>${esc(fam.label)}</td><td class="muted small">${esc((c && c.formula) || '—')}</td>`
+      + cuerpos.map((n) => `<td class="mn-celda">${criteriosPorNormaHtml([n], { conVeredicto: false })}</td>`).join('') + '</tr>';
   }).join('');
-  tb.innerHTML = filas || '<tr><td colspan="4" class="muted small">Sin criterios.</td></tr>';
 }
 
 function arrancar() {
@@ -2457,6 +2428,8 @@ async function saveEditor() {
     resistencia,
     aislamiento,
     collar: collarMw == null ? {} : { max_mw: collarMw },
+    // Lo que se corrigió aquí manda sobre lo que leyó la IA (la tarjeta lo dice).
+    editados: pruebasEditadas(inf, modeloDesdeInforme(inf), m),
     pdf: inf.pdf ? { ...inf.pdf, estado: 'procesado' } : undefined
   };
   if (m.drmOn) {

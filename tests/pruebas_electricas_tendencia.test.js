@@ -33,7 +33,9 @@ const INFORMES = [
 describe('bloquesTendencia · agregación temporal por métrica', () => {
   test('un bloque por métrica con datos, ordenado por año', () => {
     const bloques = bloquesTendencia(INFORMES);
-    assert.equal(bloques.length, METRICAS_TENDENCIA.length); // todas tienen datos
+    // Todas menos el núcleo y la reactancia, que estos informes no midieron.
+    assert.equal(bloques.length, METRICAS_TENDENCIA.length - 2);
+    assert.ok(!bloques.some((b) => ['nucleo', 'reactancia'].includes(b.prueba)));
     const tand = bloques.find((b) => b.prueba === 'tand');
     assert.equal(tand.series[0].puntos.length, 2);
     assert.deepEqual(tand.series[0].puntos.map((p) => p.x), [2023, 2025]);

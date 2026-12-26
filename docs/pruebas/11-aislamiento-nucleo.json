@@ -1,0 +1,51 @@
+{
+  "prueba": "nucleo",
+  "nombre": "Aislamiento del núcleo",
+  "orden_scorecard": 7,
+  "diagnostico_motor": "canónico (mínimo de NETA)",
+  "_fuente": {
+    "datos": "assets/js/domain/pruebas_electricas_medicion.js → medirBloques().medido.nucleo",
+    "motor_multinorma": "assets/js/domain/pruebas_electricas_multinorma.js → CRITERIOS_MULTINORMA.nucleo",
+    "scorecard": "assets/js/pruebas-electricas-shell.js → FAMILIAS_SCORE[6]",
+    "skill": "skills/pruebas-electricas/",
+    "_nota": "El código manda: `normas_multinorma` se genera de ese catálogo y una prueba automática vigila que coincidan."
+  },
+  "datos_que_extrae_la_IA": {
+    "_descripcion": "La IA emite el bloque «nucleo» con la resistencia entre el núcleo (y su herraje) y tierra. null si el informe no la trae.",
+    "mohm": "número (menor resistencia medida, MΩ)",
+    "tension_ensayo": "texto (ej. 500 Vdc)"
+  },
+  "criterio_y_umbrales": {
+    "metrica_peor_caso": "La menor resistencia medida del núcleo a tierra",
+    "criterio_scorecard": "NETA: ≥ 500 MΩ a 500 V CC, y comparable con el valor de fábrica — IEEE: En servicio: > 100 MΩ normal · 10–100 indica deterioro · < 10 investigar",
+    "formula": "R núcleo–tierra a 500 V CC, en MΩ (con la puesta a tierra del núcleo desconectada)",
+    "umbral_vigente": {
+      "Desde 500 MΩ, a 500 Vdc": "cumple NETA e IEEE",
+      "Menos de 500 MΩ en un equipo nuevo": "investigar (NETA) · consultar al fabricante (IEEE)",
+      "Entre 100 y 500 MΩ, en servicio": "investigar (NETA, recepción) · normal (IEEE)",
+      "Entre 10 y 100 MΩ": "indica deterioro (IEEE)",
+      "Menos de 10 MΩ": "investigar (IEEE)"
+    },
+    "normas_multinorma": [
+      {
+        "norma": "ANSI/NETA ATS-2025 §7.2.2.D.11 · p. 50",
+        "umbral": "≥ 500 MΩ a 500 V CC, y comparable con el valor de fábrica",
+        "tipo": "califica"
+      },
+      {
+        "norma": "IEEE C57.152-2013 §7.2.6.2 · Tabla 9 · p. 27",
+        "umbral": "En servicio: > 100 MΩ normal · 10–100 indica deterioro · < 10 investigar",
+        "tipo": "califica"
+      }
+    ],
+    "pendiente_de_validar": {
+      "conexion": "Solo se puede medir si la puesta a tierra del núcleo es accesible y se desconecta para el ensayo."
+    }
+  },
+  "notas": [
+    "Es otra prueba: no se mezcla con el aislamiento de los devanados, que se mide en GΩ.",
+    "Un valor muy bajo suele indicar un segundo contacto del núcleo a tierra.",
+    "Prueba independiente: no se fusiona.",
+    "Los criterios se muestran separados: NETA (recepción en campo) e IEEE (diagnóstico en campo). El resultado toma el más estricto."
+  ]
+}

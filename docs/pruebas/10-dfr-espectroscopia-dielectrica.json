@@ -1,16 +1,15 @@
 {
   "prueba": "dfr",
   "nombre": "DFR · Espectroscopía dieléctrica en frecuencia (humedad del papel)",
-  "orden_scorecard": 10,
+  "orden_scorecard": 12,
   "diagnostico_motor": "COMPARATIVO — sin pasa/no-pasa canónico (interpretación de % humedad)",
-
   "_fuente": {
     "datos": "Bloque genérico (sin sanitizer dedicado) — detectado por blockKeys ['dfr'] sobre el bloque de la IA",
-    "scorecard": "assets/js/pruebas-electricas-shell.js → FAMILIAS_SCORE[9]",
+    "scorecard": "assets/js/pruebas-electricas-shell.js → FAMILIAS_SCORE[11]",
     "skill": "skills/pruebas-electricas/dfr-respuesta-dielectrica/",
-    "_nota": "El CÓDIGO manda. DFR NO pasa por sanitizarInforme() de las 8 canónicas; vive como bloque genérico."
+    "_nota": "El código manda: `normas_multinorma` se genera de ese catálogo y una prueba automática vigila que coincidan.",
+    "motor_multinorma": "assets/js/domain/pruebas_electricas_multinorma.js → CRITERIOS_MULTINORMA.dfr"
   },
-
   "datos_que_extrae_la_IA": {
     "_descripcion": "Bloque genérico (cuerpo + tabla). Captura el % de humedad del papel y la conductividad del aceite si el informe los reporta.",
     "bloque": {
@@ -19,32 +18,42 @@
       "tabla": "% humedad del papel · conductividad del aceite · temperatura del ensayo (si vienen)"
     }
   },
-
   "criterio_y_umbrales": {
-    "metrica_peor_caso": "% de humedad del papel (referencia; hoy sin motor auto)",
-    "criterio_scorecard": "Humedad del papel < 2% (CIGRE TB 349/414 · IEEE C57.161)",
-    "umbral_referencia_humedad": {
-      "< 2%": "seco / aceptable",
-      "2–3%": "húmedo (vigilar)",
-      "> 3%": "muy húmedo / riesgo",
-      "_nota": "Banda orientativa CIGRE; depende de T del ensayo."
-    },
+    "metrica_peor_caso": "Humedad estimada del papel, frente al ensayo anterior",
+    "criterio_scorecard": "NETA: Comparar con el ensayo anterior y con los límites publicados de humedad del papel — IEEE: Estima la humedad del papel por modelo; sin límite numérico",
     "estado_en_tablero": {
-      "informe TRAE bloque dfr": "ámbar · 'realizada · comparar vs huella' (interpretación experta)",
-      "informe NO trae bloque": "neutral · 'No realizada' (la fila SIEMPRE aparece)"
+      "el informe trae la prueba": "gris · «Realizada · comparar con el ensayo anterior»",
+      "el informe no la trae": "gris · «No realizada» (la fila siempre aparece)"
     },
     "normas_referencia": [
-      { "norma": "CIGRE TB 349 / 414", "uso": "bandas de humedad del papel vs % y T" },
-      { "norma": "IEEE C57.161", "uso": "guía DFR (FDS) para aislamiento líquido-papel" }
+      {
+        "norma": "CIGRE TB 349 / 414",
+        "uso": "bandas de humedad del papel vs % y T (sin verificar; no se usa para calificar)"
+      },
+      {
+        "norma": "IEEE C57.161",
+        "uso": "guía DFR (FDS) para aislamiento líquido-papel (sin verificar; no se usa para calificar)"
+      }
     ],
     "pendiente_de_validar": {
-      "⚠️_sin_motor": "Por ser comparativa/dependiente de T, hoy NO se califica automáticamente. Construir motor de humedad = decisión del director.",
-      "⚠️_banda_humedad": "Los cortes 2% / 3% son orientativos CIGRE — confirmar con tu edición de norma."
-    }
+      "humedad": "NETA e IEEE C57.152 no dan un porcentaje máximo de humedad: se retiraron los cortes de 2% y 3%."
+    },
+    "normas_multinorma": [
+      {
+        "norma": "ANSI/NETA ATS-2025 §7.2.2.D.13 · p. 51",
+        "umbral": "Comparar con el ensayo anterior y con los límites publicados de humedad del papel",
+        "tipo": "solo compara"
+      },
+      {
+        "norma": "IEEE C57.152-2013 Anexo G · p. 97–100",
+        "umbral": "Estima la humedad del papel por modelo; sin límite numérico",
+        "tipo": "solo compara"
+      }
+    ]
   },
-
   "notas": [
     "La humedad del papel es indicador de ENVEJECIMIENTO del aislamiento sólido — clave para cargabilidad/vida del activo.",
-    "Prueba INDEPENDIENTE — no fusionar."
+    "Prueba INDEPENDIENTE — no fusionar.",
+    "Los criterios se muestran separados: NETA (recepción en campo) e IEEE (diagnóstico en campo). El resultado toma el más estricto."
   ]
 }

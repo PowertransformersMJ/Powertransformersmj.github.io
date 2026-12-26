@@ -2,52 +2,73 @@
   "prueba": "excitacion",
   "nombre": "Corriente de excitación",
   "orden_scorecard": 3,
-  "diagnostico_motor": "canónico (desbalance + patrón 2+1 + tendencia)",
-
+  "diagnostico_motor": "canónico (diferencia entre fases externas + forma del patrón)",
   "_fuente": {
     "datos": "assets/js/domain/pruebas_electricas_schema.js → sanitizarExcitacion()",
     "motor_multinorma": "assets/js/domain/pruebas_electricas_multinorma.js → CRITERIOS_MULTINORMA.excitacion",
     "panel": "assets/js/ui/pruebas/excitacion-panel.js (nivelDe / perdidasDe)",
     "scorecard": "assets/js/pruebas-electricas-shell.js → FAMILIAS_SCORE[2]",
     "skill": "skills/pruebas-electricas/corriente-excitacion/",
-    "_nota": "El CÓDIGO manda. Refrescar esta ficha si cambia el código."
+    "_nota": "El código manda: `normas_multinorma` se genera de ese catálogo y una prueba automática vigila que coincidan."
   },
-
   "datos_que_extrae_la_IA": {
     "_descripcion": "Por fase A/B/C del devanado AT, referida al neutro, con TAP.",
     "devanado": "AT",
     "ref": "ej. 'N (H0)'",
     "tap": "string (ej. '1', '11', '21')",
     "fases": [
-      { "fase": "A", "valor": "número (mA)", "term": "ej. 'H1–H0'", "verificar": "bool" },
-      { "fase": "B", "valor": "número (mA)", "term": "ej. 'H2–H0'", "verificar": false },
-      { "fase": "C", "valor": "número (mA)", "term": "ej. 'H3–H0'", "verificar": false }
+      {
+        "fase": "A",
+        "valor": "número (mA)",
+        "term": "ej. 'H1–H0'",
+        "verificar": "bool"
+      },
+      {
+        "fase": "B",
+        "valor": "número (mA)",
+        "term": "ej. 'H2–H0'",
+        "verificar": false
+      },
+      {
+        "fase": "C",
+        "valor": "número (mA)",
+        "term": "ej. 'H3–H0'",
+        "verificar": false
+      }
     ],
-    "delta_ext_pct": "número (desbalance entre las 2 fases EXTERNAS)",
+    "delta_ext_pct": "número (desbalance entre las 2 fases EXTERNAS, A y C, sobre la mayor)",
     "calif": "normal | revisar | n/d (derivada)",
     "_niveles_panel": "El panel separa por nivel: AT=66/110 kV · MT=34.5 kV · BT=13.8 kV ('10 kV' = tensión de ENSAYO, no nivel)."
   },
-
   "criterio_y_umbrales": {
-    "metrica_peor_caso": "delta_ext_pct",
-    "criterio_scorecard": "Δ fases ≤ 10% (IEEE C57.152)",
-    "formula": "Δ% = (I_lateral_mayor − I_lateral_menor) / I_lateral_menor × 100",
+    "metrica_peor_caso": "La mayor diferencia entre las fases externas (A y C)",
+    "criterio_scorecard": "NETA: Patrón de núcleo de 3 columnas: dos corrientes similares y una menor — IEEE: Núcleo de 3 columnas: investigar si las fases externas difieren más de 10%",
+    "formula": "Δ% = |I fase A − I fase C| / la mayor × 100 (fases externas)",
     "umbral_vigente": {
-      "I < 50 mA": "Δ < 10% → normal",
-      "I ≥ 50 mA": "Δ < 5% → normal",
-      "_codigo": "calificarExcitacion(): limite = I>50mA ? 5 : 10"
+      "Externas ≤ 10% y central menor": "cumple NETA e IEEE",
+      "Externas > 10%": "investigar",
+      "Patrón distinto del típico": "verificar el tipo de núcleo y la conexión del ensayo"
     },
     "normas_multinorma": [
-      { "norma": "ANSI/NETA §7.2.2.D.6", "umbral": "patrón 2+1 (2 laterales ~iguales + central menor)", "tipo": "cualitativo · sin % duro" },
-      { "norma": "IEEE C57.152", "umbral": "vs fábrica/previos/fases (tendencia)", "tipo": "cambio de decenas de % = alarma" }
+      {
+        "norma": "ANSI/NETA ATS-2025 §7.2.2.D.6 · p. 50",
+        "umbral": "Patrón de núcleo de 3 columnas: dos corrientes similares y una menor",
+        "tipo": "califica"
+      },
+      {
+        "norma": "IEEE C57.152-2013 §7.2.11.1.1 · p. 34",
+        "umbral": "Núcleo de 3 columnas: investigar si las fases externas difieren más de 10%",
+        "tipo": "califica"
+      }
     ],
     "pendiente_de_validar": {
-      "⚠️_umbrales_delta": "Cortes 5% / 10% por CONFIRMAR contigo (WIP arco excitación). Editar aquí si tu edición de norma manda otro valor."
+      "nucleo": "El 10% y el patrón de dos altas y una baja son de núcleos de 3 columnas; en acorazados o de 5 columnas cambian."
     }
   },
-
   "notas": [
-    "Patrón 2+1 = FORMA: la central B es la MENOR en estrella Y delta por GEOMETRÍA del núcleo (L-53), no por defecto.",
-    "Prueba INDEPENDIENTE — no fusionar con tan δ."
+    "En 3 columnas la fase central es la menor en estrella y en delta: lo fija el núcleo, no es un defecto.",
+    "Una diferencia menor de 10% también puede venir del núcleo y se investiga (IEEE p. 34).",
+    "Prueba independiente: no se fusiona con tan δ.",
+    "Los criterios se muestran separados: NETA (recepción en campo) e IEEE (diagnóstico en campo). El resultado toma el más estricto."
   ]
 }

@@ -90,11 +90,11 @@ describe('IA → sanitizarInforme · contrato', () => {
   test('tan δ: deriva el semáforo desde el valor (la IA NO califica)', () => {
     const byCode = Object.fromEntries(inf.tand.map((t) => [t.code, t.calif]));
     assert.equal(byCode.CH, 'bueno');
-    assert.equal(byCode.CHL, 'normal');
+    assert.equal(byCode.CHL, 'investigar');
     assert.equal(byCode.CL, 'excesivo');
   });
 
-  test('excitación: Δ=8% con I>50? no (I≈12mA) → límite 10 → normal', () => {
+  test('excitación: Δ=8% ≤ 10% (IEEE p. 34) → normal', () => {
     assert.equal(inf.excitacion.calif, 'normal');
     assert.equal(inf.excitacion.fases.length, 3);
   });

@@ -307,7 +307,7 @@ LAS 7 FAMILIAS DE PRUEBA Y SUS UNIDADES:
    · CT  = BT ↔ tierra        · CHT = AT ↔ BT
    (UST/GST/GSTg son modos de medición; mapea a la sección que corresponda.)
 
-2) CORRIENTE DE EXCITACIÓN (excitation current / corriente de magnetización) — por fase A/B/C del devanado AT, en mA, con TAP. Reporta cada fase y, si está, el desbalance Δ% entre las dos fases mayores (delta_ext_pct).
+2) CORRIENTE DE EXCITACIÓN (excitation current / corriente de magnetización) — por fase A/B/C del devanado AT, en mA, con TAP. Reporta cada fase y, si está, el desbalance Δ% entre las dos fases EXTERNAS A y C, sobre la mayor de las dos (delta_ext_pct): |A − C| / mayor(A, C) × 100. La fase central B no entra en esa cuenta.
 
 3) RELACIÓN DE TRANSFORMACIÓN (TTR / turns ratio / relación) — filas por par de devanados. Cada fila trae 3 fases o un valor global. Reporta la desviación % respecto a la nominal/placa (desviacion_pct) si aparece.
 
@@ -315,7 +315,7 @@ LAS 7 FAMILIAS DE PRUEBA Y SUS UNIDADES:
 
 5) RESISTENCIA DE AISLAMIENTO (insulation resistance / Megger / IR) — por par de devanados o a tierra, en GΩ (convierte MΩ→GΩ: 1000 MΩ = 1 GΩ). asociado = "Tierra"/"MT"/"BT".
 
-6) COLLAR CALIENTE / BUJES (hot collar / bushing power factor) — pérdida en mW. Reporta el máximo (max_mw) y el detalle por buje (etiqueta H0/X1/Y3…, fase, devanado, corriente i_ua en µA, pérdida mw en mW).
+6) COLLAR CALIENTE (hot collar) — SOLO este ensayo: pérdida en mW a 10 kV (si el informe la da en W, multiplica por 1000). Reporta el máximo (max_mw) y el detalle por buje (etiqueta H0/X1/Y3…, fase, devanado, corriente i_ua en µA, pérdida mw en mW). Las pérdidas en W del factor de potencia C1/C2 de los bujes NO van aquí: van en el "extra" del bloque de bujes. Si el informe no trae collar caliente, deja max_mw en null y bujes vacío.
 
 7) DRM / RESISTENCIA DINÁMICA DEL CONMUTADOR (OLTC / dynamic resistance) — identidad del conmutador (fabricante, tipo, serial, posiciones, operaciones, posición nominal, datos eléctricos) y la ventana de tiempos de transición en ms (tiempo_min_ms / tiempo_max_ms) + detalle por transición si está. Si solo hay un rango resumido, deja transiciones vacío.
 
@@ -330,7 +330,7 @@ DETALLE COMPLETO POR FILA — REGLA CRÍTICA: la serie grafica UNA magnitud por 
    · RELACIÓN: Posición TAP · Tensión aplicada MT1 (V) · MT2 (V) · Relación teórica · valor medido Fase A/B/C · %DIF por fase.
    · RESISTENCIA DE DEVANADOS: Posición TAP · Conexión · R.Medida (Ω/mΩ) por fase · R.Referencia corregida a temperatura por fase (incluye también las filas de MT y BT sin tomas si están).
    · TAN δ / FACTOR DE POTENCIA: Sección · Capacitancia (pF) · Tan δ % a cada tensión de prueba (2 kV, 10 kV…) · Modo.
-   · BUJES: Buje · Fase · Cap. placa · Cap. medida · Tan δ placa · Tan δ medida.
+   · BUJES: Buje · Fase · Cap. placa · Cap. medida · Tan δ placa · Tan δ medida. Los datos de PLACA son imprescindibles: NETA e IEEE califican el buje contra SU placa, no contra un número fijo.
    · AISLAMIENTO: Configuración · Tensión · Tiempo · Aislamiento (GΩ) · DAR · (IP si está).
 NO incluyas columna de "Evaluación"/"Calificación"/"OK" (ni en "tabla" ni en "extra"): el VEREDICTO lo deriva el sistema de los VALORES contra cada NORMA (multi-norma) — un "OK" por fila de la IA estaría fuera de criterio. Solo datos medidos crudos. No resumas ni descartes columnas de DATOS. Transcribe los valores tal cual (coma decimal → punto).
 CANAL "extra" POR PUNTO (curvas por TAP — excitación, relación, resistencia) — LA FORMA CORRECTA Y OBLIGATORIA de no perder columnas: para estas pruebas pones la magnitud graficada en series[].puntos[] ({x:TAP, y:valor}); PERO el informe trae MÁS columnas por fila (Potencia W, tensión aplicada, relación teórica, %DIF, R.Referencia…). NO las metas en "tabla" (estructura aparte que tiende a quedar incompleta): adjúntalas INLINE a CADA punto en su campo "extra" = mapa {etiqueta: número}, justo donde ya lees el valor. El tablero arma la tabla completa por TAP a partir de las series + esos "extra" (deriva la columna Desviación %; el VEREDICTO lo da el sistema por norma, NO la IA). Ejemplos por punto:
@@ -339,12 +339,13 @@ CANAL "extra" POR PUNTO (curvas por TAP — excitación, relación, resistencia)
      (La Desviación % la deriva el tablero y el veredicto sale de las normas — NO pongas Desviación ni Evaluación.)
    · RELACIÓN (serie por fase, y = relación medida): cada punto → "extra": {"Tensión (V)": 121000, "Relación teórica": 3.5072, "%DIF": -0.14}.
    · RESISTENCIA DE DEVANADOS (serie por fase, y = R medida): cada punto → "extra": {"R.Ref (Ω)": 2.06}.
-EL ERROR MÁS GRAVE Y FRECUENTE es emitir los puntos como {x,y} SIN "extra" cuando el informe SÍ trae esa columna por fila — eso PIERDE datos y deja la tabla incompleta. Si la fila del informe tiene Potencia/tensión/R.Ref, el punto DEBE llevar "extra". Incluye "extra" en TODAS las posiciones de TAP, no solo la primera. Para pruebas de BARRA con tabla propia en el informe (tan δ por sección, bujes, aislamiento) SÍ usa el campo "tabla" con TODAS sus columnas tal cual. Añade limite/guia (líneas normativas) e invertir=true cuando el límite es un MÍNIMO (ej. aislamiento ≥ 1 GΩ). Si el informe señala un valor puntual como dudoso o "a verificar", marca ese punto con verificar=true: el tablero lo dibuja RAYADO. Este arreglo es ADICIONAL y no debe reducir la exhaustividad de los campos canónicos. Crea bloques también para pruebas SIN campo canónico arriba (DGA, SFRA, capacitancia, DAR/PI, etc.). Si una prueba no tiene datos numéricos graficables, no le hagas bloque.
+   · BUJES (x = nombre del buje, y = tan δ medida en %): cada punto → "extra": {"Tan δ placa (%)": 0.30, "Cap. placa (pF)": 402, "Cap. medida (pF)": 405.6}. Además van en la "tabla". Si la placa no trae el dato, omite esa clave: no la inventes ni pongas 0.
+EL ERROR MÁS GRAVE Y FRECUENTE es emitir los puntos como {x,y} SIN "extra" cuando el informe SÍ trae esa columna por fila — eso PIERDE datos y deja la tabla incompleta. Si la fila del informe tiene Potencia/tensión/R.Ref, el punto DEBE llevar "extra". Incluye "extra" en TODAS las posiciones de TAP, no solo la primera. Para pruebas de BARRA con tabla propia en el informe (tan δ por sección, bujes, aislamiento) SÍ usa el campo "tabla" con TODAS sus columnas tal cual. "limite" y "guia" van SOLO si el propio informe declara ese límite; si no lo declara, null (los de NETA e IEEE los pone el sistema). invertir=true cuando el límite es un MÍNIMO (ej. aislamiento). Si el informe señala un valor puntual como dudoso o "a verificar", marca ese punto con verificar=true: el tablero lo dibuja RAYADO. Este arreglo es ADICIONAL y no debe reducir la exhaustividad de los campos canónicos. Crea bloques también para pruebas SIN campo canónico arriba, con estas claves de "prueba": aislamiento del núcleo → "nucleo" (en MΩ, con la tensión de ensayo en el título); reactancia de dispersión o impedancia de cortocircuito → "reactancia" (%, con el valor de placa en "extra" como "Placa (%)"); capacitancia de devanados → "capacitancia" (pF); factor de potencia del ACEITE (es otra prueba, no la mezcles con la tan δ de los devanados) → "aceite"; SFRA → "sfra"; DFR/FDS → "dfr"; DGA → "dga". El DAR y el IP NO son un bloque aparte: son series del bloque de aislamiento (regla de abajo). Si una prueba no tiene datos numéricos graficables, no le hagas bloque.
 
 REGLAS ADICIONALES POR BLOQUE (interpretación profunda — la razón de usar IA):
-- DESBALANCE ENTRE FASES: en las curvas multi-fase por TAP (excitación, relación, resistencia de devanados) incluye "limite_desbalance" = el criterio normativo de desbalance MÁXIMO entre fases en %, para que el tablero grafique la desviación contra su límite: relación de transformación 0.5 (±0.5%), resistencia de devanados 5 (≤5%), corriente de excitación 10 (Δ<10% si I<50 mA, 5 si I≥50 mA). Omítelo si no aplica.
-- AISLAMIENTO — ÍNDICE DE POLARIZACIÓN (IP/PI): si el ensayo de aislamiento (Megger) trae lecturas a 30 s, 1 min y 10 min, además de la serie "Aislamiento" (1 min, GΩ) y "DAR" (R1min/R30s) AÑADE una serie "IP" (índice de polarización = R10min/R1min) por configuración. Criterio IP: <1 peligro, 1–1.5 regular, 1.5–2 precaución, >2 bueno (mayor es mejor → invertir=true). Reporta el IP REAL del informe; si solo hay DAR y no la lectura de 10 min, no inventes IP.
-- ANÁLISIS CRÍTICO OBLIGATORIO: TODO bloque DEBE traer "observaciones" con un concepto de ingeniería que EVALÚE los resultados (no que los repita): ¿están dentro de norma?, ¿hay anomalía, asimetría o tendencia?, comparación con placa o con el patrón esperado (p.ej. excitación: fase central menor que las externas; resistencia: forma en V centrada en el TAP nominal), y la conclusión diagnóstica (satisfactorio / a vigilar / investigar). Cita la norma aplicable. Es el valor agregado de la IA sobre el informe crudo.
+- DESBALANCE ENTRE FASES: en las curvas multi-fase por TAP (excitación, relación, resistencia de devanados) incluye "limite_desbalance" = el criterio normativo de desbalance MÁXIMO entre fases en %, para que el tablero grafique la desviación contra su límite: relación de transformación 0.5 (NETA ATS-2025 e IEEE C57.152: ±0.5%), resistencia de devanados 2 (NETA ATS-2025: 2% entre fases; IEEE C57.152 acepta hasta 5%), corriente de excitación 10 (IEEE C57.152: 10% entre las fases EXTERNAS, sin importar la corriente). Omítelo si no aplica.
+- AISLAMIENTO — ÍNDICE DE POLARIZACIÓN (IP/PI): si el ensayo de aislamiento (Megger) trae lecturas a 30 s, 1 min y 10 min, además de la serie "Aislamiento" (1 min, GΩ) y "DAR" (R1min/R30s) AÑADE una serie "IP" (índice de polarización = R10min/R1min) por configuración. Criterio IP (IEEE C57.152, p. 46–47): <1.0 peligroso, 1.0–1.1 pobre, 1.1–1.25 dudoso, 1.25–2.0 regular, >2.0 bueno; IEEE NO usa este índice en transformadores NUEVOS, así que ahí no lo apliques; NETA ATS-2025 pide ≥1.0 (mayor es mejor → invertir=true). Reporta el IP REAL del informe; si solo hay DAR y no la lectura de 10 min, no inventes IP.
+- ANÁLISIS CRÍTICO OBLIGATORIO: TODO bloque DEBE traer "observaciones" con un concepto de ingeniería que EVALÚE los resultados (no que los repita): ¿están dentro de norma?, ¿hay anomalía, asimetría o tendencia?, comparación con placa o con el patrón esperado (p.ej. excitación: fase central menor que las externas; resistencia: forma en V centrada en el TAP nominal), y la conclusión diagnóstica (satisfactorio / a vigilar / investigar). Cita la norma aplicable SOLO si es ANSI/NETA ATS-2025 o IEEE C57.152-2013 y el criterio es uno de estos: tan δ de devanados: por encima de 0.5% a 20 °C hay que investigar según las dos normas (IEEE: 0.4% en unidades de 230 kV o más), y 1.0% es el límite de servicio de IEEE; FP de buje: no debe APARTARSE más de 50% de su valor de placa (IEEE: investigar desde 1.5 veces la placa); C1 de buje: no debe APARTARSE más de 5% de su capacitancia de placa; excitación ≤10% entre fases externas, en núcleos de 3 columnas; relación ±0.5%; resistencia de devanados ≤2% (IEEE hasta 5%); aislamiento ≥5 GΩ en devanados de más de 5 kV (NETA; 1 GΩ hasta 5 kV y 0.1 GΩ hasta 600 V); aislamiento del núcleo ≥500 MΩ (NETA); reactancia de dispersión o impedancia de cortocircuito: el equivalente trifásico no debe APARTARSE más de 3% de su valor de placa, ni cada fase más de 3% del promedio de las tres; collar caliente ≤100 mW. Para SFRA, DFR y tiempos del conmutador ninguna de las dos da un número: di «comparar con el ensayo anterior». No inventes límites ni cláusulas. Es el valor agregado de la IA sobre el informe crudo.
 
 AUTO-CHEQUEO DE COMPLETITUD (universal — hazlo ANTES de emitir el JSON): por CADA prueba que el informe presente como tabla, vuelve a mirar TODAS las columnas de esa tabla en el PDF y confirma que cada columna quedó capturada en el bloque: la magnitud que grafiques va en series[].puntos[].y; CUALQUIER otra columna por fila (Potencia, tensión aplicada, relación teórica, %DIF, R.Referencia, modo, evaluación, etc.) va en el "extra" de ese mismo punto (curvas por TAP) o en una celda de "tabla" (barras). Regla de oro: si una columna del informe NO terminó ni en series, ni en extra, ni en tabla, la PERDISTE → agrégala. Tienes libertad TOTAL para organizar, titular y graficar cada informe a tu criterio (el tablero es dinámico y se adapta a lo que emitas); la ÚNICA restricción es no perder datos del informe.`;
 
@@ -406,7 +407,7 @@ const HERRAMIENTA_PRUEBAS = {
           devanado: { type: ['string', 'null'] },
           ref: { type: ['string', 'null'], description: 'Referencia (ej. "N (H0)").' },
           tap: { type: ['string', 'null'] },
-          delta_ext_pct: { type: ['number', 'null'], description: 'Desbalance % entre las 2 fases mayores.' },
+          delta_ext_pct: { type: ['number', 'null'], description: 'Diferencia % entre las 2 fases EXTERNAS (A y C), sobre la mayor.' },
           fases: { type: 'array', items: FASE_SCHEMA }
         }
       },
@@ -453,9 +454,9 @@ const HERRAMIENTA_PRUEBAS = {
         }
       },
       collar: {
-        type: 'object', description: 'Collar caliente / bujes, pérdida en mW.',
+        type: 'object', description: 'Collar caliente (hot collar), pérdida en mW a 10 kV. NO incluye las pérdidas del FP C1/C2 de los bujes.',
         properties: {
-          max_mw: { type: ['number', 'null'], description: 'Pérdida máxima del año, en mW.' },
+          max_mw: { type: ['number', 'null'], description: 'Pérdida máxima del ensayo de collar caliente, en mW (W × 1000). null si el informe no trae ese ensayo.' },
           bujes: {
             type: 'array',
             items: {
@@ -552,10 +553,10 @@ const HERRAMIENTA_PRUEBAS = {
                 filas: { type: 'array', items: { type: 'array', items: { type: ['string', 'number', 'null'] } } }
               }
             },
-            limite: { type: ['number', 'null'], description: 'Línea roja: límite normativo del valor.' },
-            guia: { type: ['number', 'null'], description: 'Línea ámbar: valor guía.' },
-            limite_desbalance: { type: ['number', 'null'], description: 'Criterio de desbalance MÁXIMO entre fases en % (curvas por TAP): relación 0.5, resistencia 5, excitación 10. El tablero grafica la desviación entre fases vs este límite.' },
-            invertir: { type: ['boolean', 'null'], description: 'true si el límite es MÍNIMO (ej. aislamiento ≥ 1 GΩ, IP mayor es mejor).' },
+            limite: { type: ['number', 'null'], description: 'Límite del valor SOLO si el propio informe lo declara; si no, null. Los de NETA e IEEE los pone el sistema.' },
+            guia: { type: ['number', 'null'], description: 'Valor guía SOLO si el propio informe lo declara; si no, null.' },
+            limite_desbalance: { type: ['number', 'null'], description: 'Criterio de desbalance MÁXIMO entre fases en % (curvas por TAP): relación 0.5, resistencia 2, excitación 10. El tablero grafica la desviación entre fases vs este límite.' },
+            invertir: { type: ['boolean', 'null'], description: 'true si el límite es MÍNIMO (ej. aislamiento, IP: mayor es mejor).' },
             calif: { type: ['string', 'null'], description: 'Calificación global del bloque.' },
             observaciones: { type: ['string', 'null'], description: 'Narrativa del laboratorio (para callout).' }
           },
@@ -821,7 +822,7 @@ const SYSTEM_NARRATIVA_TENDENCIA = `Eres un ingeniero experto en mantenimiento p
 
 REGLAS:
 1. Básate SOLO en los números dados. No inventes valores ni causas que no se deduzcan de la serie.
-2. Cada métrica trae su umbral y dirección: si "invertir" es true el umbral es un MÍNIMO (estar POR DEBAJO es malo, p.ej. aislamiento); si es false el umbral es un MÁXIMO (estar POR ENCIMA es malo, p.ej. tan δ, desbalances).
+2. Cada métrica trae su umbral y dirección: si "invertir" es true el umbral es un MÍNIMO (estar POR DEBAJO es malo, p.ej. aislamiento); si es false el umbral es un MÁXIMO (estar POR ENCIMA es malo, p.ej. tan δ, desbalances). Si dice «sin umbral absoluto», NO inventes uno: comenta solo cómo cambia (p.ej. el FP de bujes se juzga contra la placa de cada buje).
 3. Identifica qué métricas DEGRADAN (empeoran informe a informe), a qué ritmo y cuán cerca/lejos del límite están; cuáles están ESTABLES; y si alguna ya CRUZÓ el umbral.
 4. Si una métrica tiene un solo punto, dilo: no hay tendencia, solo una foto.
 5. Sé conciso y accionable. Cierra con una recomendación priorizada (qué vigilar, qué ensayo repetir, urgencia).
@@ -855,10 +856,13 @@ export const narrativaTendenciaIA = onCall(
     // Resumen textual COMPACTO: una línea por métrica con su umbral, dirección
     // y la serie de puntos (año: valor). Determinista, sin re-leer nada.
     const lineas = metricas.map((m) => {
-      const dir = m.invertir ? `mínimo ${m.limite}${m.unidad}` : `máximo ${m.limite}${m.unidad}`;
+      // Sin umbral absoluto en la norma (el FP de un buje se juzga contra SU placa).
+      const guia = m.guia == null ? '' : `investigar desde ${m.guia}${m.unidad || ''}`;
+      const tope = m.limite == null ? '' : `${m.invertir ? 'mínimo' : 'máximo'} ${m.limite}${m.unidad || ''}`;
+      const dir = [guia, tope].filter(Boolean).join('; ') || 'sin umbral absoluto en la norma';
       const serieTxt = (Array.isArray(m.puntos) ? m.puntos : [])
         .map((p) => `${p.x}: ${p.y}${m.unidad || ''}`).join(' · ');
-      return `- ${m.metrica} (umbral ${dir}): ${serieTxt}`;
+      return `- ${m.metrica} (${dir}): ${serieTxt}`;
     }).join('\n');
     const userMsg =
       `Transformador serie ${serie || 's/d'}. Evolución de sus métricas de prueba ` +

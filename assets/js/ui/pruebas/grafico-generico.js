@@ -13,9 +13,12 @@
 
 import { ejeMax, ticksY } from './grafico-svg.js';
 import { derivarTablaTAP, quitarColumnasVeredicto } from '../../domain/pruebas_electricas_bloques.js';
-import { ESTADOS } from '../../domain/pruebas_electricas_semaforo.js';
-import { evaluarMultiNorma } from '../../domain/pruebas_electricas_multinorma.js';
+import { desbalancePorToma, desviacionPorFase } from '../../domain/pruebas_electricas_fases.js';
+import { medirBloque } from '../../domain/pruebas_electricas_medicion.js';
+import { familiaPrueba } from '../../domain/pruebas_electricas_rotulos.js';
+import { segmentarPorCuerpo } from '../../domain/pruebas_electricas_multinorma.js';
 import { recomendarPrueba } from '../../domain/pruebas_electricas_recomendaciones.js';
+import { esc, criteriosPorNormaHtml, veredictoHtml } from './normas-html.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 // Paleta estable (se asigna por índice cuando la serie no trae color).
@@ -30,9 +33,6 @@ function el(tag, a) {
 function tx(svg, x, y, s, o = {}) {
   const t = el('text', Object.assign({ x, y, fill: COL.muted, 'font-family': 'IBM Plex Mono, monospace', 'font-size': 10 }, o));
   t.textContent = s; svg.appendChild(t); return t;
-}
-function esc(s) {
-  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
 /* ─── Tooltip compartido (mismo nodo que grafico-svg) ────────── */
@@ -136,7 +136,7 @@ export function svgBloque(bloque) {
   }
   if (enRango(bloque.limite)) {
     svg.appendChild(el('line', { x1: L, y1: Y(bloque.limite), x2: W - R, y2: Y(bloque.limite), stroke: COL.lim, 'stroke-width': 1, 'stroke-dasharray': '5 4' }));
-    tx(svg, W - R, Y(bloque.limite) - 4, `límite ${bloque.limite}${bloque.unidad ? ' ' + bloque.unidad : ''}`, { 'text-anchor': 'end', fill: COL.lim, 'font-size': 9 });
+    tx(svg, W - R, Y(bloque.limite) - 4, `${bloque.limite_origen === 'informe' ? 'límite sin respaldo NETA/IEEE' : bloque.invertir === true ? 'mínimo' : 'límite'} ${bloque.limite}${bloque.unidad ? ' ' + bloque.unidad : ''}`, { 'text-anchor': 'end', fill: COL.lim, 'font-size': 9 });
   }
   // Etiquetas eje X (si son pocas o números, todas; si muchas, cada k).
   const paso = Math.ceil(cats.length / 18) || 1;
@@ -207,65 +207,35 @@ function tablaDeSeries(bloque) {
 /* ─── Bloque derivado: desviación entre fases por categoría (TAP) ─── */
 // La semántica del desbalance DIFIERE por prueba (física del transformador):
 //  · EXCITACIÓN: la fase central es naturalmente MENOR (núcleo de 3 columnas);
-//    el criterio IEEE compara las DOS corrientes más altas (laterales) → 1 línea.
+//    el criterio IEEE compara las dos fases EXTERNAS (A y C) → 1 línea.
 //  · RELACIÓN / RESISTENCIA: las 3 fases deben ser iguales → se grafica la
 //    desviación de CADA fase respecto al promedio entre fases (3 líneas) contra
 //    la banda ±límite, para ver cuál fase se aparta y en qué TAP.
 function bloqueDesviacion(bloque) {
-  const series = bloque.series || [];
-  const { cats } = ejeX(series);
-  const mapas = series.map((s) => new Map((s.puntos || []).map((p) => [String(p.x), p.y])));
   const lim = bloque.limite_desbalance;
+  const dosDec = (pts) => pts.map((p) => ({ ...p, y: +p.y.toFixed(3) }));
 
-  if (bloque.prueba === 'excitacion') {
-    const puntos = cats.map((c) => {
-      const vals = mapas.map((m) => m.get(String(c))).filter((v) => v != null).sort((a, b) => b - a);
-      if (vals.length < 2 || !vals[0]) return null;
-      // Δ entre las dos laterales mayores, dividido entre la MAYOR (como el informe).
-      return { x: c, y: +(((vals[0] - vals[1]) / Math.abs(vals[0])) * 100).toFixed(3) };
-    }).filter(Boolean);
+  if (familiaPrueba(bloque) === 'excitacion') {
     return {
       titulo: 'Desviación entre fases laterales por TAP (%)',
       unidad: '%', eje_x: bloque.eje_x, grafica: 'linea', limite: lim,
-      series: [{ nombre: 'Δ dos fases mayores', puntos }]
+      series: [{ nombre: 'Δ fases externas', puntos: dosDec(desbalancePorToma('excitacion', bloque)) }]
     };
   }
 
-  // Si el informe YA reporta la desviación por fila (p.ej. relación trae "%DIF"
-  // en `extra` = desviación vs placa/teórica), úsala DIRECTO: ESA es la que
-  // corresponde al criterio (±X% vs placa). Solo si no existe se deriva la
-  // desviación de cada fase vs el promedio entre fases (caso resistencia:
-  // criterio "≤X% entre fases", sin %DIF en el informe).
-  const devKey = extraDevKey(series);
-  const devSeries = series.map((s, si) => {
-    let puntos;
-    if (devKey) {
-      puntos = (s.puntos || [])
-        .filter((p) => p.extra && typeof p.extra[devKey] === 'number')
-        .map((p) => { const pt = { x: p.x, y: p.extra[devKey] }; if (p.verificar) pt.verificar = true; return pt; });
-    } else {
-      puntos = cats.map((c) => {
-        const vals = mapas.map((m) => m.get(String(c))).filter((v) => v != null);
-        const v = mapas[si].get(String(c));
-        if (v == null || vals.length < 2) return null;
-        const prom = vals.reduce((a, b) => a + b, 0) / vals.length;
-        if (!prom) return null;
-        const pt = { x: c, y: +(((v - prom) / Math.abs(prom)) * 100).toFixed(3) };
-        const orig = (s.puntos || []).find((pp) => String(pp.x) === String(c));
-        if (orig && orig.verificar) pt.verificar = true;
-        return pt;
-      }).filter(Boolean);
-    }
-    return { nombre: s.nombre, color: s.color, puntos };
-  });
+  // Relación: contra la calculada (la que reporta el informe o la que sale de su
+  // relación teórica). Si no trae ninguna, y siempre en resistencia, contra el promedio
+  // de las fases del mismo devanado.
+  const { modo, clave, series } = desviacionPorFase(bloque);
   return {
-    titulo: devKey
-      ? `Desviación por fase reportada (${devKey}) por TAP`
-      : 'Desviación de cada fase vs promedio por TAP (%)',
+    contra: modo === 'promedio' ? 'el promedio de las fases' : 'la relación calculada',
+    titulo: modo === 'informe' ? `Desviación por fase reportada (${clave}) por TAP`
+      : modo === 'teorica' ? 'Desviación de cada fase vs relación teórica por TAP (%)'
+        : 'Desviación de cada fase vs promedio por TAP (%)',
     unidad: '%', eje_x: bloque.eje_x, grafica: 'linea',
     limite: lim != null ? lim : null,
     guia: lim != null ? -lim : null,   // banda ±límite
-    series: devSeries
+    series
   };
 }
 
@@ -273,37 +243,19 @@ function bloqueDesviacion(bloque) {
 // Una sola curva: el desbalance MÁXIMO entre fases en cada posición ((máx−mín)
 // ÷ promedio × 100), contra el criterio de desbalance. Resume "de un vistazo"
 // cuánto se separan las fases en todo el recorrido del conmutador y si en algún
-// TAP roza el límite — complementa las 3 curvas por fase. Usado en resistencia.
+// TAP roza el límite — complementa las 3 curvas por fase. Usado en resistencia y en
+// relación (NETA: ½ % entre bobinas adyacentes).
 function bloqueDesviacionGeneral(bloque) {
-  const series = bloque.series || [];
-  const { cats } = ejeX(series);
-  const mapas = series.map((s) => new Map((s.puntos || []).map((p) => [String(p.x), p.y])));
-  const puntos = cats.map((c) => {
-    const vals = mapas.map((m) => m.get(String(c))).filter((v) => v != null);
-    if (vals.length < 2) return null;
-    const prom = vals.reduce((a, b) => a + b, 0) / vals.length;
-    if (!prom) return null;
-    const max = Math.max(...vals), min = Math.min(...vals);
-    return { x: c, y: +(((max - min) / Math.abs(prom)) * 100).toFixed(3) };
-  }).filter(Boolean);
+  const familia = familiaPrueba(bloque);
   return {
     titulo: 'Desviación general entre fases por TAP (%)',
     unidad: '%', eje_x: bloque.eje_x, grafica: 'linea',
     limite: bloque.limite_desbalance,
-    series: [{ nombre: 'Desbalance máx (máx−mín)/prom', puntos }]
+    series: [{
+      nombre: familia === 'resistencia' ? 'Desbalance máx (máx−mín)/prom' : 'Diferencia máx entre fases',
+      puntos: desbalancePorToma(familia, bloque).map((p) => ({ x: p.x, y: +p.y.toFixed(3) }))
+    }]
   };
-}
-
-// Detecta una clave `extra` que YA es la desviación reportada por el informe
-// (p.ej. "%DIF" en relación). Devuelve la clave o null.
-const _DEV_KEY = /%?\s*dif|desviaci|\bdesv\b/i;
-function extraDevKey(series) {
-  for (const s of (series || [])) for (const p of (s.puntos || [])) {
-    if (p.extra) for (const k of Object.keys(p.extra)) {
-      if (typeof p.extra[k] === 'number' && _DEV_KEY.test(k)) return k;
-    }
-  }
-  return null;
 }
 
 /* ─── Tabla de detalle del bloque ────────────────────────────── */
@@ -349,95 +301,45 @@ function detectarFases(bloque, cats) {
   return { modo: null, fases: [] };
 }
 
-const BADGE = (calif) => {
-  const c = String(calif || '').toLowerCase();
-  let cls = 'b-n';
-  if (['bueno', 'ok', 'normal', 'favorable'].includes(c)) cls = 'b-g';
-  else if (['investigar', 'revisar', 'verificar'].includes(c)) cls = 'b-a';
-  else if (['excesivo', 'fuera', 'bajo', 'alto', 'pobre'].includes(c)) cls = 'b-r';
-  return calif ? `<span class="badge ${cls}">${esc(calif)}</span>` : '';
-};
-
-// Métrica peor-caso + familia + contexto de un bloque, para alimentar el motor
-// multi-norma. NO usa el texto de la IA. Devuelve {family, valor, ctx} o null.
-//   · aislamiento (invertir): mínimo medido (GΩ) + minClase = bloque.limite
-//   · tan δ / bujes: peor tan δ medido (%)
-//   · collar: peor pérdida (mW)
-//   · curvas por TAP: peor desbalance entre fases (resistencia = (máx−mín)/prom;
-//     excitación/relación = la desviación que ya grafica `bloqueDesviacion`)
-function devMaxFamilia(bloque, family) {
-  const dev = (family === 'resistencia') ? bloqueDesviacionGeneral(bloque) : bloqueDesviacion(bloque);
-  const ds = (dev.series || []).flatMap((s) => (s.puntos || []).map((pt) => Math.abs(pt.y)))
-    .filter((v) => typeof v === 'number');
-  return ds.length ? Math.max(...ds) : null;
-}
-function metricaBloque(bloque) {
+// Medición y veredicto del bloque: la MISMA cuenta que la tarjeta del informe
+// (`medirBloque`), nunca el texto de la IA. null si ninguna norma habla de la prueba.
+function medicion(bloque) {
   if (!bloque) return null;
-  const p = String(bloque.prueba || '').toLowerCase();
-  const ys = (bloque.series || []).flatMap((s) => (s.puntos || []).map((pt) => pt.y))
-    .filter((v) => typeof v === 'number');
-  if (bloque.invertir === true || /aisl/.test(p)) {
-    return ys.length ? { family: 'aislamiento', valor: Math.min(...ys), ctx: { minClase: bloque.limite != null ? bloque.limite : null } } : null;
-  }
-  if (/tan|tand/.test(p)) return ys.length ? { family: 'tand', valor: Math.max(...ys), ctx: {} } : null;
-  if (/bushing|buje/.test(p)) return ys.length ? { family: 'bushing', valor: Math.max(...ys), ctx: {} } : null;
-  if (/collar/.test(p)) return ys.length ? { family: 'collar', valor: Math.max(...ys), ctx: {} } : null;
-  if (bloque.limite_desbalance != null) {
-    let family = null;
-    if (/excit/.test(p)) family = 'excitacion';
-    else if (/relac/.test(p)) family = 'relacion';
-    else if (/resist/.test(p)) family = 'resistencia';
-    if (!family) return null;
-    const v = devMaxFamilia(bloque, family);
-    return v == null ? null : { family, valor: v, ctx: {} };
-  }
-  return null;
+  const m = medirBloque(bloque, bloque.informe ? {} : { minClase: bloque.min_neta ?? null });
+  return m.mn ? m : null;
 }
 
-// Evaluación multi-norma del bloque (consolidado + ópticas por norma). null si
-// no hay métrica reconocible.
-function multiNormaBloque(bloque) {
-  const m = metricaBloque(bloque);
-  if (!m) return null;
-  return evaluarMultiNorma(m.family, m.valor, m.ctx);
-}
-
-// Badge del bloque: veredicto CONSOLIDADO multi-norma (el más conservador). Cae
-// al texto de la IA solo si no se puede derivar.
+// Badge del bloque: veredicto CONSOLIDADO multi-norma (el más estricto). Sin veredicto
+// de norma queda SIEMPRE gris: el «Normal» del laboratorio o de la IA se cita, no se
+// pinta de verde (L-36).
 function badgeBloque(bloque) {
-  const mn = multiNormaBloque(bloque);
-  if (!mn || mn.consolidado === ESTADOS.NEUTRAL) return BADGE(bloque.calif);
-  return `<span class="badge ${mn.consolidado.clase}">${esc(mn.consolidado.etiqueta)}</span>`;
+  const m = medicion(bloque);
+  const e = m && m.mn.consolidado;
+  if (e && e.nivel >= 0) return `<span class="badge ${e.clase}">${esc(e.etiqueta)}</span>`;
+  const calificable = m && m.mn.opticas.some((o) => o.evaluable);
+  if (calificable) return '<span class="badge b-n">sin dato para calificar</span>';
+  if (bloque.calif) return `<span class="badge b-n">según el informe: ${esc(bloque.calif)}</span>`;
+  return m ? '<span class="badge b-n">solo compara</span>' : '';
 }
 
-// Panel "Evaluación multi-norma": una línea por norma con su umbral y veredicto,
-// el consolidado y una nota si las normas divergen. Es el corazón del pedido del
-// director: mostrar las distintas calificaciones según cada norma.
+// Panel "Evaluación por norma": los criterios SEPARADOS por cuerpo normativo (NETA |
+// IEEE), cada uno con su veredicto, su cláusula y su página, más el resultado (el más
+// estricto) y una nota si una norma acepta lo que la otra no.
 function panelMultiNorma(bloque) {
-  const m = metricaBloque(bloque);
+  const m = medicion(bloque);
   if (!m) return '';
-  const mn = evaluarMultiNorma(m.family, m.valor, m.ctx);
-  if (!mn) return '';
-  const filas = mn.opticas.map((o) => {
-    const v = (o.estado && o.estado.nivel >= 0)
-      ? `<span class="mn-v ${o.estado.clase}"><span class="dot ${o.estado.dot}"></span>${esc(o.estado.etiqueta)}</span>`
-      : '<span class="mn-v muted small">—</span>';
-    const nota = o.nota ? ` <span class="mn-nota">· ${esc(o.nota)}</span>` : '';
-    return `<li><span class="mn-norma">${esc(o.norma)}</span><span class="mn-umbral">${esc(o.umbral || '')}</span>${v}${nota}</li>`;
-  }).join('');
-  const cons = mn.consolidado && mn.consolidado.nivel >= 0
-    ? `<span class="mn-v ${mn.consolidado.clase}"><span class="dot ${mn.consolidado.dot}"></span>${esc(mn.consolidado.etiqueta)}</span>`
-    : '—';
+  const { mn } = m;
   const div = mn.divergen
-    ? '<p class="mn-div">⊳ Las normas divergen — el consolidado toma el criterio más conservador (la seguridad pesa sobre el "pasa por poco").</p>'
+    ? '<p class="mn-div">⊳ Una norma acepta el valor y la otra no — el resultado toma la más estricta.</p>'
     : '';
+  const cual = bloque.evaluado ? `informe ${esc(bloque.evaluado.rotulo)} · ` : '';
   // Sugerencia de diagnóstico (qué investigar / cómo determinar el estado),
   // conforme a la skill. Aparece siempre: aprueba → seguimiento; investigar/
   // rechaza/faltante → acción correlacionada.
-  const rec = recomendarPrueba(m.family, { estado: mn.consolidado, divergen: mn.divergen });
+  const rec = recomendarPrueba(m.familia, { estado: mn.consolidado, divergen: mn.divergen });
   const recHtml = rec ? `<p class="mn-rec"><b>Recomendación</b> ${esc(rec)}</p>` : '';
-  return `<div class="pe-multinorma"><div class="pe-mn-head">Evaluación multi-norma <span class="pe-mn-cons">consolidado: ${cons}</span></div>`
-    + `<ul class="pe-mn-list">${filas}</ul>${div}${recHtml}</div>`;
+  return `<div class="pe-multinorma"><div class="pe-mn-head">Evaluación por norma <span class="pe-mn-cons">${cual}resultado: ${veredictoHtml(mn.consolidado, '—')}</span></div>`
+    + `${criteriosPorNormaHtml(segmentarPorCuerpo(mn))}${div}${recHtml}</div>`;
 }
 
 /**
@@ -540,8 +442,7 @@ function chartCap(titulo, evalua) {
 // "Qué evalúa" de la gráfica principal, derivado del criterio normativo del bloque.
 function evaluaPrincipal(bloque) {
   const cr = bloque.criterio;
-  if (cr && (cr.umbral || cr.norma)) return `Evalúa: ${[cr.umbral, cr.norma].filter(Boolean).join(' · ')}`;
-  return '';
+  return (cr && cr.normas) ? `Se califica por separado con ${cr.normas.map((c) => c.nombre).join(' y ')} (criterios arriba).` : '';
 }
 
 /**
@@ -555,16 +456,18 @@ export function renderBloque(bloque) {
   const norm = bloque.prueba ? `<span class="norm">${esc(bloque.prueba)}</span>` : '';
   let html = `<h2>${esc(bloque.titulo)} ${badgeBloque(bloque)} ${norm}</h2>`;
   if (bloque.observaciones) {
-    // Callout de hallazgo: ámbar ("Dato a verificar") cuando la calificación o
-    // algún punto pide confirmación humana; "Análisis de la IA" si no.
+    // Callout de hallazgo: ámbar ("Dato a verificar") cuando el informe marca un punto
+    // dudoso o la norma pide mirar el bloque; "Análisis de la IA" si no. Lo que diga el
+    // laboratorio en `calif` no decide (L-36).
     const algunVerif = (bloque.series || []).some((s) => (s.puntos || []).some((p) => p.verificar));
-    const warn = algunVerif || /verificar|investigar|revisar|excesivo|fuera|alto|bajo|pobre/i.test(bloque.calif || '');
+    const { mn } = medicion(bloque) || {};
+    const warn = algunVerif || !!(mn && mn.consolidado && mn.consolidado.nivel > 0);
     html += `<div class="callout${warn ? ' warn' : ''}"><div class="ttl">${warn ? 'Dato a verificar' : 'Análisis de la IA'}</div><p style="margin:0">${esc(bloque.observaciones)}</p></div>`;
   }
-  // Criterio VERIFICABLE: la fórmula aplicada + el panel MULTI-NORMA (veredicto
-  // por cada norma + consolidado + divergencias). El veredicto sale del valor vs
-  // la norma, no de la IA (L-36 / ADR-012). Si el bloque no tiene métrica
-  // reconocible, cae al criterio único (umbral/norma) que adjunta el shell.
+  // Criterio VERIFICABLE: la fórmula aplicada + el panel por NORMA (veredicto de
+  // NETA y de IEEE por separado + resultado + divergencias). El veredicto sale del
+  // valor vs la norma, no de la IA (L-36 / ADR-012). Si el bloque no tiene métrica
+  // que calificar (p.ej. DRM), quedan los criterios de cada norma, sin veredicto.
   const cr = bloque.criterio;
   if (cr && cr.formula) {
     html += `<div class="pe-criterio"><span class="pe-cr-item"><b>Fórmula</b> ${esc(cr.formula)}</span></div>`;
@@ -572,11 +475,9 @@ export function renderBloque(bloque) {
   const panel = panelMultiNorma(bloque);
   if (panel) {
     html += panel;
-  } else if (cr && (cr.umbral || cr.norma)) {
-    html += '<div class="pe-criterio">'
-      + (cr.umbral ? `<span class="pe-cr-item"><b>Criterio</b> ${esc(cr.umbral)}</span>` : '')
-      + (cr.norma ? `<span class="pe-cr-item"><b>Norma</b> ${esc(cr.norma)}</span>` : '')
-      + '</div>';
+  } else if (cr && cr.normas) {
+    html += '<div class="pe-multinorma"><div class="pe-mn-head">Qué pide cada norma</div>'
+      + `${criteriosPorNormaHtml(cr.normas, { conVeredicto: false })}</div>`;
   }
   card.innerHTML = html;
 
@@ -598,13 +499,14 @@ export function renderBloque(bloque) {
     if (dev.series.some((s) => s.puntos.length)) {
       const crit = dev.guia != null ? `±${bloque.limite_desbalance}%` : `≤ ${bloque.limite_desbalance}%`;
       const norma = bloque.criterio && bloque.criterio.norma ? ` (${bloque.criterio.norma})` : '';
-      card.appendChild(chartCap(dev.titulo, `Evalúa el desbalance entre fases contra el criterio ${crit}${norma}.`));
+      card.appendChild(chartCap(dev.titulo, `${dev.contra ? `Compara cada fase con ${dev.contra}` : 'Compara las fases externas entre sí'}: ${crit}${norma}.`));
       card.appendChild(montarGrafica(dev));
     }
     // Resistencia de devanados: además, una curva ÚNICA de desviación GENERAL
     // (desbalance máx entre fases por TAP) contra su criterio — el desbalance
-    // entre fases es el criterio rector de esta prueba (IEEE 62.2 / C57.152).
-    if (bloque.prueba === 'resistencia') {
+    // entre fases es el criterio rector de esta prueba (NETA D.8 / IEEE §7.2.7). En
+    // relación se puede cumplir contra la calculada y no entre fases.
+    if (['resistencia', 'relacion'].includes(familiaPrueba(bloque))) {
       const gen = bloqueDesviacionGeneral(bloque);
       if (gen.series.some((s) => s.puntos.length)) {
         const norma = bloque.criterio && bloque.criterio.norma ? ` (${bloque.criterio.norma})` : '';

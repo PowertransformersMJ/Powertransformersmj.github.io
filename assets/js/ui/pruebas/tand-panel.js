@@ -6,7 +6,7 @@
 // devanado/sección) y dos vistas:
 //   · TENDENCIA año tras año (barras): eje X = informe en el tiempo, barras por
 //     sección (color por sección), la misma sección alineada entre años para leer
-//     su evolución. Cada barra vs límite 1% / guía 0.5%.
+//     su evolución. Cada barra vs 0.5% (NETA e IEEE) y 1.0% (IEEE, servicio).
 //   · COMPARAR por sección (barras): eje X = sección, barras por informe.
 // El director: "todo el tan δ se condensa AQUÍ, no más gráficas de tan δ".
 //
@@ -16,37 +16,45 @@
 // testeable el helper `devanadoDe`.
 // ══════════════════════════════════════════════════════════════
 
+import { ESTADOS, UMBRALES } from '../../domain/pruebas_electricas_semaforo.js';
+import { evaluarMultiNorma, conteoPorCuerpo } from '../../domain/pruebas_electricas_multinorma.js';
+import { esc, COLOR_CUERPO, citaHtml, resumenConteo } from './normas-html.js';
+
 // Paleta EJECUTIVA / gerencial: tonos sobrios y diferenciables (azules, verdeazulados,
 // pizarra, tierra apagada) — sin colores chillones, apta para reportería de dirección.
 const COLORES = ['#1f3a5f', '#2c6e72', '#6d597a', '#a4694f', '#46734b', '#5d6d7e', '#7a5c4b', '#355c7d', '#4a7c59', '#8c5a6e'];
 const PAL_SEC = ['#1f3a5f', '#2c6e72', '#a4694f', '#6d597a', '#46734b', '#5d6d7e', '#355c7d', '#8c5a3f', '#4a7c59', '#7a5c6e', '#2f5b66', '#9a7b46', '#566b8a', '#6b4f59'];
-// Criterio normativo del factor de potencia / tan δ de aislamiento de devanados.
-// IEEE Std 62 / C57.152: tan δ corregido a 20 °C ≤ 0.5% es típico de aislamiento
-// nuevo/sano (guía); > 1% se considera deteriorado y exige investigación (límite).
-const CRIT = { limite: 1, guia: 0.5, norma: 'IEEE 62 / C57.152' };
-// Catálogo MULTI-NORMA del tan δ (espejo del motor `pruebas_electricas_multinorma.js`):
-// NETA es la más estricta (≤0.5% = guía); IEEE marca el límite de deterioro (≤1%).
-// Cada barra/medición se evalúa contra AMBAS (veredicto conservador). `acron` se usa
-// en el sello/emblema; son emblemas ESTILIZADOS propios (no los logotipos oficiales
-// registrados — evita uso de marca de terceros), con la referencia exacta al estándar.
-const NORMAS_TAND = [
-  { id: 'neta', acron: 'NETA', nom: 'ANSI/NETA', sub: 'ATS · Tabla 100.3', umbral: 0.5, criterio: '≤ 0.5%', color: '#2c6e72' },
-  { id: 'ieee', acron: 'IEEE', nom: 'IEEE', sub: 'Std 62 / C57.152', umbral: 1, criterio: '≤ 1%', color: '#1f3a5f' },
-];
+// Criterio del tan δ de devanados: sale del catálogo multi-norma (99 §285). NETA
+// (Tabla 100.3) e IEEE (Tabla 18) piden 0.5% a 20 °C; IEEE además pone en 1.0% el
+// límite para seguir en servicio.
+const CRIT = UMBRALES.tand; // { guia: 0.5, limite: 1, kvAlta: 230, guiaAlta: 0.4 }
+const estadoTand = (y, kvAT) => evaluarMultiNorma('tand', y, { kvAT }).consolidado;
+// Desde 230 kV IEEE baja su valor normal a 0.4% (Tabla 18) y NETA sigue en 0.5%: depende
+// del informe, porque un equipo móvil cambia de tensión.
+const esAlta = (r) => r.kvAT != null && r.kvAT >= CRIT.kvAlta;
+function lineasDe(reps) {
+  const alta = reps.some(esAlta), todas = alta && reps.every(esAlta);
+  return [
+    [CRIT.limite, '#c0392b', `IEEE ${CRIT.limite.toFixed(1)}% · límite de servicio`],
+    [CRIT.guia, '#b07d12', `${todas ? 'NETA' : 'NETA e IEEE'} ${CRIT.guia}%`],
+    ...(alta ? [[CRIT.guiaAlta, '#b07d12', `IEEE ${CRIT.guiaAlta}% desde ${CRIT.kvAlta} kV`]] : [])
+  ];
+}
+const criterioTxt = (reps) => `NETA e IEEE: ≤ ${CRIT.guia}%${reps.some(esAlta) ? ` (IEEE: ≤ ${CRIT.guiaAlta}% desde ${CRIT.kvAlta} kV)` : ''} · IEEE: ${CRIT.limite.toFixed(1)}% es el límite de servicio`;
 // Tip-up: ΔFP = FP(tensión alta) − FP(tensión baja) por sección (skill factor-potencia-
 // aislamiento §D + 02§3). ΔFP>+umbral = ionización en vacíos / descargas parciales →
 // INVESTIGAR; ΔFP<−umbral = tip-down (humedad superficial / tierra de núcleo faltante).
 // No requiere corrección de T (es una diferencia a igual temperatura). ADR-038.
-// ⚠️ umbral a VERIFICAR contra la edición de norma del director (la práctica usa ~0.1%).
+// Ni NETA ATS-2025 ni IEEE C57.152 fijan este número: es práctica de campo y así se
+// rotula en pantalla. No entra al veredicto.
 const TIPUP_UMBRAL = 0.1;
-// #5 Pendiente: una sección que SUBE sostenida condena aunque siga ≤guía (skill 03§E).
-// Umbral ⚠️ a VERIFICAR contra la edición de norma del director. ADR-040.
+// #5 Pendiente: una sección que SUBE sostenida se vigila aunque siga ≤ 0.5% (ADR-040).
+// También es práctica, sin norma detrás.
 // (#3 capacitancia: NO se compara entre informes — los esquemas de medida difieren entre
 //  ensayos (combos de 2 vs 3 devanados, GST/UST) → la misma etiqueta de sección no mide lo
 //  mismo y comparar pF daría falsas alarmas. Requiere extracción POR MODO. Ver lóbulo 49.)
 const PEND_UMBRAL = 0.05; // % de subida de tan δ (baseline→último) que cuenta como "al alza"
 const kvDe = (t) => { const m = String(t).match(/([\d.]+)\s*kV/i); return m ? parseFloat(m[1]) : null; };
-const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 const NS = 'http://www.w3.org/2000/svg';
 const el = (t, a) => { const n = document.createElementNS(NS, t); for (const k in a) n.setAttribute(k, a[k]); return n; };
 
@@ -117,14 +125,11 @@ export function analizarTand(repsVis, secs, tens) {
   const M = [];
   (repsVis || []).forEach((r) => (tens || []).forEach((t) => {
     const s = r.bloque.series.find((x) => x.nombre === t); if (!s) return;
-    (secs || []).forEach((sec) => { const p = s.puntos.find((pp) => String(pp.x) === sec); if (p && typeof p.y === 'number') M.push({ rep: r, sec, tension: t, y: p.y }); });
+    (secs || []).forEach((sec) => { const p = s.puntos.find((pp) => String(pp.x) === sec); if (p && typeof p.y === 'number') M.push({ rep: r, sec, tension: t, y: p.y, a20: !!p.a20, estado: estadoTand(p.y, r.kvAT) }); });
   }));
   if (!M.length) return null;
   const peor = M.reduce((a, b) => (b.y > a.y ? b : a));
-  const porNorma = NORMAS_TAND.map((nm) => {
-    const cumplen = M.filter((m) => m.y <= nm.umbral).length;
-    return { nm, cumplen, superan: M.length - cumplen, total: M.length };
-  });
+  const porNorma = conteoPorCuerpo(M.map((m) => evaluarMultiNorma('tand', m.y, { kvAT: m.rep.kvAT })));
   const porRep = (repsVis || []).map((r) => { const ys = M.filter((m) => m.rep.id === r.id).map((m) => m.y); return ys.length ? { rep: r, max: Math.max(...ys) } : null; }).filter(Boolean);
   let tendencia = null;
   if (porRep.length >= 2) { const ini = porRep[0], fin = porRep[porRep.length - 1], d = fin.max - ini.max;
@@ -149,12 +154,12 @@ export function analizarTand(repsVis, secs, tens) {
     tipdown: tipups.filter((x) => x.estado === 'tipdown').length,
     peor: tipups.reduce((a, b) => (Math.abs(b.delta) > Math.abs(a.delta) ? b : a)),
   } : null;
-  // Localización del hallazgo: secciones cuyo PEOR valor supera la guía estricta (NETA
-  // 0.5%) → dónde está el aislamiento elevado + causa probable (skill 04-diagnostico).
-  const GUIA = NORMAS_TAND[0].umbral;
+  // Localización del hallazgo: secciones con alguna lectura que una norma manda investigar
+  // → dónde está el aislamiento elevado + causa probable (skill 04-diagnostico).
+  const GUIA = CRIT.guia;
   const peorPorSec = {};
-  M.forEach((m) => { if (!peorPorSec[m.sec] || m.y > peorPorSec[m.sec].y) peorPorSec[m.sec] = m; });
-  const localizadas = Object.values(peorPorSec).filter((m) => m.y > GUIA).sort((a, b) => b.y - a.y)
+  M.filter((m) => m.estado.nivel > 0).forEach((m) => { if (!peorPorSec[m.sec] || m.y > peorPorSec[m.sec].y) peorPorSec[m.sec] = m; });
+  const localizadas = Object.values(peorPorSec).sort((a, b) => b.y - a.y)
     .map((m) => ({ sec: m.sec, y: m.y, rep: m.rep, donde: localizacionDe(m.sec), causa: causaProbableDe(m.sec) }));
   // #5 Pendiente por sección: peor tan δ por informe (cronológico); subida sostenida = vigilar.
   const pendPorSec = (secs || []).map((sec) => {
@@ -174,31 +179,37 @@ export function analizarTand(repsVis, secs, tens) {
 function renderAnalisis(box, datos) {
   box.innerHTML = '';
   if (!datos) { box.innerHTML = '<p class="muted small">Sin mediciones para analizar con los filtros activos.</p>'; return; }
-  const { M, peor, porNorma, tendencia, tipResumen, localizadas, guia, subiendo, baseline } = datos;
+  const { M, peor, porNorma, tendencia, tipResumen, localizadas, subiendo, baseline } = datos;
+  const alta = M.some((m) => esAlta(m.rep));
+  const guiaTxt = `${CRIT.guia}%${alta ? ` o ${CRIT.guiaAlta}% (IEEE, desde ${CRIT.kvAlta} kV)` : ''}`;
   const card = document.createElement('div'); card.className = 'pe-analisis';
   const head = document.createElement('div'); head.className = 'pe-analisis-head';
   head.innerHTML = `<span>Análisis conforme a norma</span><span class="pe-analisis-n">${M.length} mediciones evaluadas</span>`;
   card.appendChild(head);
   const sellos = document.createElement('div'); sellos.className = 'pe-sellos';
-  porNorma.forEach(({ nm, cumplen, superan, total }) => {
-    const c = document.createElement('div'); c.className = 'pe-sello-card'; c.style.setProperty('--c', nm.color);
-    c.appendChild(medallaNorma(nm.color, nm.acron));
-    const cls = superan === 0 ? 'ok' : (cumplen / total >= 0.8 ? 'warn' : 'bad');
+  porNorma.forEach((n) => {
+    const color = COLOR_CUERPO[n.id];
+    const c = document.createElement('div'); c.className = 'pe-sello-card'; c.style.setProperty('--c', color);
+    c.appendChild(medallaNorma(color, n.id));
+    const res = resumenConteo(n);
     const info = document.createElement('div'); info.className = 'pe-sello-info';
     info.innerHTML =
-      `<div class="pe-sello-nom">${esc(nm.nom)}</div>` +
-      `<div class="pe-sello-sub">${esc(nm.sub)}</div>` +
-      `<div class="pe-sello-crit">tan δ ${esc(nm.criterio)}</div>` +
-      `<div class="pe-sello-res pe-${cls}"><b>${cumplen}/${total}</b> cumplen${superan ? ` · ${superan} sobre criterio` : ''}</div>`;
+      `<div class="pe-sello-nom">${esc(n.nombre)}</div>` +
+      n.opticas.map((o) => `<div class="pe-sello-crit">${esc(o.umbral)}</div><div class="pe-sello-sub">${citaHtml(o)}</div>`).join('') +
+      `<div class="pe-sello-res pe-${res.clase}">${res.html}</div>`;
     c.appendChild(info); sellos.appendChild(c);
   });
   card.appendChild(sellos);
   let nivel, frase;
-  if (peor.y <= 0.5) { nivel = 'ok'; frase = 'Aislamiento SANO: todas las mediciones cumplen incluso el criterio más estricto (NETA ≤ 0.5%).'; }
-  else if (peor.y <= 1) { nivel = 'warn'; const band = M.filter((m) => m.y > 0.5).length;
-    frase = `Conforme a IEEE (≤ 1%): todas las mediciones pasan. ${band} medición(es) en 0.5–1% (zona de investigación IEEE / sobre el criterio NETA): vigilar tendencia.`; }
-  else { nivel = 'bad'; const sup = M.filter((m) => m.y > 1).length;
-    frase = `Atención: ${sup} medición(es) SUPERAN el límite IEEE (≤ 1%) — aislamiento posiblemente deteriorado, requiere investigación.`; }
+  const sup = M.filter((m) => m.estado === ESTADOS.ROJO).length, band = M.filter((m) => m.estado === ESTADOS.NARANJA).length;
+  const soloIEEE = band > 0 && !M.some((m) => m.y > CRIT.guia); // de 230 kV en adelante
+  if (!sup && !band) { nivel = 'ok'; frase = `Todas las mediciones cumplen NETA e IEEE (≤ ${CRIT.guia}%${alta ? `; IEEE ≤ ${CRIT.guiaAlta}% desde ${CRIT.kvAlta} kV` : ''}).`; }
+  else if (!sup) { nivel = 'warn';
+    frase = soloIEEE
+      ? `${band} medición(es) entre ${CRIT.guiaAlta}% y ${CRIT.guia}%: NETA las acepta; IEEE pide investigar desde ${CRIT.kvAlta} kV.`
+      : `${band} medición(es) por encima de ${guiaTxt}: piden investigar. Siguen dentro del límite de servicio de IEEE (${CRIT.limite.toFixed(1)}%).`; }
+  else { nivel = 'bad';
+    frase = `${sup} medición(es) superan ${CRIT.limite.toFixed(1)}%, el límite de IEEE para seguir en servicio: aislamiento posiblemente deteriorado, requiere investigación.`; }
   const concl = document.createElement('div'); concl.className = `pe-conclusion pe-${nivel}`;
   const l1 = document.createElement('div'); l1.className = 'pe-concl-frase'; l1.textContent = frase;
   const l2 = document.createElement('div'); l2.className = 'pe-concl-meta';
@@ -210,10 +221,10 @@ function renderAnalisis(box, datos) {
   const loc = document.createElement('div'); loc.className = 'pe-analisis-loc';
   if (localizadas && localizadas.length) {
     const items = localizadas.slice(0, 5).map((x) =>
-      `<li><b>${esc(x.sec)}</b> — ${esc(x.donde)} · ${x.y}% (sobre guía ${guia}%): ${esc(x.causa)}</li>`).join('');
-    loc.innerHTML = `<div class="pe-loc-h">Localización del hallazgo — secciones sobre la guía ${guia}% (NETA)</div><ul>${items}</ul>`;
+      `<li><b>${esc(x.sec)}</b> — ${esc(x.donde)} · ${x.y}%: ${esc(x.causa)}</li>`).join('');
+    loc.innerHTML = `<div class="pe-loc-h">Localización del hallazgo — secciones por encima de ${guiaTxt}</div><ul>${items}</ul>`;
   } else {
-    loc.innerHTML = `<div class="pe-loc-h">Localización</div><p>Ninguna sección supera la guía ${guia}% (NETA): aislamiento homogéneo entre modos, sin defecto localizado.</p>`;
+    loc.innerHTML = `<div class="pe-loc-h">Localización</div><p>Ninguna sección supera ${guiaTxt}: aislamiento homogéneo entre modos, sin defecto localizado.</p>`;
   }
   card.appendChild(loc);
   // Tip-up (ΔFP): dependencia del FP con la tensión → ionización/PD (↑) o humedad/tierra (↓).
@@ -225,22 +236,27 @@ function renderAnalisis(box, datos) {
     if (tipResumen.tipdown) partes.push(`${tipResumen.tipdown} tip-down (humedad superficial / tierra de núcleo)`);
     tip.innerHTML = `<b>Tip-up</b> (ΔFP = FP@alta − FP@baja · ${tipResumen.total} secciones): ${esc(partes.join(' · '))}. ` +
       `Peor ΔFP=${pe.delta > 0 ? '+' : ''}${pe.delta}% en ${esc(pe.sec)} (${esc(pe.rep.label)}${pe.rep.config ? ' · ' + esc(pe.rep.config) : ''}). ` +
-      `<span class="muted">umbral ±${TIPUP_UMBRAL}% ⚠️ a verificar.</span>`;
+      `<span class="muted">±${TIPUP_UMBRAL}% es práctica de campo: ni NETA ni IEEE fijan este límite.</span>`;
     card.appendChild(tip);
   }
   // #5 Pendiente por sección: la subida sostenida condena aunque el FP siga ≤ guía (skill 03§E).
   if (subiendo) {
     const pd = document.createElement('div'); pd.className = 'pe-analisis-extra';
     pd.innerHTML = subiendo.length
-      ? `<b>Tendencia por sección</b>: ${subiendo.length} al alza sostenida (vigilar aunque cumplan) — ` + esc(subiendo.slice(0, 3).map((x) => `${x.sec} +${x.delta}% (${x.ini.rep.label}→${x.fin.rep.label})`).join(', ')) + `. <span class="muted">la pendiente pesa tanto como el valor (skill 03§E).</span>`
+      ? `<b>Tendencia por sección</b>: ${subiendo.length} al alza sostenida (vigilar aunque cumplan) — ` + esc(subiendo.slice(0, 3).map((x) => `${x.sec} +${x.delta}% (${x.ini.rep.label}→${x.fin.rep.label})`).join(', ')) + `. <span class="muted">Se marca desde +${PEND_UMBRAL}%: práctica de campo, sin norma.</span>`
       : `<b>Tendencia por sección</b>: ninguna sección con ascenso sostenido (pendientes planas o a la baja).`;
     card.appendChild(pd);
   }
   // Caveat de corrección de temperatura (skill 02§2/03): NO se inventa T → se declara.
   const cav = document.createElement('div'); cav.className = 'pe-analisis-cav';
-  cav.innerHTML = '⚠️ Valores <b>como medidos</b>: el informe no registra temperatura, por lo que no se aplica corrección a 20 °C. ' +
-    'El criterio NETA/IEEE asume FP₂₀ — un FP alto a temperatura elevada puede mejorar al corregir. Capturar T del ensayo + factor del fabricante afinaría el veredicto. ' +
-    '<b>Capacitancia</b>: no se compara entre informes — los esquemas de medida difieren entre ensayos (combos de 2 vs 3 devanados, modos GST/UST), así que la misma etiqueta de sección no mide lo mismo; requiere extracción por modo para evitar falsas alarmas.';
+  const n20 = M.filter((m) => m.a20).length;
+  cav.innerHTML = (n20 === M.length
+    ? 'Valores <b>corregidos a 20 °C</b> por el propio informe: es la temperatura a la que NETA e IEEE dan sus límites. '
+    : (n20
+      ? `⚠️ ${n20} de ${M.length} valores vienen <b>corregidos a 20 °C</b> por el informe; los demás están <b>como se midieron</b>, sin corregir. `
+      : '⚠️ Valores <b>como medidos</b>: el informe no trae el valor corregido a 20 °C. ') +
+      'NETA e IEEE dan sus límites a 20 °C — un FP alto a temperatura elevada puede mejorar al corregir. Capturar T del ensayo + factor del fabricante afinaría el veredicto. ') +
+    '<b>Capacitancia</b>: no se compara entre informes — los esquemas de medida difieren entre ensayos (combos de 2 vs 3 devanados, modos GST/UST), así que la misma etiqueta de sección no mide lo mismo; requiere extracción por modo para evitar falsas alarmas. Con el mismo esquema, IEEE C57.152 (p. 48) acepta hasta 5% de cambio, pide investigar entre 5% y 10%, y no devolver el equipo a servicio por encima de 10%.';
   card.appendChild(cav);
   box.appendChild(card);
 }
@@ -248,7 +264,7 @@ function renderAnalisis(box, datos) {
 /**
  * Monta el panel de tan δ en `cont`.
  * @param {HTMLElement} cont
- * @param {Array<{id:string,label:string,ano:(number|null),config:string,bloque:object}>} items
+ * @param {Array<{id:string,label:string,ano:(number|null),config:string,kvAT:(number|null),bloque:object}>} items
  *   Un item por INFORME que tenga bloque tan δ (prueba 'tand'); `bloque` con series
  *   (tensiones de prueba) cuyos puntos son {x: sección, y: %}.
  */
@@ -305,7 +321,7 @@ export function montarPanelTand(cont, items) {
     const svg = el('svg', { viewBox: `0 0 ${W} ${H}` });
     for (let i = 0; i <= 4; i++) { const v = ymax * i / 4, yy = Y(v); svg.appendChild(el('line', { x1: L, y1: yy, x2: W - R, y2: yy, stroke: '#e7ebf0' }));
       const tx = el('text', { x: L - 8, y: yy + 4, fill: '#8a97a5', 'font-size': 10, 'text-anchor': 'end', 'font-family': 'IBM Plex Mono, monospace' }); tx.textContent = v.toFixed(2); svg.appendChild(tx); }
-    [[1, '#c0392b', 'límite 1%'], [0.5, '#b07d12', 'guía 0.5%']].forEach(([v, c, lbl]) => { if (v <= ymax) {
+    lineasDe(repsVis).forEach(([v, c, lbl]) => { if (v <= ymax) {
       svg.appendChild(el('line', { x1: L, y1: Y(v), x2: W - R, y2: Y(v), stroke: c, 'stroke-width': 1, 'stroke-dasharray': '5 4' }));
       const tx = el('text', { x: W - R, y: Y(v) - 4, fill: c, 'font-size': 9, 'text-anchor': 'end' }); tx.textContent = lbl; svg.appendChild(tx); } });
     xs.forEach((r, i) => { const tx = el('text', { x: X(i), y: H - B + 18, fill: '#8a97a5', 'font-size': 10, 'text-anchor': 'middle', 'font-family': 'IBM Plex Mono, monospace' }); tx.textContent = r.label; svg.appendChild(tx); });
@@ -325,8 +341,7 @@ export function montarPanelTand(cont, items) {
 
   // Vista POR DEVANADO (barras): eje X = sección de aislamiento ROTULADA, barras por
   // informe (color por INFORME, no por informe×tensión → leyenda limpia). Cada barra
-  // se evalúa vs el criterio normativo (CRIT): dentro de norma / sobre guía / supera
-  // límite. Devuelve {svg, total, sobre, guia} para que el caption cite el veredicto.
+  // se evalúa vs NETA e IEEE: cumple / investigar / fuera del límite de servicio. Devuelve {svg, total, sobre, guia} para que el caption cite el veredicto.
   function svgPorDevanado(secs, tensList, repsVis) {
     if (!repsVis.length || !secs.length || !tensList.length) return null;
     // Combos (informe × tensión) que aportan al menos una barra; color SIEMPRE por informe.
@@ -362,7 +377,7 @@ export function montarPanelTand(cont, items) {
     for (let i = 0; i <= 4; i++) { const v = ymax * i / 4, yy = Y(v); svg.appendChild(el('line', { x1: L, y1: yy, x2: W - R, y2: yy, stroke: '#e7ebf0' }));
       const tx = el('text', { x: L - 8, y: yy + 4, fill: '#8a97a5', 'font-size': 10, 'text-anchor': 'end', 'font-family': 'IBM Plex Mono, monospace' }); tx.textContent = v.toFixed(2); svg.appendChild(tx); }
     // Líneas de criterio normativo (rotuladas con la norma).
-    [[CRIT.limite, '#c0392b', `límite ${CRIT.limite}% · ${CRIT.norma}`], [CRIT.guia, '#b07d12', `guía ${CRIT.guia}%`]].forEach(([v, c, lbl]) => { if (v <= ymax) {
+    lineasDe(repsVis).forEach(([v, c, lbl]) => { if (v <= ymax) {
       svg.appendChild(el('line', { x1: L, y1: Y(v), x2: W - R, y2: Y(v), stroke: c, 'stroke-width': 1, 'stroke-dasharray': '5 4' }));
       const tx = el('text', { x: W - R, y: Y(v) - 4, fill: c, 'font-size': 9, 'text-anchor': 'end' }); tx.textContent = lbl; svg.appendChild(tx); } });
     // Etiquetas de sección (eje X) + título.
@@ -374,13 +389,13 @@ export function montarPanelTand(cont, items) {
     secs.forEach((sec, i) => { combos.forEach((c, k) => {
       const s = c.rep.bloque.series.find((x) => x.nombre === c.tension); const p = s && s.puntos.find((pp) => String(pp.x) === sec);
       if (!p || typeof p.y !== 'number') return;
-      total++; const over = p.y > CRIT.limite, warn = !over && p.y > CRIT.guia; if (over) sobre++; else if (warn) enGuia++;
+      total++; const e = estadoTand(p.y, c.rep.kvAT), over = e === ESTADOS.ROJO, warn = e === ESTADOS.NARANJA; if (over) sobre++; else if (warn) enGuia++;
       const cx = X(i) - (nb * bw) / 2 + (k + 0.5) * bw, yy = Y(p.y);
       const rect = el('rect', { x: cx - bw / 2, y: yy, width: Math.max(bw - 1, 1), height: Math.max(y0 - yy, 0), fill: over ? '#c0392b' : c.color, rx: 1 });
       if (c.tenue) rect.setAttribute('opacity', '0.55');
       if (over) { rect.setAttribute('stroke', '#7f1d1d'); rect.setAttribute('stroke-width', '1'); }
-      const estado = over ? 'SUPERA límite (1%)' : warn ? 'sobre guía (0.5%)' : 'dentro de norma';
-      rect.appendChild(el('title', {})).textContent = `${sec} · ${c.rep.label}${c.rep.config ? ' · ' + c.rep.config : ''} · ${c.tension}: ${p.y}% — ${estado} [${CRIT.norma}]`;
+      const estado = over ? 'supera 1.0%, límite de servicio (IEEE)' : warn ? (p.y > CRIT.guia ? 'investigar: supera 0.5% (NETA e IEEE)' : 'investigar: supera 0.4% desde 230 kV (IEEE)') : 'cumple NETA e IEEE';
+      rect.appendChild(el('title', {})).textContent = `${sec} · ${c.rep.label}${c.rep.config ? ' · ' + c.rep.config : ''} · ${c.tension}: ${p.y}% — ${estado}`;
       svg.appendChild(rect); }); });
     return { svg, total, sobre, guia: enGuia };
   }
@@ -408,7 +423,7 @@ export function montarPanelTand(cont, items) {
       const tx = el('text', { x: L - 8, y: yy + 4, fill: '#8a97a5', 'font-size': 10, 'text-anchor': 'end', 'font-family': 'IBM Plex Mono, monospace' }); tx.textContent = (v > 0 ? '+' : '') + v.toFixed(2); svg.appendChild(tx); });
     // Guías ±umbral.
     [TIPUP_UMBRAL, -TIPUP_UMBRAL].forEach((v) => svg.appendChild(el('line', { x1: L, y1: Y(v), x2: W - R, y2: Y(v), stroke: '#b07d12', 'stroke-width': 1, 'stroke-dasharray': '5 4' })));
-    svg.appendChild(Object.assign(el('text', { x: W - R, y: Y(TIPUP_UMBRAL) - 4, fill: '#b07d12', 'font-size': 9, 'text-anchor': 'end' }), { textContent: `±${TIPUP_UMBRAL}% umbral` }));
+    svg.appendChild(Object.assign(el('text', { x: W - R, y: Y(TIPUP_UMBRAL) - 4, fill: '#b07d12', 'font-size': 9, 'text-anchor': 'end' }), { textContent: `±${TIPUP_UMBRAL}% · práctica, sin norma` }));
     // Etiquetas X + título.
     secs.forEach((sec, i) => { const tx = el('text', { x: X(i), y: H - B + 18, fill: '#5b6876', 'font-size': 10, 'text-anchor': 'middle', 'font-family': 'IBM Plex Mono, monospace' }); tx.textContent = sec; svg.appendChild(tx); });
     svg.appendChild(Object.assign(el('text', { x: (L + W - R) / 2, y: H - 6, fill: '#5b6876', 'font-size': 10, 'text-anchor': 'middle' }), { textContent: 'Sección — ΔFP = FP@alta − FP@baja (signo = señal) →' }));
@@ -431,19 +446,19 @@ export function montarPanelTand(cont, items) {
     let svg = null;
     if (modo === 'tendencia') {
       svg = svgTendencia(secs, tens, repsVis);
-      cap.textContent = `Tendencia año tras año: eje X = informe (en el tiempo), BARRAS por sección (color por sección) — la misma sección queda alineada entre años para leer su evolución. ${tens.length > 1 ? 'Tensión: barra llena = ' + tens[0] + ', tenue = ' + tens[1] + '. ' : ''}Criterio ${CRIT.norma}: guía ${CRIT.guia}% / límite ${CRIT.limite}%.`;
+      cap.textContent = `Tendencia año tras año: eje X = informe (en el tiempo), BARRAS por sección (color por sección) — la misma sección queda alineada entre años para leer su evolución. ${tens.length > 1 ? 'Tensión: barra llena = ' + tens[0] + ', tenue = ' + tens[1] + '. ' : ''}${criterioTxt(repsVis)}.`;
     } else if (modo === 'tipup') {
       svg = datos && svgTipUp(datos.tipups, secs, repsVis);
-      cap.textContent = `Tip-up (ΔFP = FP@tensión alta − FP@baja por sección): mide la dependencia del FP con la tensión. ΔFP≈0 plano (sano); ΔFP>+${TIPUP_UMBRAL}% posible ionización en vacíos / descargas parciales (INVESTIGAR); ΔFP<−${TIPUP_UMBRAL}% tip-down (humedad superficial o tierra de núcleo faltante). No requiere corrección de temperatura (es diferencia a igual T). Umbral ±${TIPUP_UMBRAL}% ⚠️ a verificar. Requiere ≥2 tensiones por sección.`;
+      cap.textContent = `Tip-up (ΔFP = FP@tensión alta − FP@baja por sección): mide la dependencia del FP con la tensión. ΔFP≈0 plano (sano); ΔFP>+${TIPUP_UMBRAL}% posible ionización en vacíos / descargas parciales (INVESTIGAR); ΔFP<−${TIPUP_UMBRAL}% tip-down (humedad superficial o tierra de núcleo faltante). No requiere corrección de temperatura (es diferencia a igual T). ±${TIPUP_UMBRAL}% es práctica de campo, no lo fija NETA ni IEEE. Requiere ≥2 tensiones por sección.`;
     } else {
       const r = svgPorDevanado(secs, tens, repsVis);
       svg = r && r.svg;
       if (r) {
         const ok = r.total - r.sobre - r.guia;
-        const partes = [`${ok}/${r.total} dentro de norma`];
-        if (r.guia) partes.push(`${r.guia} sobre guía (>${CRIT.guia}%)`);
-        if (r.sobre) partes.push(`${r.sobre} SUPERA límite (>${CRIT.limite}%, en rojo)`);
-        cap.textContent = `Por devanado: eje X = sección de aislamiento ROTULADA (precisión de qué devanado es y contra qué); barras por informe (color por informe, ver leyenda${tens.length > 1 ? ' · 2 tensiones: llena/tenue' : ''}). Criterio ${CRIT.norma} — guía ${CRIT.guia}% / límite ${CRIT.limite}%. Veredicto: ${partes.join(' · ')}.`;
+        const partes = [`${ok}/${r.total} cumplen`];
+        if (r.guia) partes.push(`${r.guia} por investigar`);
+        if (r.sobre) partes.push(`${r.sobre} fuera del límite de servicio (> ${CRIT.limite.toFixed(1)}%, en rojo)`);
+        cap.textContent = `Por devanado: eje X = sección de aislamiento ROTULADA (precisión de qué devanado es y contra qué); barras por informe (color por informe, ver leyenda${tens.length > 1 ? ' · 2 tensiones: llena/tenue' : ''}). ${criterioTxt(repsVis)}. Veredicto: ${partes.join(' · ')}.`;
       }
     }
     if (svg) chartBox.appendChild(svg);

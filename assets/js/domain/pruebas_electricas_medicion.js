@@ -1,0 +1,454 @@
+// ══════════════════════════════════════════════════════════════
+// PRUEBAS ELÉCTRICAS — Qué se midió en un bloque (o en un informe) · dominio puro
+// ──────────────────────────────────────────────────────────────
+// De las series y tablas que transcribió la IA saca el dato que las normas califican:
+// la peor lectura de cada prueba y lo que hace falta para juzgarla (la placa del buje,
+// el índice de polarización, la forma del patrón de excitación…). Lo usan la tarjeta
+// de calificación, el detalle y los límites de las gráficas: una sola medición, un solo
+// veredicto (99 §285).
+//
+// Lo que no se puede leer con seguridad (unidad desconocida, toma C2, lectura de 15 s)
+// NO se adivina: queda sin dato. Funciones puras, sin DOM ni Firestore. node --test.
+// ══════════════════════════════════════════════════════════════
+
+import { metricaPrueba, contextoPrueba, evaluarMultiNorma, codigoSeccion } from './pruebas_electricas_multinorma.js';
+import {
+  llano, familiaPrueba, faseDe, devanadoDe, esNucleo, esIP, esDAR, esCapacitancia, factorGohm, minutosDe
+} from './pruebas_electricas_rotulos.js';
+import {
+  limpio, gruposDeFases, peorDesbalance, desbalancesPorDevanado, formaBloque, medirRelacion
+} from './pruebas_electricas_fases.js';
+
+const num = (v) => {
+  if (v === '' || v == null || typeof v === 'boolean') return null;
+  const n = Number(typeof v === 'string' ? v.trim().replace(',', '.') : v);
+  return Number.isFinite(n) ? n : null;
+};
+const arr = (v) => (Array.isArray(v) ? v : []);
+const mayor = (...v) => { const n = v.flat().map(num).filter((x) => x != null); return n.length ? Math.max(...n) : null; };
+const menor = (...v) => { const n = v.flat().map(num).filter((x) => x != null); return n.length ? Math.min(...n) : null; };
+const puntosDe = (b) => arr(b && b.series).flatMap((s) => arr(s && s.puntos).map((p) => ({ serie: String(s.nombre || ''), x: p && p.x, y: num(p && p.y), extra: (p && p.extra) || {}, p })));
+
+// «Factor de corrección»: multiplica al factor de potencia, no es uno.
+const RE_FACTOR_CORR = /fact\w*\.?\s*(de\s*)?(corr|temp)|corr\w*\.?\s*fact/;
+// Serie que acompaña a la medición (temperatura, tensión, corriente, límite). Las palabras
+// van al INICIO y las unidades entre paréntesis: «Tan δ @ 10 kV» y «FP a 20 °C» sí miden.
+const RE_ACOMPANA = /^(temp|humedad|tension|voltaje|corriente|limite|(valor )?minim)|\(\s*(°\s*c|[kmµμu]?[av])\s*\)/;
+const esAcompanante = (rotulo) => RE_ACOMPANA.test(llano(rotulo));
+
+/* ─── Aislamiento: el GΩ y los índices (IP, DAR) no se mezclan ──── */
+
+/** Factor a GΩ del bloque: su unidad o, si falta, la que diga el título entre paréntesis. */
+function aGohm(b) {
+  const f = factorGohm(b && b.unidad);
+  if (f != null || String((b && b.unidad) || '').trim()) return f;
+  const m = String((b && b.titulo) || '').match(/\(([^)]*)\)\s*$/);
+  return m ? factorGohm(m[1]) : null;
+}
+/** Bloque que solo trae índices (IP, DAR): no tiene ohmios. */
+const esBloqueIndice = (b) => aGohm(b) == null && [b && b.prueba, b && b.titulo].some((t) => esIP(t) || esDAR(t));
+
+const RE_TIEMPO = /tiempo|time|minuto|segundo|\(\s*(s|seg|min)\s*\)/;
+const RE_CON_MINUTOS = /\d\s*(min|minutos?|s|seg|segundos?)(?![a-z])/;
+/** Minuto al que se tomó una lectura, si el informe lo dice (curva de megger), o null. */
+function minutoDe(b, { serie, x }) {
+  const eje = llano(b && b.eje_x);
+  if (RE_CON_MINUTOS.test(llano(x))) return minutosDe(x);
+  if (RE_TIEMPO.test(eje) && num(x) != null) {
+    const xs = puntosDe(b).map((q) => num(q.x)).filter((v) => v != null);
+    const enSegundos = /\(\s*(s|seg)|segundo/.test(eje) || (!/min/.test(eje) && Math.max(...xs) > 20);
+    return minutosDe(x, enSegundos);
+  }
+  return RE_CON_MINUTOS.test(llano(serie)) ? minutosDe(serie) : null;
+}
+
+// Lecturas de resistencia de aislamiento de un bloque, en GΩ. Las normas hablan de la
+// lectura de 1 minuto: la de 15 s o la de 10 min de una curva no se califican.
+function lecturasGohm(b) {
+  const f = aGohm(b);
+  if (f == null) return [];
+  return puntosDe(b).filter((q) => q.y != null && !esAcompanante(q.serie) && ![q.serie, q.x].some((r) => esIP(r) || esDAR(r)))
+    .filter((q) => { const t = minutoDe(b, q); return t == null || Math.abs(t - 1) < 0.05; })
+    .map((q) => ({ rotulo: [q.serie, typeof q.x === 'number' ? '' : q.x].filter(Boolean).join(' · '), gohm: limpio(q.y * f), punto: q.p }));
+}
+const rotuloConTitulo = (l, b) => (devanadoDe(l.rotulo) ? l.rotulo : [l.rotulo, devanadoDe(b.titulo)].filter(Boolean).join(' · '));
+
+/** Aislamiento de los DEVANADOS que trae un bloque: [{rotulo, gohm}]. */
+export function lecturasAislamiento(b) {
+  if (familiaPrueba(b) !== 'aislamiento' || esBloqueIndice(b)) return [];
+  return lecturasGohm(b).filter((l) => !esNucleo(l.rotulo)).map((l) => ({ rotulo: rotuloConTitulo(l, b), gohm: l.gohm }));
+}
+
+/** Aislamiento del NÚCLEO (MΩ, el menor) que trae un bloque, o null. */
+export function nucleoMohm(b) {
+  const familia = familiaPrueba(b);
+  if (familia !== 'nucleo' && familia !== 'aislamiento') return null;
+  // En ohmios a secas y sin decir «aislamiento» es la continuidad de la puesta a tierra.
+  if (aGohm(b) === 1e-9 && !/aisl/.test(llano(`${b.prueba} ${b.titulo}`))) return null;
+  const l = lecturasGohm(b).filter((q) => familia === 'nucleo' || esNucleo(q.rotulo));
+  return menor(l.map((q) => limpio(q.gohm * 1000)));
+}
+
+/** El bloque de aislamiento solo con lo que se califica, en GΩ (sin IP, DAR ni núcleo). */
+export function soloAislamiento(bloque) {
+  const f = esBloqueIndice(bloque) ? null : aGohm(bloque);
+  const valen = new Set(f == null ? [] : lecturasGohm(bloque).filter((l) => !esNucleo(l.rotulo)).map((l) => l.punto));
+  return {
+    ...bloque,
+    unidad: 'GΩ',
+    series: arr(bloque && bloque.series)
+      .map((s) => ({ ...s, puntos: arr(s.puntos).filter((p) => valen.has(p)).map((p) => ({ ...p, y: limpio(num(p.y) * f) })) }))
+      .filter((s) => s.puntos.length)
+  };
+}
+
+/** Peor (menor) índice de polarización que trae el informe, en series, extras o tablas. */
+export function ipMinimo(bloques) {
+  const vals = [];
+  for (const b of arr(bloques).filter((x) => x && !x.evaluado && familiaPrueba(x) === 'aislamiento')) {
+    const puntos = puntosDe(b);
+    const conNombre = puntos.filter((q) => esIP(q.serie) || esIP(q.x));
+    vals.push(...conNombre.map((q) => q.y));
+    for (const q of puntos) for (const k of Object.keys(q.extra)) if (esIP(k)) vals.push(num(q.extra[k]));
+    // Bloque aparte titulado «Índice de polarización», con series «Valor», «AT-T»…
+    if (!conNombre.length && esBloqueIndice(b) && [b.prueba, b.titulo].some(esIP) && !esDAR(b.prueba)) {
+      vals.push(...puntos.filter((q) => !esDAR(q.serie) && !esDAR(q.x) && !RE_CON_MINUTOS.test(llano(`${q.serie} ${q.x}`))).map((q) => q.y));
+    }
+    const cols = arr(b.tabla && b.tabla.columnas);
+    cols.forEach((c, i) => { if (esIP(c)) for (const fila of arr(b.tabla.filas)) vals.push(num(arr(fila)[i])); });
+  }
+  return menor(vals.filter((v) => v > 0)); // un 0 es una casilla vacía, no un índice
+}
+
+/* ─── Collar caliente, siempre en mW ──────────────────────────── */
+// Factor a mW de la unidad de potencia que diga un texto, o null si no dice ninguna. El
+// orden importa: «milivatios» contiene «vatio».
+const aMiliW = (texto) => {
+  const t = llano(String(texto == null ? '' : texto).replace(/[µμ]/g, 'u'));
+  if (/(^|[^a-z])uw([^a-z]|$)|micro\s?(w|v)at/.test(t)) return 1e-3;
+  if (/(^|[^a-z])mw([^a-z]|$)|mil+i\s?(w|v)at/.test(t)) return 1;
+  return /(^|[^a-z])w([^a-z]|$)|watt|vatio/.test(t) ? 1e3 : null;
+};
+
+/**
+ * El bloque de collar con sus pérdidas en mW (sin la corriente de fuga). La unidad sale
+ * del bloque, de la serie o del título. Sin ninguna son mW, que es como se le pide a la
+ * IA; si el bloque declara otra cosa (µA, %), la serie no es una pérdida y se quita.
+ */
+export function soloCollar(bloque) {
+  const unidad = String((bloque && bloque.unidad) || '').trim();
+  const factor = (s) => aMiliW(unidad) ?? aMiliW(s.nombre) ?? aMiliW(bloque && bloque.titulo) ?? (unidad ? null : 1);
+  return {
+    ...bloque,
+    unidad: 'mW',
+    series: arr(bloque && bloque.series)
+      .filter((s) => { const n = String((s && s.nombre) || ''); return s && !/[µμum]A(?![a-z])/.test(n) && !/corriente|current/i.test(n) && factor(s) != null; })
+      .map((s) => { const f = factor(s); return f === 1 ? s : { ...s, puntos: arr(s.puntos).map((p) => (num(p.y) == null ? p : { ...p, y: limpio(num(p.y) * f) })) }; })
+  };
+}
+
+/* ─── Factor de potencia de los devanados ─────────────────────── */
+
+// ¿Es un factor de potencia? Fuera quedan la capacitancia, la corriente, los vatios, la
+// placa, los límites y el factor de corrección. «Factor de pérdidas» sí lo es.
+const esFP = (rotulo) => {
+  const t = llano(rotulo).replace(/(factor|tangente|angulo) de perdidas?/g, 'fp');
+  return !esCapacitancia(rotulo) && !RE_FACTOR_CORR.test(t) && !esAcompanante(rotulo)
+    && !/^cap|corriente|perdida|watt|\((m?a|m?w)\)|limite|placa|anterior/.test(t);
+};
+/** ¿El rótulo es de un factor de potencia ya corregido a 20 °C? */
+export const esA20 = (rotulo) => { const t = llano(rotulo); return /corr(?!ient)|20\s*°?\s*c(?![a-z])/.test(t) && esFP(rotulo); };
+const RE_POR_UNIDAD = /^\(?\s*(p\.?\s?u\.?|por unidad|adimensional)\s*\)?$/;
+
+/**
+ * Las series del bloque que son factor de potencia de los devanados. Si el informe trae el
+ * medido y el corregido a 20 °C (en otra serie o en el `extra` del punto), queda SOLO el
+ * corregido: a esa temperatura dan su límite las dos normas. Cada serie que trae valores
+ * corregidos queda marcada con `a20`.
+ */
+export function seriesFp(b) {
+  const u = String((b && b.unidad) || '').trim();
+  if (esCapacitancia(u) || /[mµ]?[AW]$/.test(u) || RE_POR_UNIDAD.test(llano(u))) return [];
+  const lecturas = arr(b && b.series).filter((s) => s && esFP(s.nombre || ''));
+  const corregidas = lecturas.filter((s) => esA20(s.nombre));
+  if (corregidas.length) return corregidas.map((s) => ({ ...s, a20: true }));
+  return lecturas.map((s) => {
+    let a20 = false;
+    const puntos = arr(s.puntos).map((p) => {
+      const ex = (p && p.extra) || {};
+      const k = Object.keys(ex).find((q) => esA20(q) && num(ex[q]) != null);
+      if (k == null) return p;
+      a20 = true;
+      return { ...p, y: num(ex[k]), a20: true };
+    });
+    return { ...s, puntos, ...(a20 ? { a20 } : {}) };
+  });
+}
+
+/** Mayor FP (%) de un bloque; manda el corregido a 20 °C si lo trae. */
+export const fpMaximo = (b) => mayor(seriesFp(b).flatMap((s) => arr(s.puntos).map((p) => p && p.y)));
+
+/**
+ * Todos los bloques de tan δ de UN informe en uno solo, con las series que se califican.
+ * La misma tensión partida en dos bloques (AT en uno, MT/BT en otro) vuelve a ser una
+ * serie; si dos series comparten sección, se distinguen con el título de su bloque.
+ * @param {Array} bloques  bloques de tan δ del informe
+ * @returns {object|null}
+ */
+export function unirTand(bloques) {
+  const series = [];
+  const secciones = (s) => new Set(s.puntos.map((p) => String(p.x)));
+  for (const b of arr(bloques)) for (const s of seriesFp(b)) {
+    const todo20 = !!s.a20 && esA20(s.nombre);
+    const puntos = arr(s.puntos).filter(Boolean).map((p) => (todo20 ? { ...p, a20: true } : p));
+    const igual = series.find((o) => o.nombre === s.nombre);
+    if (igual && !puntos.some((p) => secciones(igual).has(String(p.x)))) { igual.puntos.push(...puntos); continue; }
+    let nombre = igual ? `${s.nombre} · ${(b && b.titulo) || 'otro bloque'}` : s.nombre;
+    for (let n = 2; series.some((o) => o.nombre === nombre); n += 1) nombre = `${s.nombre} (${n})`;
+    series.push({ ...s, nombre, puntos });
+  }
+  return series.length ? { ...arr(bloques)[0], series } : null;
+}
+
+// Secciones (CH, CHL…) que el bloque trae YA corregidas a 20 °C: el valor sin corregir
+// que guardó el resumen del informe no debe volver a competir con ellas.
+const seccionesA20 = (b) => seriesFp(b).filter((s) => s.a20)
+  .flatMap((s) => arr(s.puntos).filter((p) => p && num(p.y) != null && (p.a20 || esA20(s.nombre))).map((p) => codigoSeccion(p.x)));
+
+/* ─── Bujes: cada uno contra SU placa ─────────────────────────── */
+const soloC2 = (t) => /c2/i.test(String(t || '')) && !/c1/i.test(String(t || ''));
+
+// Qué dice un rótulo de buje: FP o capacitancia, si es el valor de placa y si ya es una
+// variación. «PF» en mayúsculas es factor de potencia; «pF», picofaradios.
+function magnitudBuje(rotulo) {
+  if (RE_FACTOR_CORR.test(llano(rotulo))) return null; // multiplica al FP, no es un FP
+  const crudo = String(rotulo == null ? '' : rotulo);
+  const farad = esCapacitancia(crudo) || /\(pf\)/.test(crudo) || /^cap/.test(llano(crudo));
+  const t = llano(crudo.replace(/[pnµμu]F(?![A-Za-z])|\(pf\)/g, ' '));
+  if (soloC2(crudo)) return null;
+  const placa = /placa|nameplate|nominal|fabrica|factory/.test(t);
+  const variacion = /[Δ∆]/.test(crudo) || /(^|[^a-z])(dif|desv|variac|delta|error)/.test(t.replace(/tan\s*delta/g, 'tan'));
+  if (!farad && /(^|[^a-z])(tan\w*|fp|f\.?\s?p\.?|pf|df|factor)([^a-z]|$)/.test(t)) return variacion ? null : { mag: 'fp', placa };
+  if (farad || /(^|[^a-z0-9])(cap\w*|c1)([^a-z0-9]|$)/.test(t)) return { mag: variacion ? 'dcap' : 'cap', placa: placa && !variacion };
+  return null;
+}
+
+/** Datos por buje de TODOS los bloques: [{fp:[], fpPlaca, cap, capPlaca, dcap}]. */
+function leerBujes(bloques) {
+  const bujes = new Map();
+  arr(bloques).forEach((b, i) => {
+    if (soloC2(b.titulo) || soloC2(b.prueba)) return;
+    const dev = devanadoDe(b.titulo);
+    const u = String(b.unidad || '');
+    const magY = esCapacitancia(u) ? 'cap' : (!u.trim() || /%|fp|tan|pf/i.test(u)) ? 'fp' : null;
+    const fichaDe = (x) => {
+      const r = llano(x);
+      const base = /^[hxy]\d/.test(r) ? r : [dev || devanadoDe(x), r].join('|');
+      // Mismo rótulo en otro bloque que ya trae su propio FP: son bujes distintos.
+      let k = base;
+      const previo = bujes.get(k);
+      if (previo && previo.bloque !== i && previo.fp.length && magY === 'fp') k = `${base}#${i}`;
+      if (!bujes.has(k)) bujes.set(k, { bloque: i, fp: [], corregido: [] });
+      return bujes.get(k);
+    };
+    const anotar = (f, m, v, rotulo = '') => {
+      if (!m || v == null) return;
+      if (m.mag === 'fp') {
+        if (m.placa) f.fpPlaca ??= v;
+        else (/corr|20\s*°?\s*c(?![a-z])/.test(llano(rotulo)) ? f.corregido : f.fp).push(v);
+      } else if (m.mag === 'dcap') f.dcap ??= v;
+      else if (m.placa) f.capPlaca ??= v;
+      else f.cap ??= v;
+    };
+    const rotulos = [];
+    for (const s of arr(b.series)) {
+      const n = String(s.nombre || '');
+      if (soloC2(n) || /(^|[^a-z])(ma|mw|w|kv)\)|corriente|perdida/.test(llano(n))) continue;
+      // «C1» a secas en un bloque de FP es el FP de C1, no su capacitancia.
+      const dicha = magnitudBuje(n);
+      const m = (dicha && !(dicha.mag === 'cap' && magY === 'fp' && !/cap/i.test(n) && !esCapacitancia(n)) && dicha) || (magY ? { mag: magY, placa: /placa|nominal|fabrica/.test(llano(n)) } : null);
+      for (const p of arr(s.puntos)) {
+        if (soloC2(p.x)) continue;
+        const f = fichaDe(p.x);
+        if (!rotulos.some((r) => r.f === f)) rotulos.push({ r: llano(p.x), f });
+        anotar(f, m, num(p.y), n);
+        for (const k of Object.keys(p.extra || {})) anotar(f, magnitudBuje(k), num(p.extra[k]), k);
+      }
+    }
+    // La tabla del informe completa lo que las series no traen (casi siempre, la placa).
+    const cols = arr(b.tabla && b.tabla.columnas).map(magnitudBuje);
+    const filas = arr(b.tabla && b.tabla.filas).filter((f) => !arr(f).some(soloC2));
+    if (!cols.some(Boolean)) return;
+    const porPosicion = rotulos.length === filas.length;
+    filas.forEach((fila, j) => {
+      const celdas = arr(fila).map(llano);
+      const hallado = rotulos.find((r) => r.r && celdas.includes(r.r)) || (porPosicion && !rotulos.some((r) => filas.some((q) => arr(q).map(llano).includes(r.r))) ? rotulos[j] : null);
+      if (!hallado && rotulos.length) return;
+      const rotulo = arr(fila).find((c, q) => !cols[q] && String(c).trim()) || `fila ${j}`;
+      const f = hallado ? hallado.f : fichaDe(rotulo);
+      const yaTieneFp = f.fp.length || f.corregido.length;
+      cols.forEach((m, q) => { if (!(m && m.mag === 'fp' && !m.placa && yaTieneFp)) anotar(f, m, num(arr(fila)[q]), b.tabla.columnas[q]); });
+    });
+  });
+  return [...bujes.values()].map((f) => ({ ...f, fp: f.corregido.length ? f.corregido : f.fp }));
+}
+
+/**
+ * FP de bujes CANÓNICO a partir de los bloques de bushing/buje (ADR-013): el peor tan δ
+ * medido y, contra la PLACA de cada buje, la peor desviación de FP y de capacitancia C1
+ * (es como lo piden NETA e IEEE, 99 §285). Los campos contra placa solo salen si el
+ * informe la trae; si la trae de unos bujes y de otros no, dice de cuántos falta. Puro y
+ * portable: lo usan el shell y la Cloud Function. `null` si el informe no trae bujes.
+ * @param {Array} bloques
+ * @returns {{fp_max_pct:(number|null), dc1_max_pct:(number|null), dc1_aumento_max_pct?:number,
+ *   dfp_placa_max_pct?:number, fp_ratio_placa_max?:number, bujes_sin_fp_placa?:number,
+ *   bujes_sin_c1_placa?:number}|null}
+ */
+export function derivarBushing(bloques) {
+  const bujes = leerBujes(arr(bloques).filter((b) => b && familiaPrueba(b) === 'bushing'))
+    .map((f) => ({
+      fp: mayor(f.fp),
+      ratio: f.fpPlaca > 0 && f.fp.length ? f.fp.map((v) => v / f.fpPlaca) : null,
+      dcap: f.capPlaca > 0 && f.cap != null ? (f.cap - f.capPlaca) / f.capPlaca * 100 : (f.dcap ?? null)
+    })).filter((f) => f.fp != null || f.dcap != null);
+  const fpMax = mayor(bujes.map((f) => f.fp));
+  const ratios = bujes.flatMap((f) => f.ratio || []);
+  const deltas = bujes.map((f) => f.dcap).filter((d) => d != null);
+  if (fpMax == null && !deltas.length) return null;
+  const sinFp = bujes.filter((f) => f.fp != null && !f.ratio).length;
+  const sinC1 = bujes.filter((f) => f.dcap == null).length;
+  return {
+    fp_max_pct: fpMax != null ? +fpMax.toFixed(4) : null,
+    dc1_max_pct: deltas.length ? +Math.max(...deltas.map(Math.abs)).toFixed(3) : null,
+    ...(deltas.length ? { dc1_aumento_max_pct: +Math.max(...deltas).toFixed(3) } : {}),
+    ...(ratios.length ? {
+      dfp_placa_max_pct: +Math.max(...ratios.map((r) => Math.abs(r - 1) * 100)).toFixed(2),
+      fp_ratio_placa_max: +Math.max(...ratios).toFixed(3)
+    } : {}),
+    ...(ratios.length && sinFp ? { bujes_sin_fp_placa: sinFp } : {}),
+    ...(deltas.length && sinC1 ? { bujes_sin_c1_placa: sinC1 } : {})
+  };
+}
+
+/* ─── Reactancia de dispersión / impedancia de cortocircuito ──── */
+
+/** Diferencia % contra la placa y de cada fase contra el promedio de las tres. */
+export function medirReactancia(b) {
+  const esPlaca = (t) => /placa|nameplate|nominal|fabrica|garantiz/.test(llano(t));
+  const esDif = (t) => /[Δ∆]/.test(String(t)) || /(^|[^a-z])(dif|desv|variac|error)/.test(llano(t));
+  const enPct = /%/.test((b && b.unidad) || '');
+  const puntos = puntosDe(b).filter((q) => q.y != null && !esPlaca(q.serie) && !esDif(q.serie));
+  const placaSerie = (x) => { const q = puntosDe(b).find((r) => esPlaca(r.serie) && !esDif(r.serie) && String(r.x) === String(x)); return q ? q.y : null; };
+  const deExtra = (q, cumple) => { const k = Object.keys(q.extra).find((r) => cumple(r) && num(q.extra[r]) != null); return k == null ? null : { k, v: num(q.extra[k]) }; };
+  const placaDe = (q) => {
+    const e = deExtra(q, (k) => esPlaca(k) && !esDif(k));
+    return e && (!/%/.test(e.k) || enPct) ? e.v : (placaSerie(q.x) ?? placaTabla(q.x));
+  };
+  // La placa también puede estar solo en la tabla del informe: en la fila de esa toma, o
+  // en la única que hay.
+  const iPlaca = arr(b && b.tabla && b.tabla.columnas).findIndex((c) => esPlaca(c) && !esDif(c) && (!/%/.test(c) || enPct));
+  const placaTabla = (x) => {
+    if (iPlaca < 0) return null;
+    const filas = arr(b.tabla.filas).map(arr);
+    const f = filas.find((r) => r.some((c, j) => j !== iPlaca && llano(c) === llano(x))) || (filas.length === 1 ? filas[0] : null);
+    return f ? num(f[iPlaca]) : null;
+  };
+  const difPlaca = [], difPromedio = [];
+  // El valor medido de cada toma, para compararlo con el ensayo anterior (IEEE §7.2.12.5).
+  const valores = {};
+  const par = devanadoDe(b && b.titulo) || devanadoDe(b && b.prueba);
+  const anotar = (x, dev, v) => { valores[[par || dev, llano(x), llano(b && b.unidad)].join('|')] = limpio(v); };
+  const enGrupo = new Set();
+  const grupos = gruposDeFases({ ...b, series: arr(b && b.series).filter((s) => !esPlaca(s.nombre) && !esDif(s.nombre)) });
+  for (const g of grupos.filter((q) => q.fases.length === 3)) {
+    const prom = g.fases.reduce((a, f) => a + f.y, 0) / 3;
+    if (!prom) continue;
+    anotar(g.x, g.dev, prom);
+    g.fases.forEach((f) => { enGrupo.add(f.punto); difPromedio.push(Math.abs(f.y - prom) / Math.abs(prom) * 100); });
+    // El equivalente trifásico es el promedio de las tres fases: eso va contra la placa.
+    const placa = g.fases.map((f) => placaDe({ x: f.punto.x, extra: f.punto.extra || {} })).find((v) => v);
+    if (placa) difPlaca.push(Math.abs(prom - placa) / Math.abs(placa) * 100);
+  }
+  for (const q of puntos) {
+    const dicho = deExtra(q, esDif);
+    if (dicho) (/prom/.test(llano(dicho.k)) ? difPromedio : difPlaca).push(Math.abs(dicho.v));
+    const placa = enGrupo.has(q.p) || faseDe(q.x) || faseDe(q.serie) ? null : placaDe(q);
+    if (placa) difPlaca.push(Math.abs(q.y - placa) / Math.abs(placa) * 100);
+    if (!enGrupo.has(q.p) && !faseDe(q.x) && !faseDe(q.serie)) anotar(q.x, devanadoDe(q.serie), q.y);
+  }
+  return { difPlaca: limpio(mayor(difPlaca)), difPromedio: limpio(mayor(difPromedio)), valores };
+}
+
+/* ─── Todo junto: bloque e informe se miden IGUAL ─────────────── */
+
+/**
+ * Lo que las normas califican, leído de un conjunto de bloques.
+ * @param {Array} bloques
+ * @returns {{medido:object, bushing:(object|null), ip_min:(number|null)}}
+ */
+export function medirBloques(bloques) {
+  const bs = arr(bloques).filter((b) => b && !b.evaluado);
+  const de = (f) => bs.filter((b) => familiaPrueba(b) === f);
+  const medido = {};
+  const poner = (k, o) => { if (Object.values(o).some((v) => v != null && (!Array.isArray(v) || v.length))) medido[k] = o; };
+  poner('tand', { valor: mayor(de('tand').map(fpMaximo)), a20: [...new Set(de('tand').flatMap(seccionesA20))] });
+  const exc = de('excitacion'), formas = exc.map(formaBloque).filter(Boolean);
+  poner('excitacion', { valor: mayor(exc.map((b) => peorDesbalance('excitacion', b))), forma: formas.find((f) => f !== 'HLH') || formas[0] || null });
+  const rel = de('relacion').map(medirRelacion);
+  poner('relacion', { desviacion: mayor(rel.map((r) => r.desviacion)), entreFases: mayor(rel.map((r) => r.entreFases)), externas: mayor(rel.map((r) => r.externas)) });
+  const porDevanado = {};
+  for (const b of de('resistencia')) for (const [d, v] of Object.entries(desbalancesPorDevanado('resistencia', b))) porDevanado[d] = mayor(porDevanado[d], v);
+  poner('resistencia', { porDevanado: Object.keys(porDevanado).length ? porDevanado : null });
+  poner('aislamiento', { lecturas: bs.flatMap(lecturasAislamiento) });
+  poner('nucleo', { mohm: menor(bs.map(nucleoMohm)) });
+  const rea = de('reactancia').map(medirReactancia);
+  poner('reactancia', { difPlaca: mayor(rea.map((r) => r.difPlaca)), difPromedio: mayor(rea.map((r) => r.difPromedio)) });
+  if (medido.reactancia) medido.reactancia.valores = Object.assign({}, ...rea.map((r) => r.valores));
+  poner('collar', { valor: mayor(de('collar').map((b) => puntosDe(soloCollar(b)).map((q) => q.y)).flat()) });
+  return { medido, bushing: derivarBushing(bs), ip_min: ipMinimo(bs) };
+}
+
+const conDatos = (o) => Object.fromEntries(Object.entries(o || {}).filter(([, v]) => v != null));
+
+/**
+ * El informe con lo que se midió en todos sus bloques. El buje guardado cede ante el
+ * recalculado (los informes viejos lo guardaron sin compararlo con la placa).
+ * @param {object} inf  informe con campos canónicos
+ * @param {Array} bloques
+ */
+export function completarInforme(inf, bloques) {
+  const m = medirBloques(bloques);
+  const bushing = m.bushing || (inf && inf.bushing) ? { ...conDatos(inf && inf.bushing), ...conDatos(m.bushing) } : null;
+  return { ...inf, medido: m.medido, ...(bushing ? { bushing } : {}), ...(m.ip_min != null ? { ip_min: m.ip_min } : {}) };
+}
+
+/**
+ * Veredicto por norma de UN bloque, con la misma cuenta que la tarjeta del informe.
+ * Lo que el informe trae repartido en otro bloque (el IP aparte, la placa del buje)
+ * también cuenta: `conCriterios` lo adjunta como `bloque.informe`.
+ * @param {object} bloque
+ * @param {object} [base]  { minClase, kvs }
+ * @returns {{familia:(string|null), valor:(number|null), ctx:object, mn:object}}
+ */
+export function medirBloque(bloque, base = {}) {
+  const familia = (bloque && bloque.evaluado && bloque.evaluado.familia) || familiaPrueba(bloque);
+  const resto = (bloque && bloque.informe) || {};
+  const b = { ...(resto.kvs ? { kvs: resto.kvs } : {}), ...(resto.equipoNuevo ? { equipoNuevo: true } : {}), ...base };
+  if (bloque && bloque.evaluado) { // gráfica de tendencia: se califica el informe vigente
+    const { inf, valor } = bloque.evaluado;
+    const ctx = contextoPrueba(familia, inf, b);
+    return { familia, valor, ctx, mn: evaluarMultiNorma(familia, valor, ctx) };
+  }
+  const m = medirBloques([bloque]);
+  const mini = {
+    medido: m.medido,
+    bushing: m.bushing ? { ...conDatos(resto.bushing), ...conDatos(m.bushing) } : null,
+    ip_min: menor(m.ip_min, resto.ip_min)
+  };
+  const valor = metricaPrueba(familia, mini, b);
+  const ctx = contextoPrueba(familia, mini, b);
+  return { familia, valor, ctx, mn: evaluarMultiNorma(familia, valor, ctx) };
+}
+
+/** Contexto normativo de UN bloque (el equivalente a `contextoPrueba`). */
+export const contextoBloque = (familia, bloque, base = {}) => medirBloque(bloque, base).ctx;

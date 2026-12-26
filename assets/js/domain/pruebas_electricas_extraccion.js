@@ -20,6 +20,8 @@
 // Funciones puras, sin DOM ni Firestore. Testeable con node --test.
 // ══════════════════════════════════════════════════════════════
 
+import { deltaExternas } from './pruebas_electricas_multinorma.js';
+
 /* ─── Normalización de texto ──────────────────────────────────── */
 // Quita acentos, colapsa espacios y baja a minúsculas. Conserva
 // dígitos, separadores decimales, '%', letras y guiones.
@@ -264,14 +266,9 @@ function tras(texto, etiquetas, { min, max, unidad } = {}) {
 }
 
 /* ─── Corriente de excitación · Δ entre fases ─────────────────── */
-// El desbalance normativo es entre las DOS fases mayores del devanado
-// AT (la fase central cae naturalmente más baja): Δ = (mayor − 2ª
-// mayor) / mayor · 100. NO (max−min)/max.
-function deltaDosMayores(corrientes) {
-  const desc = corrientes.slice().sort((a, b) => b - a);
-  if (desc.length < 2 || desc[0] <= 0) return null;
-  return Math.round(((desc[0] - desc[1]) / desc[0]) * 100 * 100) / 100;
-}
+// El desbalance de IEEE (C57.152 p. 34) es entre las fases EXTERNAS, A y C, sobre la mayor
+// de las dos; la central (B) cae naturalmente más baja y no entra. Las tres lecturas
+// llegan en el orden del informe: A, B, C.
 
 function extraerExcitacion(texto) {
   const traza = {};
@@ -337,7 +334,7 @@ function extraerExcitacion(texto) {
 
   if (fases && fases.length === 3) {
     corriente_ma = Math.max(...fases);
-    if (delta == null) delta = deltaDosMayores(fases);
+    if (delta == null) delta = Math.round((deltaExternas({ A: fases[0], C: fases[2] }) ?? 0) * 100) / 100;
     traza.delta = `${delta}% (fases ${fases.join('/')} mA · ${traza.fuente || ''})`;
     traza.corriente_ma = `${corriente_ma} mA`;
   }
