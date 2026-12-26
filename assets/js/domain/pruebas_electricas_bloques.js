@@ -317,18 +317,46 @@ export function familiaMA(bloque) {
 // esto el MISMO día se ve como informes distintos. Si no reconoce el formato,
 // devuelve el texto tal cual (o el año). Pura.
 const _MESES_ES = { enero: 1, febrero: 2, marzo: 3, abril: 4, mayo: 5, junio: 6, julio: 7, agosto: 8, septiembre: 9, setiembre: 9, octubre: 10, noviembre: 11, diciembre: 12 };
+const _MESES = { ..._MESES_ES, ene: 1, jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, abr: 4, apr: 4, april: 4, may: 5, jun: 6, june: 6, jul: 7, july: 7, ago: 8, aug: 8, august: 8, sep: 9, sept: 9, september: 9, oct: 10, october: 10, nov: 11, november: 11, dic: 12, dec: 12, december: 12 };
 const _pad2 = (n) => String(n).padStart(2, '0');
+const _sinTildes = (s) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+// Las formas de escribir una fecha. El texto tiene que casar ENTERO: si trae algo más (la
+// fecha de emisión, otra palabra), adivinar cuál es el día del ensayo movería el informe.
+// De un ensayo de dos días («18 y 19 de enero») cuenta el último.
+const _FORMAS = (() => {
+  const S = '[/.\\-]', d = '\\d{1,2}', y = '\\s*(?:[-–/,]|y|al?)\\s*', de = '[\\s/.,\\-–]*(?:del?\\s*)?', mes = `(${Object.keys(_MESES).join('|')})\\.?`;
+  const re = (x) => new RegExp(`^${x}$`);
+  return {
+    dma: re(`(?:${d}(?:${S}${d}(?:${S}\\d{4})?)?${y})?(${d})${S}(${d})${S}(\\d{4}|\\d{2})`),
+    amd: re(`(?:\\d{4}${S}${d}${S}${d}${y})?(\\d{4})${S}(${d})${S}(${d})`),
+    junta: /^((?:19|20)\d{2})(0[1-9]|1[0-2])(\d{2})$/,
+    diaMes: re(`(?:${d}(?:${de}${mes.replace('(', '(?:')}(?:${de}\\d{4})?)?${y})*(${d})${de}${mes}(?:${de}(\\d{4}|\\d{2}))?`),
+    mesDia: re(`${mes}${de}(?:${d}${y})*(${d})(?!\\d)${de}(\\d{4}|\\d{2})`),
+    soloMes: re(`(?:${mes}|(0?[1-9]|1[0-2])(?=${S}\\d{4}$))(?:${de}(\\d{4}|\\d{2}))?`)
+  };
+})();
 export function etiquetaFecha(fecha, ano) {
   const s = String(fecha == null ? '' : fecha).trim();
   if (!s) return ano != null ? String(ano) : 's/a';
-  let m;
-  if ((m = s.match(/^(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{4})$/))) return `${_pad2(m[1])}/${_pad2(m[2])}/${m[3]}`;      // DD/MM/YYYY
-  if ((m = s.match(/^(\d{4})[/.\-](\d{1,2})[/.\-](\d{1,2})$/))) return `${_pad2(m[3])}/${_pad2(m[2])}/${m[1]}`;      // YYYY/MM/DD
-  const low = s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');                                       // con nombre de mes (es)
-  const mes = Object.keys(_MESES_ES).find((k) => low.includes(k));
-  const dia = low.match(/\b(\d{1,2})\b/), anio = low.match(/\b(\d{4})\b/);
-  if (mes && dia && anio) return `${_pad2(dia[1])}/${_pad2(_MESES_ES[mes])}/${anio[1]}`;
-  return s;
+  // El año de dos cifras solo vale si es el del informe; sin año, el del informe.
+  const anio = (a) => (a == null ? ano : a.length === 4 ? a : 2000 + Number(a) === Number(ano) ? ano : null);
+  const vale = (d, m) => d >= 1 && d <= 31 && m >= 1 && m <= 12;
+  // «01/19/2024» solo puede ser el 19 de enero.
+  const dma = (d, m, a) => (a == null ? null : vale(d, m) ? `${_pad2(+d)}/${_pad2(+m)}/${a}` : vale(m, d) ? `${_pad2(+m)}/${_pad2(+d)}/${a}` : null);
+  const low = _sinTildes(s).replace(/\s+/g, ' ');
+  const n = low.replace(/^fecha(?: de(?:l)? (?:ensayo|prueba)s?)?\s*:?\s*/, '').replace(/[t\s]+\d{1,2}:\d{2}[\d:.,\s]*(?:z|[ap]\.?\s?m\.?)?$/, '').replace(/\s*([/.\-–])\s*/g, '$1').replace(/[.\s]+$/, '');
+  // Primero sin el día de la semana: «mar. 22/12/2026» es un martes, no marzo.
+  for (const x of [n.replace(/^(?:(?:lun|mar|mie|jue|vie|sab|dom)[a-z]*[.,]?|del?|desde(?: el)?|los?(?: dias?)?)\s*(?=\d)/, ''), n]) {
+    let m;
+    const r = (m = x.match(_FORMAS.dma)) ? dma(m[1], m[2], anio(m[3]))
+      : (m = x.match(_FORMAS.amd) || x.match(_FORMAS.junta)) ? dma(m[3], m[2], m[1])
+        : (m = x.match(_FORMAS.diaMes)) ? dma(m[1], _MESES[m[2]], anio(m[3]))
+          : (m = x.match(_FORMAS.mesDia)) ? dma(m[2], _MESES[m[1]], anio(m[3])) : null;
+    if (r) return r;
+  }
+  // Con algo más escrito, pero el mes en letras: el primer día y el primer año que diga.
+  const largo = Object.keys(_MESES_ES).find((k) => low.includes(k)), dia = low.match(/\b(\d{1,2})\b/), cuatro = low.match(/\b(\d{4})\b/);
+  return largo && dia && cuatro ? `${_pad2(dia[1])}/${_pad2(_MESES_ES[largo])}/${cuatro[1]}` : s;
 }
 
 // Orden CRONOLÓGICO real de un informe por su etiqueta "DD/MM/YYYY" → AAAAMMDD.
@@ -339,7 +367,10 @@ export function ordenInforme(repLabel, ano) {
   // sufijo de config (" · estrella") cuando dos informes coinciden en fecha.
   const m = String(repLabel == null ? '' : repLabel).match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
   if (m) return Number(m[3]) * 10000 + Number(m[2]) * 100 + Number(m[1]);
-  return (Number(ano) || 0) * 10000;
+  // «Marzo de 2024» o «03/2024»: sin día, pero va antes que agosto.
+  const x = _sinTildes(String(repLabel == null ? '' : repLabel)).replace(/\s*·.*$/, '').trim().match(_FORMAS.soloMes);
+  const mes = x && (x[3] == null || Number(x[3]) % 100 === Number(ano) % 100) ? _MESES[x[1]] || Number(x[2]) : 0;
+  return (Number(ano) || 0) * 10000 + mes * 100;
 }
 
 // Pruebas a las que alguna norma les pone número: un informe que solo trae SFRA o DRM no
@@ -357,17 +388,52 @@ const calificables = (inf) => CON_NUMERO.filter((k) => metricaPrueba(k, inf) != 
  */
 export function ordenarInformes(informes) {
   const clave = (inf) => {
-    const orden = ordenInforme(etiquetaFecha(inf.fecha, inf.ano), inf.ano);
-    return [inf.ano != null ? Number(inf.ano) || 0 : Math.floor(orden / 10000), orden, calificables(inf)];
+    return [ordenInforme(etiquetaFecha(inf.fecha, inf.ano), inf.ano), calificables(inf)];
   };
   return (Array.isArray(informes) ? informes : []).filter(Boolean).map((inf) => ({ inf, k: clave(inf) }))
-    .sort((a, b) => a.k[0] - b.k[0] || a.k[1] - b.k[1] || a.k[2] - b.k[2]).map((e) => e.inf);
+    .sort((a, b) => a.k[0] - b.k[0] || a.k[1] - b.k[1]).map((e) => e.inf);
 }
 
 /** El informe que dice cómo está la unidad HOY: el último con alguna prueba calificable. */
 export function informeVigente(informes) {
   const orden = ordenarInformes(informes);
   return orden.filter((inf) => calificables(inf) > 0).pop() || orden[orden.length - 1] || null;
+}
+
+/** ¿Son del mismo día? Si la fecha no trae día o no se entiende, solo si son del mismo año y dicen lo mismo. */
+export function mismaJornada(a, b) {
+  const clave = (inf) => {
+    const rotulo = etiquetaFecha(inf.fecha, inf.ano), orden = ordenInforme(rotulo, inf.ano);
+    return orden % 100 ? orden : `${orden}|${_sinTildes(rotulo)}`;
+  };
+  return !!a && !!b && clave(a) === clave(b);
+}
+
+/**
+ * TODOS los informes de la última jornada, con el vigente de primero. El móvil se ensaya el
+ * mismo día en estrella y en delta, y cada informe trae unas pruebas: con uno solo, una
+ * tan δ por investigar en el otro salía como «No realizada» y la unidad, «dentro de norma».
+ * Entra también uno más nuevo cuyo detalle no se pudo leer: con él, el verde del anterior ya
+ * no vale, pero lo que el anterior trae mal se sigue viendo.
+ */
+export function informesVigentes(informes) {
+  const orden = ordenarInformes(informes), vigente = informeVigente(orden), iv = orden.indexOf(vigente);
+  return vigente ? [vigente, ...orden.filter((inf, i) => i !== iv && (mismaJornada(inf, vigente) || (i > iv && inf.sin_detalle)))] : [];
+}
+
+/**
+ * Los del mismo año que el vigente (y sin decir otro mes) cuya fecha no trae el día: pueden
+ * ser del mismo ensayo. No se cuentan, porque nadie leyó esa fecha, pero hay que decirlo.
+ */
+export function informesSinDia(informes) {
+  const orden = (inf) => ordenInforme(etiquetaFecha(inf.fecha, inf.ano), inf.ano), cuentan = informesVigentes(informes), v = cuentan.length ? orden(cuentan[0]) : 0;
+  return ordenarInformes(informes).filter((inf) => !cuentan.includes(inf) && [Math.floor(v / 100) * 100, Math.floor(v / 10000) * 10000].includes(orden(inf)));
+}
+
+/** El año guardado no es el de la fecha: uno de los dos está mal, y el orden depende de eso. */
+export function anoNoCuadra(inf) {
+  const m = etiquetaFecha(inf.fecha, inf.ano).match(/^\d\d\/\d\d\/(\d{4})$/);
+  return !!m && inf.ano != null && Number(m[1]) !== Number(inf.ano);
 }
 
 // Etiqueta corta de CONFIGURACIÓN de un informe para desambiguar dos del MISMO día

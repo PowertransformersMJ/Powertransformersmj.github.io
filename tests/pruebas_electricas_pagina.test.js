@@ -129,6 +129,65 @@ describe('cada recuadro señala el número que se calificó', () => {
     assert.equal(kpi(), 'fuera de norma');
     assert.match(fila(/aislamiento del transformador/), /fuera de norma · 1\.35%/);
   });
+  test('estrella y delta del mismo día: titular, tabla y tendencia dicen lo mismo', async () => {
+    const del = (id, mas) => ({ ...informe(id, 2024, u, mas), fecha: '19/01/2024' });
+    const delta = del('d', { config: 'delta', relacion: [{ desviacion_pct: 0.1 }], resistencia: [{ devanado: 'AT', delta_max_pct: 0.4 }], aislamiento: [{ gohm: 8.98 }] });
+    const estrella = del('y', { config: 'estrella', tand: [{ code: 'CL', valor_pct: 0.5128 }], relacion: [{ desviacion_pct: 0.1 }] });
+    const sfra = del('s', { config: 'SFRA delta' });
+    for (const l of [[delta, estrella, sfra], [sfra, estrella, delta]]) {
+      await mostrar(u, l, {});
+      assert.equal(kpi(), 'investigar');
+      assert.match(fila(/aislamiento del transformador/), /investigar · 0\.513% · estrella/);
+      assert.doesNotMatch(fila(/aislamiento del transformador/), /No realizada/);
+      assert.match(fila(/Resistencia de devanados/), /dentro de norma.*delta/);
+      assert.match(fila(/Relación/), /dentro de norma.*(delta y estrella|estrella y delta)/);
+      assert.match(fila(/SFRA/), /Realizada · .*huella de referencia/);
+      assert.match(fila(/Collar/), /No realizada/);
+      assert.match(texto($('matrix')), /Informes del mismo día/);
+    }
+    // Con un solo informe la tabla se lee como antes, sin decir de cuál sale.
+    await mostrar(u, [delta], {});
+    assert.equal(kpi(), 'dentro de norma');
+    assert.match(texto($('matrix')), /Informe 2024 · cada valor medido/);
+    assert.doesNotMatch(fila(/Resistencia de devanados/), /delta/);
+  });
+  test('dos informes del mismo día: lo que falta leer y lo corregido a mano se dicen', async () => {
+    const del = (id, mas) => ({ ...informe(id, 2024, u, mas), fecha: '19/01/2024' });
+    const delta = del('d', { config: 'delta', tand: [{ code: 'CH', valor_pct: 0.3 }] });
+    P.datos.bloques = async (_, id) => { if (id === 'y') throw new Error('sin red'); return null; };
+    P.datos.unidades([u]); await espera(); await P.abrirUnidad(0); await P.llegan([delta, del('y', { config: 'estrella' })]);
+    assert.equal(kpi(), 'vigilar / verificar');
+    assert.match(fila(/aislamiento del transformador/), /vigilar \/ verificar · delta · falta leer el detalle del informe · estrella/);
+    await P.llegan([delta, { ...del('y', { config: 'estrella' }), fecha: '20/06/2024' }]);
+    assert.match(fila(/aislamiento del transformador/), /vigilar \/ verificar · 19\/01\/2024 · falta leer el detalle del informe · 20\/06\/2024/);
+    assert.match(texto($('matrix')), /Informes que cuentan \(19\/01\/2024, 20\/06\/2024\)/);
+    // La corrección manda, pero la lectura peor del PDF se avisa aunque mande el otro informe.
+    const y = del('y2', { config: 'estrella', tand: [{ code: 'CH', valor_pct: 0.3 }], editados: ['tand:CH'] });
+    await mostrar(u, [{ ...delta, id: 'd2', tand: [{ code: 'CH', valor_pct: 0.6 }] }, y], { y2: [tand('Tan δ @ 10 kV', 3.2, 0.3, 0.3)] });
+    assert.match(fila(/aislamiento del transformador/), /investigar · 0\.6% · delta · CH corregido a mano \(del PDF se leyó 3\.2%: fuera de norma\) · estrella/);
+    assert.doesNotMatch(texto($('matrix')), /· ·/);
+  });
+  test('dos informes con igual fecha y conexión se distinguen, y sin día no se afirma «mismo día»', async () => {
+    const con = (id, fecha, pct) => ({ ...informe(id, 2024, u, { tand: [{ code: 'CH', valor_pct: pct }] }), fecha });
+    await mostrar(u, [con('a', '19/01/2024', 0.3), con('b', '19/01/2024', 0.6)], {});
+    assert.match(fila(/aislamiento del transformador/), /investigar · 0\.6% · 19\/01\/2024 · estrella \(2\)/);
+    assert.match(texto($('matrix')), /Informes del mismo día \(19\/01\/2024 · estrella \(2\), 19\/01\/2024 · estrella\)|Informes del mismo día \(19\/01\/2024 · estrella, 19\/01\/2024 · estrella \(2\)\)/);
+    // El «(2)» nombra al mismo informe en la tabla, los botones y la tendencia, sea cual sea el peor.
+    for (const [a, b, c] of [[0.2, 0.7, 0.3], [0.7, 0.2, 0.3], [0.2, 0.3, 0.7]]) {
+      const l = [con('a', '19/01/2024', a), con('b', '19/01/2024', b), con('c', '19/01/2024', c)];
+      await mostrar(u, l, { b: [tand('Tan δ @ 10 kV', b, b, b)], c: [tand('Tan δ @ 10 kV', c, c, c)] });
+      const n = ['', ' (2)', ' (3)'][[a, b, c].indexOf(0.7)], quien = `19/01/2024 · estrella${n}`;
+      assert.ok(fila(/aislamiento del transformador/).includes(`0.7% · ${quien}`), quien);
+      assert.ok(texto($('tendencia-cont')).includes(`informe ${quien} · resultado: investigar`), quien);
+      assert.match(texto($('bloques-cont')), /estrella \(3\).*estrella \(2\)|estrella \(2\).*estrella \(3\)/);
+    }
+    await mostrar(u, [con('a', '19/01/2024', 0.3), con('b', 'Enero de 2024', 0.6)], {});
+    assert.match(texto($('matrix')), /El informe Enero de 2024 no se cuenta aquí \(por sí solo da «investigar»\): su fecha no dice el día/);
+    await mostrar(u, [con('a', '19/01/2024', 0.3), con('b', '19/01/2004', 1.3)], {});
+    assert.match(texto($('matrix')), /El informe 19\/01\/2004 está guardado con año 2024, y la fecha es la que decide/);
+    await mostrar(u, [con('a', '', 0.3), con('b', '', 0.6)], {});
+    assert.match(texto($('matrix')), /Informes sin el día en la fecha/);
+  });
   test('dos bloques de tan δ: el panel los cuenta todos', async () => {
     await mostrar(u, [informe('d', 2024, u)], { d: [tand('Tan δ @ 10 kV', 0.32, 0.3, 0.35), tand('Tan δ @ 2 kV', 0.72, 0.3, 1.35)] });
     assert.match(texto($('pe-consolidado')), /4\/6 cumplen · 1 por investigar · 1 fuera del límite de servicio/);
