@@ -40,7 +40,7 @@ import {
 import { conCriterios } from './domain/pruebas_electricas_criterios.js';
 import { evaluarMultiNorma, segmentarPorCuerpo, CUERPOS, ORDEN_CUERPOS, esEquipoNuevo, pruebasEditadas, pruebaCorregida, filasCorregidas, corregidoSinMarca, metricaPrueba, leidoSinConfirmar, deltaResistencia } from './domain/pruebas_electricas_multinorma.js';
 import {
-  derivarBushing, bloquesMultiAno, ordenInforme, ordenarInformes, informeVigente, informesVigentes, configInforme,
+  derivarBushing, bloquesMultiAno, ordenInforme, ordenarInformes, informeVigente, informesVigentes, mismaJornada, configInforme,
   etiquetaFecha, familiaMA, excluidaDelOverlay
 } from './domain/pruebas_electricas_bloques.js';
 import { completarInforme, conAno, unirTand } from './domain/pruebas_electricas_medicion.js';
@@ -1063,7 +1063,13 @@ function etiquetasInformes(infos) {
   const cnt = {};
   for (const m of meta) cnt[m.label] = (cnt[m.label] || 0) + 1;
   const out = new Map();
-  for (const m of meta) out.set(m.id, (cnt[m.label] > 1 && m.config) ? `${m.label} · ${m.config}` : m.label);
+  const veces = {};
+  // Dos con la misma fecha y conexión se numeran, siempre en el mismo orden.
+  for (const m of [...meta].sort((a, b) => (String(a.id) < String(b.id) ? -1 : 1))) {
+    const t = (cnt[m.label] > 1 && m.config) ? `${m.label} · ${m.config}` : m.label;
+    veces[t] = (veces[t] || 0) + 1;
+    out.set(m.id, veces[t] > 1 ? `${t} (${veces[t]})` : t);
+  }
   return out;
 }
 
@@ -1287,23 +1293,32 @@ const rangoFila = (f) => (f.estado.nivel >= 0 ? f.estado.nivel + 3 : f.estado ==
 function filaJornada(filas) {
   const orden = filas.slice().sort((a, b) => rangoFila(b) - rangoFila(a)), [peor] = orden;
   if (filas.length < 2 || rangoFila(peor) < 2) return peor;
-  const iguales = orden.filter((f) => rangoFila(f) === rangoFila(peor)), conDato = orden.filter((f) => f.medida);
+  const conDato = orden.filter((f) => f.medida), sinLeer = filas.filter((f) => f.sinLeer);
+  // Una corrección a mano que tapa una lectura peor se avisa aunque ese informe no mande.
+  const iguales = orden.filter((f) => rangoFila(f) === rangoFila(peor) || /del PDF se leyó/.test(f.nota || ''));
   const cuerpos = peor.cuerpos.map((c, i) => conDato.map((f) => f.cuerpos[i]).reduce((a, b) => (b.estado.nivel > a.estado.nivel ? b : a), c));
   const dicho = new Map(); // el mismo resultado en dos informes se dice una vez
-  for (const f of iguales) { const t = `${f.texto === 'OK' ? '' : f.texto}${f.nota || ''}`; dicho.set(t, new Set(dicho.get(t)).add(f.etiqueta)); }
-  const texto = [...dicho].map(([t, e]) => [t, [...e].filter(Boolean).join(' y ')].filter(Boolean).join(' · ')).join(' · ');
-  return { ...peor, cuerpos, texto, nota: '' };
+  for (const f of iguales) {
+    const t = [f.texto === 'OK' ? '' : f.texto, (f.nota || '').replace(/^ · /, '')].filter(Boolean).join(' · ');
+    dicho.set(t, new Set(dicho.get(t)).add(f.etiqueta));
+  }
+  const partes = [...dicho].map(([t, e]) => [t, [...e].filter(Boolean).join(' y ')].filter(Boolean).join(' · '));
+  // El verde de uno no aprueba la prueba si falta leer otro del mismo día.
+  const enDuda = peor.medida && peor.estado.nivel < ESTADOS.AMBAR.nivel && sinLeer.length > 0;
+  if (enDuda) partes.push(`falta leer el detalle del informe · ${sinLeer.map((f) => f.etiqueta).join(' y ')}`);
+  return { ...peor, cuerpos, estado: enDuda ? ESTADOS.AMBAR : peor.estado, texto: partes.join(' · '), nota: '' };
 }
 
 /** @param {Array} informes  los de la última jornada, con el vigente de primero */
 function renderScorecard(cont, informes) {
   if (!cont) return;
   const etq = etiquetasInformes(informes);
-  const conf = informes.map(configInforme), distintas = conf.every((c, i) => c && conf.indexOf(c) === i);
-  const porInforme = informes.map((inf, i) => filasInforme(inf).map((f) => ({ ...f, etiqueta: distintas ? conf[i] : etq.get(inf.id) })));
+  const mismoDia = informes.every((o) => mismaJornada(o, informes[0]));
+  const conf = informes.map(configInforme), unica = (c) => mismoDia && c && conf.filter((o) => o === c).length === 1;
+  const porInforme = informes.map((inf, i) => filasInforme(inf).map((f) => ({ ...f, etiqueta: unica(conf[i]) ? conf[i] : etq.get(inf.id), sinLeer: !!inf.sin_detalle })));
   const filas = FAMILIAS_SCORE.map((_, i) => filaJornada(porInforme.map((l) => l[i])));
   const [inf] = informes, varios = informes.length > 1;
-  const cap = `${varios ? `Informes del mismo día (${informes.map((i) => etq.get(i.id)).join(', ')}): en cada prueba cuenta el resultado más estricto. Cada` : `Informe ${inf.ano || 's/a'} · cada`} valor medido se compara por separado con NETA e IEEE; el resultado es el más estricto. No depende de la calificación del laboratorio. Las pruebas no realizadas se listan igual.`;
+  const cap = `${varios ? `${!mismoDia ? 'Informes que cuentan' : /^\d\d\/\d\d\/\d{4}/.test(etq.get(inf.id)) ? 'Informes del mismo día' : 'Informes sin el día en la fecha'} (${informes.map((i) => etq.get(i.id)).join(', ')}): en cada prueba cuenta el resultado más estricto. Cada` : `Informe ${inf.ano || 's/a'} · cada`} valor medido se compara por separado con NETA e IEEE; el resultado es el más estricto. No depende de la calificación del laboratorio. Las pruebas no realizadas se listan igual.`;
   const body = filas.map((f) => {
     const contenido = (f.estado.nivel < 0
       ? esc(f.texto)

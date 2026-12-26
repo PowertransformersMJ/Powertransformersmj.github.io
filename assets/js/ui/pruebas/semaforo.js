@@ -183,7 +183,9 @@ export function estadoInforme(inf, opts = {}) {
  * @returns {object} estado del dominio
  */
 export function estadoVigente(informes, opts = {}) {
-  return estadoGlobal(informesVigentes(informes).map((inf) => estadoInforme(inf, opts)));
+  const jornada = informesVigentes(informes), estado = estadoGlobal(jornada.map((inf) => estadoInforme(inf, opts)));
+  // Si falta leer uno de los del día, los demás no bastan para un verde.
+  return estado.nivel >= 0 && estado.nivel < ESTADOS.AMBAR.nivel && jornada.some((inf) => inf.sin_detalle) ? ESTADOS.AMBAR : estado;
 }
 
 /**

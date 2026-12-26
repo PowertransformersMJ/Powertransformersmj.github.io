@@ -14,7 +14,7 @@ import { evaluarMultiNorma, segmentarPorCuerpo, deltaExternas, esEquipoNuevo, pr
 import { ESTADOS } from '../assets/js/domain/pruebas_electricas_semaforo.js';
 import { minNetaGohm, sanitizarInforme } from '../assets/js/domain/pruebas_electricas_schema.js';
 import { extraerMediciones, medicionesDelLector } from '../assets/js/domain/pruebas_electricas_extraccion.js';
-import { analisisTendencia, bloquesTendencia, resumenTendenciaParaIA } from '../assets/js/domain/pruebas_electricas_tendencia.js';
+import { analisisTendencia, anotarCambios, bloquesTendencia, resumenTendenciaParaIA } from '../assets/js/domain/pruebas_electricas_tendencia.js';
 import { recomendarPrueba, accionPrueba } from '../assets/js/domain/pruebas_electricas_recomendaciones.js';
 import { calificarPrueba, estadoInforme, estadoVigente, lineaTiempoInformes } from '../assets/js/ui/pruebas/semaforo.js';
 import { sinVeredicto } from '../assets/js/ui/pruebas/normas-html.js';
@@ -331,6 +331,64 @@ describe('varios informes el mismo día: cuentan todos', () => {
       assert.equal(m.tendencia, 'mejora');
       assert.equal(m.cambios.length, 1);
     }
+  });
+});
+
+describe('varios informes el mismo día: fechas, dudas y detalle sin leer', () => {
+  const inf = (id, fecha, mas) => ({ id, ano: 2024, fecha, ...mas });
+  const dorden = (a, b, ver) => { for (const l of [[a, b], [b, a]]) ver(l); };
+  const tend = (l, key) => analisisTendencia(l).find((m) => m.key === key);
+  test('la fecha escrita de otra forma no deja por fuera a un informe del mismo día', () => {
+    for (const f of ['19/01/24', '19-ene-2024', '2024-01-19 08:30']) {
+      dorden(inf('d', '19/01/2024', { relacion: [{ desviacion_pct: 0.1 }], aislamiento: [{ gohm: 8.98 }] }), inf('y', f, { tand: [{ valor_pct: 0.5128 }] }), (l) => assert.equal(estadoVigente(l), NARANJA, f));
+    }
+  });
+  test('dos meses distintos sin día no son el mismo día', () => {
+    for (const [antes, despues] of [['Marzo de 2024', 'Agosto de 2024'], ['19/01/24', '10/11/24'], ['10-ene-2024', '20-nov-2024']]) {
+      dorden(inf('a', antes, { tand: [{ valor_pct: 1.35 }] }), inf('b', despues, { tand: [{ valor_pct: 0.3 }] }), (l) => {
+        assert.deepEqual(informesVigentes(l).map((i) => i.id), ['b'], antes);
+        assert.equal(estadoVigente(l), VERDE);
+        assert.equal(tend(l, 'tand').tendencia, 'mejora');
+      });
+    }
+  });
+  test('si falta leer uno, el verde de otro no aprueba la unidad', () => {
+    const sano = inf('d', '19/01/2024', { tand: [{ valor_pct: 0.3 }] });
+    dorden(sano, inf('y', '19/01/2024', { sin_detalle: true }), (l) => { assert.equal(estadoVigente(l), AMBAR); assert.equal(tend(l, 'tand').estado, AMBAR); });
+    // Uno más nuevo sin leer: el verde del anterior ya no vale. Uno más viejo no estorba.
+    dorden(sano, inf('y', '20/06/2024', { sin_detalle: true }), (l) => { assert.equal(estadoVigente(l), AMBAR); assert.equal(tend(l, 'tand').estado, AMBAR); });
+    dorden(sano, inf('y', '10/01/2024', { sin_detalle: true }), (l) => assert.equal(estadoVigente(l), VERDE));
+    // Lo que ya está mal no se suaviza ni se tapa.
+    for (const f of ['19/01/2024', '20/06/2024']) dorden(inf('d', '19/01/2024', { tand: [{ valor_pct: 1.4 }] }), inf('y', f, { sin_detalle: true }), (l) => assert.equal(estadoVigente(l), ROJO));
+  });
+  test('una lectura en duda pesa igual en el estado y en la tendencia', () => {
+    const limpio = inf('d', '19/01/2024', { resistencia: [{ delta_max_pct: 0.9 }], relacion: [{ desviacion_pct: 0.1 }], tand: [{ code: 'CH', valor_pct: 0.3 }] });
+    for (const [key, mas] of [['resistencia', { resistencia: [{ delta_max_pct: 0.4, verificar: true }] }], ['relacion', { sin_confirmar: { relacion: 0.7 } }], ['tand', { tand: [{ code: 'CH', valor_pct: 0.2 }], pdf: { estado: 'extraido' } }]]) {
+      dorden(limpio, inf('y', '19/01/2024', mas), (l) => { assert.equal(estadoVigente(l), AMBAR, key); assert.equal(tend(l, key).estado, AMBAR, key); });
+    }
+  });
+  test('la reactancia se compara con la fecha anterior, no con el otro informe del día', () => {
+    const x = (id, fecha, v, kv = 110) => ({ id, ano: Number(fecha.slice(-4)), fecha, identidad: { tensiones: `${kv} / 13.8 kV` }, medido: { reactancia: { valores: { 'AT-BT|1||': v } } } });
+    const cambios = (l) => { anotarCambios(l); return Object.fromEntries(l.map((i) => [i.id, Object.values(i.medido.reactancia.cambios || {})[0] ?? null])); };
+    const v = x('v', '10/05/2022', 10), a = x('a', '19/01/2024', 10.19), b = x('b', '19/01/2024', 10.38);
+    for (const l of [[v, a, b], [b, a, v], [a, v, b]]) {
+      assert.deepEqual(cambios(l), { v: null, a: 1.9, b: 3.8 });
+      assert.equal(estadoVigente(l), NARANJA);
+      const m = tend(l, 'reactancia');
+      assert.deepEqual([m.estado, m.delta, m.tendencia], [NARANJA, 3.8, 'empeora']);
+    }
+    assert.deepEqual(cambios([a, b]), { a: null, b: null });
+    // El móvil: a 66 kV no cambió y a 110 kV sí. La tendencia dice el cambio, no el 0 %.
+    const l = [x('d1', '10/05/2022', 10.5, 66), x('y1', '10/05/2022', 10, 110), x('d2', '19/01/2024', 10.5, 66), x('y2', '19/01/2024', 10.4, 110)];
+    for (const o of [l, l.slice().reverse()]) { cambios(o); assert.deepEqual([tend(o, 'reactancia').delta, tend(o, 'reactancia').tendencia], [4, 'empeora']); }
+  });
+  test('a la IA que redacta le llega un dato por fecha', () => {
+    const d = inf('d', '19/01/2024', { config: 'delta', tand: [{ valor_pct: 0.2 }] }), y = inf('y', '19/01/2024', { config: 'estrella', tand: [{ valor_pct: 0.45 }] });
+    dorden(d, y, (l) => {
+      assert.deepEqual(resumenTendenciaParaIA(l), []);
+      const [m] = resumenTendenciaParaIA([...l, { id: 'v', ano: 2022, fecha: '10/05/2022', tand: [{ valor_pct: 0.3 }] }]);
+      assert.deepEqual(m.puntos.map((p) => p.y), [0.3, 0.45]);
+    });
   });
 });
 

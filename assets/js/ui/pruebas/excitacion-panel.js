@@ -24,7 +24,6 @@
 // ══════════════════════════════════════════════════════════════
 
 import { faseDe, kvDevanado } from '../../domain/pruebas_electricas_rotulos.js';
-import { gruposDeFases } from '../../domain/pruebas_electricas_fases.js';
 import { ESTADOS, UMBRALES } from '../../domain/pruebas_electricas_semaforo.js';
 import {
   evaluarMultiNorma, segmentarPorCuerpo, conteoPorCuerpo, deltaExternas, formaExcitacion
@@ -82,20 +81,6 @@ export function nivelDe(titulo, config, kvs) {
 // Fase A/B/C de una serie. Los rótulos que no la nombran con esa letra (H1-H0, 1U-1N, R)
 // los lee el mismo intérprete que usa el veredicto.
 const letraFase = (nombre) => (String(nombre).match(/\b([ABC])\b/) || [])[1] || faseDe(nombre) || (String(nombre).match(/Fase\s*([A-Z])/i) || [])[1];
-
-// Con UNA sola toma medida, el informe pone las fases en el eje («A (1N-1U)») y una serie
-// «I excitación»: se pasa a una serie por fase, que es como lee este panel. La toma sale
-// del título («… — TAP 08»).
-export function seriesPorFase(bloque) {
-  if (new Set((bloque.series || []).map((s) => letraFase(s.nombre)).filter(Boolean)).size > 1) return bloque;
-  const grupos = gruposDeFases(bloque).map((g) => ({ x: g.x, fases: g.fases.filter((f) => ORDEN_FASE.includes(f.fase)) })).filter((g) => g.fases.length > 1);
-  if (!grupos.length) return bloque;
-  const delTitulo = (String(bloque.titulo || '').match(/\b(?:TAP|toma|posici[oó]n)\s*[:#]?\s*(\d+\w?)\b/i) || [])[1] || '1';
-  const tomas = grupos.map((g) => (grupos.length > 1 ? String(g.x) : delTitulo));
-  const toma = (i) => (tomas.indexOf(tomas[i]) === i ? tomas[i] : `${tomas[i]} (${i + 1})`); // dos grupos con igual rótulo no se promedian
-  const puntos = (letra) => grupos.flatMap((g, i) => g.fases.filter((f) => f.fase === letra).map((f) => ({ ...f.punto, x: toma(i) })));
-  return { ...bloque, series: ORDEN_FASE.map((letra) => ({ nombre: `Fase ${letra}`, puntos: puntos(letra) })).filter((s) => s.puntos.length) };
-}
 
 // Lecturas {A,B,C} (mA) de un bloque de excitación para un TAP dado (o agregadas:
 // promedio por fase si el bloque tiene varias posiciones de TAP). Las series son
@@ -345,12 +330,11 @@ export function montarPanelExcitacion(cont, items) {
   const meds = [];
   reps.forEach((r) => r.excs.forEach((ex) => {
     const niv = nivelDe(ex.titulo, r.config, r.kvs);
-    const bloque = seriesPorFase(ex.bloque);
-    const taps = tapsDe(bloque);
+    const taps = tapsDe(ex.bloque);
     const lista = taps.length ? taps : [null];
     lista.forEach((tap) => {
-      const fases = fasesDe(bloque, tap);
-      const wfases = perdidasDe(bloque, tap);
+      const fases = fasesDe(ex.bloque, tap);
+      const wfases = perdidasDe(ex.bloque, tap);
       const ev = evaluarPatron(fases, r.config);
       meds.push({ rep: r, nivel: niv.label, dev: niv.dev, kv: niv.kv, testKv: niv.testKv, tap, fases, wfases, ev });
     });
