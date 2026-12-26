@@ -329,9 +329,9 @@ const _FORMAS = (() => {
   return {
     dma: re(`(?:${d}(?:${S}${d}(?:${S}\\d{4})?)?${y})?(${d})${S}(${d})${S}(\\d{4}|\\d{2})`),
     amd: re(`(?:\\d{4}${S}${d}${S}${d}${y})?(\\d{4})${S}(${d})${S}(${d})`),
-    junta: /^((?:19|20)\d{2})(\d{2})(\d{2})$/,
-    diaMes: re(`(?:${d}(?:${de}${mes.replace('(', '(?:')}(?:${de}\\d{4})?)?${y})?(${d})${de}${mes}(?:${de}(\\d{4}|\\d{2}))?`),
-    mesDia: re(`${mes}${de}(${d})(?!\\d)${de}(\\d{4}|\\d{2})`),
+    junta: /^((?:19|20)\d{2})(0[1-9]|1[0-2])(\d{2})$/,
+    diaMes: re(`(?:${d}(?:${de}${mes.replace('(', '(?:')}(?:${de}\\d{4})?)?${y})*(${d})${de}${mes}(?:${de}(\\d{4}|\\d{2}))?`),
+    mesDia: re(`${mes}${de}(?:${d}${y})*(${d})(?!\\d)${de}(\\d{4}|\\d{2})`),
     soloMes: re(`(?:${mes}|(0?[1-9]|1[0-2])(?=${S}\\d{4}$))(?:${de}(\\d{4}|\\d{2}))?`)
   };
 })();
@@ -343,9 +343,10 @@ export function etiquetaFecha(fecha, ano) {
   const vale = (d, m) => d >= 1 && d <= 31 && m >= 1 && m <= 12;
   // «01/19/2024» solo puede ser el 19 de enero.
   const dma = (d, m, a) => (a == null ? null : vale(d, m) ? `${_pad2(+d)}/${_pad2(+m)}/${a}` : vale(m, d) ? `${_pad2(+m)}/${_pad2(+d)}/${a}` : null);
-  const low = _sinTildes(s);
+  const low = _sinTildes(s).replace(/\s+/g, ' ');
   const n = low.replace(/^fecha(?: de(?:l)? (?:ensayo|prueba)s?)?\s*:?\s*/, '').replace(/[t\s]+\d{1,2}:\d{2}[\d:.,\s]*(?:z|[ap]\.?\s?m\.?)?$/, '').replace(/\s*([/.\-–])\s*/g, '$1').replace(/[.\s]+$/, '');
-  for (const x of [n, n.replace(/^(?:lun|mar|mie|jue|vie|sab|dom)[a-z]*[.,]?\s*(?=\d)/, '')]) {
+  // Primero sin el día de la semana: «mar. 22/12/2026» es un martes, no marzo.
+  for (const x of [n.replace(/^(?:(?:lun|mar|mie|jue|vie|sab|dom)[a-z]*[.,]?|del?|desde(?: el)?|los?(?: dias?)?)\s*(?=\d)/, ''), n]) {
     let m;
     const r = (m = x.match(_FORMAS.dma)) ? dma(m[1], m[2], anio(m[3]))
       : (m = x.match(_FORMAS.amd) || x.match(_FORMAS.junta)) ? dma(m[3], m[2], m[1])
@@ -425,8 +426,14 @@ export function informesVigentes(informes) {
  * ser del mismo ensayo. No se cuentan, porque nadie leyó esa fecha, pero hay que decirlo.
  */
 export function informesSinDia(informes) {
-  const orden = (inf) => ordenInforme(etiquetaFecha(inf.fecha, inf.ano), inf.ano), [vigente, ...mas] = informesVigentes(informes), v = vigente ? orden(vigente) : 0;
-  return v % 100 === 0 ? [] : ordenarInformes(informes).filter((inf) => !mas.includes(inf) && [Math.floor(v / 100) * 100, Math.floor(v / 10000) * 10000].includes(orden(inf)));
+  const orden = (inf) => ordenInforme(etiquetaFecha(inf.fecha, inf.ano), inf.ano), cuentan = informesVigentes(informes), v = cuentan.length ? orden(cuentan[0]) : 0;
+  return ordenarInformes(informes).filter((inf) => !cuentan.includes(inf) && [Math.floor(v / 100) * 100, Math.floor(v / 10000) * 10000].includes(orden(inf)));
+}
+
+/** El año guardado no es el de la fecha: uno de los dos está mal, y el orden depende de eso. */
+export function anoNoCuadra(inf) {
+  const m = etiquetaFecha(inf.fecha, inf.ano).match(/^\d\d\/\d\d\/(\d{4})$/);
+  return !!m && inf.ano != null && Number(m[1]) !== Number(inf.ano);
 }
 
 // Etiqueta corta de CONFIGURACIÓN de un informe para desambiguar dos del MISMO día

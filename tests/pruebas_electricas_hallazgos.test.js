@@ -9,7 +9,7 @@ import { conCriterios, familiaCriterio } from '../assets/js/domain/pruebas_elect
 import { medirBloque, completarInforme, soloAislamiento, soloCollar, unirTand } from '../assets/js/domain/pruebas_electricas_medicion.js';
 import { familiaPrueba, tensionesKv, factorGohm } from '../assets/js/domain/pruebas_electricas_rotulos.js';
 import { desbalancePorToma, desviacionPorFase } from '../assets/js/domain/pruebas_electricas_fases.js';
-import { familiaMA, derivarTablaTAP, ordenarInformes, informeVigente, informesVigentes, informesSinDia } from '../assets/js/domain/pruebas_electricas_bloques.js';
+import { familiaMA, derivarTablaTAP, ordenarInformes, informeVigente, informesVigentes, informesSinDia, anoNoCuadra } from '../assets/js/domain/pruebas_electricas_bloques.js';
 import { evaluarMultiNorma, segmentarPorCuerpo, deltaExternas, esEquipoNuevo, pruebasEditadas, claveFila, filasCorregidas } from '../assets/js/domain/pruebas_electricas_multinorma.js';
 import { ESTADOS } from '../assets/js/domain/pruebas_electricas_semaforo.js';
 import { minNetaGohm, sanitizarInforme } from '../assets/js/domain/pruebas_electricas_schema.js';
@@ -371,6 +371,11 @@ describe('varios informes el mismo día: fechas, dudas y detalle sin leer', () =
     for (const f of ['', 'Enero de 2024', 'No indica']) dorden(d, inf('y', f, { tand: [{ valor_pct: 0.6 }] }), (l) => assert.deepEqual(informesSinDia(l).map((i) => i.id), ['y'], f));
     for (const y of [inf('y', 'Mayo de 2024', {}), inf('y', '10/01/2024', {}), { ...inf('y', '', {}), ano: 2023 }]) dorden(d, y, (l) => assert.deepEqual(informesSinDia(l), []));
     assert.deepEqual(informesSinDia([inf('a', '', {}), inf('b', '', {})]), []);
+    // Aunque el vigente tampoco lo traiga: uno dice el mes y el otro nada.
+    for (const f of ['Marzo de 2024', '03/2024']) dorden(inf('y', '', { tand: [{ valor_pct: 1.4 }] }), inf('m', f, { collar: { max_mw: 30 } }), (l) => assert.deepEqual([informeVigente(l).id, informesSinDia(l).map((i) => i.id)], ['m', ['y']], f));
+  });
+  test('si el año guardado no es el de la fecha, se avisa', () => {
+    assert.deepEqual([['19/01/2004', 2024], ['19/01/2024', 2024], ['19/01/2024', '2024'], ['19/01/2024', null], ['Mayo', 2024], ['', 2024]].map(([fecha, ano]) => anoNoCuadra({ fecha, ano })), [true, false, false, false, false, false]);
   });
   test('la duda de un informe no baja la medición del otro, ni se le cuelga', () => {
     const v = { id: 'v', ano: 2022, fecha: '10/05/2022', tand: [{ valor_pct: 0.3 }] };

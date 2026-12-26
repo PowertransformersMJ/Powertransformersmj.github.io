@@ -182,7 +182,9 @@ describe('cada recuadro señala el número que se calificó', () => {
       assert.match(texto($('bloques-cont')), /estrella \(3\).*estrella \(2\)|estrella \(2\).*estrella \(3\)/);
     }
     await mostrar(u, [con('a', '19/01/2024', 0.3), con('b', 'Enero de 2024', 0.6)], {});
-    assert.match(texto($('matrix')), /La fecha de Enero de 2024 no trae el día, así que no se cuenta aquí/);
+    assert.match(texto($('matrix')), /El informe Enero de 2024 no se cuenta aquí \(por sí solo da «investigar»\): su fecha no dice el día/);
+    await mostrar(u, [con('a', '19/01/2024', 0.3), con('b', '19/01/2004', 1.3)], {});
+    assert.match(texto($('matrix')), /El informe 19\/01\/2004 está guardado con año 2024, y la fecha es la que decide/);
     await mostrar(u, [con('a', '', 0.3), con('b', '', 0.6)], {});
     assert.match(texto($('matrix')), /Informes sin el día en la fecha/);
   });

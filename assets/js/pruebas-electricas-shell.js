@@ -40,12 +40,12 @@ import {
 import { conCriterios } from './domain/pruebas_electricas_criterios.js';
 import { evaluarMultiNorma, segmentarPorCuerpo, CUERPOS, ORDEN_CUERPOS, esEquipoNuevo, pruebasEditadas, pruebaCorregida, filasCorregidas, corregidoSinMarca, metricaPrueba, leidoSinConfirmar, deltaResistencia } from './domain/pruebas_electricas_multinorma.js';
 import {
-  derivarBushing, bloquesMultiAno, ordenInforme, ordenarInformes, informeVigente, informesVigentes, informesSinDia, mismaJornada, configInforme,
+  derivarBushing, bloquesMultiAno, ordenInforme, ordenarInformes, informeVigente, informesVigentes, informesSinDia, anoNoCuadra, mismaJornada, configInforme,
   etiquetaFecha, familiaMA, excluidaDelOverlay
 } from './domain/pruebas_electricas_bloques.js';
 import { completarInforme, conAno, unirTand } from './domain/pruebas_electricas_medicion.js';
 import { familiaPrueba, tensionesKv, devanadoDe, noSonDeHoy } from './domain/pruebas_electricas_rotulos.js';
-import { renderMatriz, estadoVigente, lineaTiempoInformes, calificarPrueba, UNIDAD_LEIDO } from './ui/pruebas/semaforo.js';
+import { renderMatriz, estadoVigente, estadoInforme, lineaTiempoInformes, calificarPrueba, UNIDAD_LEIDO } from './ui/pruebas/semaforo.js';
 import { ESTADOS } from './domain/pruebas_electricas_semaforo.js';
 import { celdaCuerpoHtml, criteriosPorNormaHtml, insigniaCuerpo, sinVeredicto } from './ui/pruebas/normas-html.js';
 import { renderInformes } from './ui/pruebas/tabla-pruebas.js';
@@ -1332,10 +1332,14 @@ function renderScorecard(cont, informes) {
   }).join('');
   const ths = ORDEN_CUERPOS.map((id) => `<th>${esc(CUERPOS[id].nombre)}<br><span class="mn-alc">${esc(CUERPOS[id].alcance)}</span></th>`).join('');
   const aparte = [...new Set(informes.map((o) => textoAparte((state.bloquesCache.get(o.id) || {}).bloques || [], o)).filter(Boolean))].join(' ');
-  const sinDia = informesSinDia(state.informes).map((i) => etq.get(i.id));
+  const solo = (i) => { const e = estadoInforme(i, opcionesNorma(kvsDeInforme(i))); return e.nivel >= 0 ? e.etiqueta : ''; };
+  const avisos = [
+    ...informesSinDia(state.informes).map((i) => `El informe ${etq.get(i.id)} no se cuenta aquí${solo(i) ? ` (por sí solo da «${solo(i)}»)` : ''}: su fecha no dice el día o no se entiende. Si es del mismo ensayo, escríbela completa en «Editar datos».`),
+    ...state.informes.filter(anoNoCuadra).map((i) => `El informe ${etq.get(i.id)} está guardado con año ${i.ano}, y la fecha es la que decide cuál es el último: corrige el que esté mal en «Editar datos».`)
+  ];
   cont.innerHTML = `<table class="mn-score"><thead><tr><th>Prueba</th>${ths}<th>Resultado</th></tr></thead><tbody>${body}</tbody></table>` +
     `<p class="muted small" style="margin-top:8px">${esc(cap)}</p>`
-    + (sinDia.length ? `<p class="pe-aviso-mano">La fecha de ${esc(sinDia.join(' y de '))} no trae el día, así que no se cuenta aquí. Si es del mismo ensayo, escribe la fecha completa en «Editar datos».</p>` : '')
+    + avisos.map((t) => `<p class="pe-aviso-mano">${esc(t)}</p>`).join('')
     + (aparte ? `<p class="muted small">${esc(aparte)}</p>` : '');
 }
 
@@ -1885,7 +1889,7 @@ function agregarArchivos(fileList) {
     // Año deducido del nombre de archivo (determinista) antes de leer.
     const porNombre = detectarAno({ filename: file.name });
     const item = {
-      id: ++_itemSeq, file, ano: porNombre.ano, fechaNombre: porNombre.fecha || '',
+      id: ++_itemSeq, file, ano: porNombre.ano,
       textoPdf: '', leyendo: true, ocr: false, estado: 'En cola…'
     };
     UP.items.push(item);
@@ -2092,8 +2096,7 @@ async function extraerTexto(item) {
 function fechaKey(s) { return String(s == null ? '' : s).replace(/\s/g, ''); }
 function buscarInformeExistente(lista, fecha, ano) {
   const fk = fechaKey(fecha);
-  // Uno del mismo año guardado sin fecha puede ser este mismo: también se pregunta.
-  if (fk) return (lista || []).find((e) => fechaKey(e.fecha) === fk) || (lista || []).find((e) => !fechaKey(e.fecha) && e.ano === ano) || null;
+  if (fk) return (lista || []).find((e) => fechaKey(e.fecha) === fk) || null;
   if (ano != null) return (lista || []).find((e) => e.ano === ano) || null;
   return null;
 }
@@ -2193,16 +2196,13 @@ async function storeReport() {
             _diagnostico.campos.length ? _diagnostico.campos.join(', ') : 'sin datos',
             _diagnostico.traza);
         }
-        const ano = anoIA != null ? anoIA : item.ano;
         const informe = sanitizarInforme({
           ...mediciones,
-          unidadId, serie: UP.serie, ano,
-          // Sin IA no se lee la fecha: sin el día, el informe quedaba por fuera del estado de
-          // la unidad. La del nombre del archivo sirve si es del mismo año.
-          fecha: mediciones.fecha || (item.fechaNombre.endsWith(`/${ano}`) ? item.fechaNombre : ''),
+          unidadId, serie: UP.serie,
+          ano: anoIA != null ? anoIA : item.ano,
           // FP de bujes canónico (la IA solo lo trae en el bloque): se deriva el
           // peor tan δ y la peor ΔC1 vs placa → discrimina bujes del transformador.
-          bushing: derivarBushing(conAno(bloquesIA, ano)),
+          bushing: derivarBushing(conAno(bloquesIA, anoIA != null ? anoIA : item.ano)),
           // Placa CONGELADA del informe (config móvil: cada despliegue su placa).
           identidad: mediciones.unidad,
           pdf: pdfMeta ? { ...pdfMeta, estado } : undefined
