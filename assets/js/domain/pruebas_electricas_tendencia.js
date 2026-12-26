@@ -15,8 +15,8 @@
 // Funciones puras, sin DOM ni Firestore. Testeable con node --test.
 // ══════════════════════════════════════════════════════════════
 
-import { UMBRALES } from './pruebas_electricas_semaforo.js';
-import { evaluarMultiNorma, metricaPrueba, contextoPrueba } from './pruebas_electricas_multinorma.js';
+import { UMBRALES, ESTADOS } from './pruebas_electricas_semaforo.js';
+import { evaluarMultiNorma, metricaPrueba, contextoPrueba, leidoSinConfirmar } from './pruebas_electricas_multinorma.js';
 import { ordenarInformes, etiquetaFecha, configInforme } from './pruebas_electricas_bloques.js';
 import { recomendarPrueba, accionPrueba } from './pruebas_electricas_recomendaciones.js';
 
@@ -88,9 +88,26 @@ function serieDe(m, docs, base, todos = false) {
  * en la misma toma. Restar dos desviaciones contra la placa no es eso. Devuelve el mayor
  * cambio (%, con su signo) entre las tomas y fases que traen los dos informes, o null. */
 function cambioReactancia(antes, ahora) {
-  const a = valoresReactancia(antes), b = valoresReactancia(ahora);
-  const c = Object.keys(b).filter((k) => a[k]).map((k) => ({ d: +((b[k] / a[k] - 1) * 100).toFixed(2), fase: k.split('|')[3] || null }));
+  const c = Object.entries(cambiosReactancia(antes, ahora)).map(([k, d]) => ({ d, fase: k.split('|')[3] || null }));
   return c.length ? c.reduce((p, q) => (Math.abs(q.d) > Math.abs(p.d) ? q : p)) : null;
+}
+function cambiosReactancia(antes, ahora) {
+  const a = valoresReactancia(antes), b = valoresReactancia(ahora);
+  return Object.fromEntries(Object.keys(b).filter((k) => a[k]).map((k) => [k, +((b[k] / a[k] - 1) * 100).toFixed(2)]));
+}
+
+/**
+ * Le anota a cada informe cuánto cambió su reactancia frente al ensayo anterior
+ * (`medido.reactancia.cambios`), para que la tarjeta y el detalle lo califiquen igual que
+ * la tendencia. Se hace en memoria, con los informes ya completados con sus bloques.
+ */
+export function anotarCambios(informes) {
+  const con = ordenarInformes(informes).filter((inf) => Object.keys(valoresReactancia(inf)).length > 0);
+  con.forEach((inf, i) => {
+    const { cambios: _viejos, ...resto } = inf.medido.reactancia;
+    const cambios = i ? cambiosReactancia(con[i - 1], inf) : {};
+    inf.medido = { ...inf.medido, reactancia: { ...resto, ...(Object.keys(cambios).length ? { cambios } : {}) } };
+  });
 }
 
 /**
@@ -176,7 +193,9 @@ export function analisisTendencia(informes, ctx = {}) {
     const vigente = puntos[puntos.length - 1].y;
     const previo = puntos.length > 1 ? puntos[puntos.length - 2].y : null;
     const mn = evaluarMultiNorma(m.key, vigente, ctxVigente);
-    const estado = mn ? mn.consolidado : null;
+    // Igual que en la tarjeta: lo que se leyó sin IA y nadie confirmó no sale en verde.
+    const porConfirmar = leidoSinConfirmar(s.vigente, m.key) != null;
+    const estado = !mn ? null : porConfirmar && mn.consolidado === ESTADOS.VERDE ? ESTADOS.AMBAR : mn.consolidado;
     const { limite, guia } = limitesDe(m, ctxVigente);
     // La recta se ajusta contra el AÑO, no contra el rótulo (que puede ser una fecha).
     const porAno = puntos.map((p, i) => ({ x: ejeX(conDato[i]), y: p.y }));
@@ -204,7 +223,7 @@ export function analisisTendencia(informes, ctx = {}) {
     return {
       key: m.key, titulo: m.titulo, unidad: m.unidad, invertir: m.invertir === true,
       puntos, vigente, previo, delta, deltaRel, tendencia, cambios, proyeccion,
-      estado, divergen: !!(mn && mn.divergen), opticas: mn ? mn.opticas : [],
+      estado, porConfirmar, divergen: !!(mn && mn.divergen), opticas: mn ? mn.opticas : [],
       recomendacion, accion, relevante: accion.relevante
     };
   }).filter(Boolean);

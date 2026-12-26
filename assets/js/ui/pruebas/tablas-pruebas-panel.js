@@ -301,12 +301,12 @@ function bloqueDiagnostico(familia, filas) {
       const s = selloDe(c.nombre);
       html += `<tr class="pe-vp-diag-cuerpo"><td><span style="display:inline-flex;align-items:center;gap:8px">${selloSVG(s.color, s.acron)}<b>${esc(c.nombre)}</b> <span class="pe-vp-diag-nota">${esc(c.alcance)}</span></span></td><td>${diagBadge(c.estado, sinVeredicto(c))}</td></tr>`;
       c.opticas.forEach((o) => {
-        html += `<tr><td class="pe-vp-diag-crit">${esc(o.umbral)} ${citaHtml(o)}${o.nota ? ` <span class="pe-vp-diag-nota">(${esc(o.nota)})</span>` : ''}</td><td>${diagBadge(o.estado, o.evaluable ? 'falta el dato' : 'solo compara')}</td></tr>`;
+        html += `<tr><td class="pe-vp-diag-crit">${esc(o.umbral)} ${citaHtml(o)}${o.nota ? ` <span class="pe-vp-diag-nota">(${esc(o.nota)})</span>` : ''}</td><td>${diagBadge(o.estado, !o.evaluable ? 'solo compara' : fila.sinCorregir ? 'sin corregir a 20 °C' : 'falta el dato')}</td></tr>`;
       });
     });
     html += '</tbody></table>';
     html += `<div class="pe-vp-diag-cons">Resultado (la más estricta): ${diagBadge(ev.consolidado)}${ev.divergen ? ' <span class="pe-vp-diag-nota">· una norma acepta el valor y la otra no</span>' : ''}</div>`;
-    html += `<div class="pe-vp-diag-concl">${esc(conclusionDiag(ev.consolidado))}</div>`;
+    html += `<div class="pe-vp-diag-concl">${esc(fila.sinCorregir ? `${fila.sinCorregir} lectura(s) sin corregir a 20 °C, no se califican: el informe ya trae esas secciones corregidas a otra tensión.` : conclusionDiag(ev.consolidado))}</div>`;
     // ── ANÁLISIS conforme a norma SEGÚN LOS RESULTADOS (capa de recomendación, ADR-012) ──
     const { tendencia, delta } = tendenciaFilas(familia, filas);
     const acc = accionPrueba(familia, { estado: ev.consolidado, divergen: ev.divergen, tendencia, delta, sinCalculada: fila.ctx && fila.ctx.sinCalculada });
@@ -388,7 +388,8 @@ export function filaDe(familia, inf, a, bloque) {
     sumW = wv.length ? round(wv.reduce((a, b) => a + b, 0)) : null;
   }
   const lecturasFp = familia === 'bushing' || familia === 'tand' ? seriesFp(bloque).flatMap((s) => s.puntos || []).filter((p) => p && p.y != null).length : null;
-  return { lecturasFp, mode: a.mode, label: inf.label, config: inf.config, ano: inf.ano, orden: ordenDe(inf), metrica, unidad: bloque.unidad, faseNames, faseAvg, faseMin, faseMax, colLabels, valores, valoresRaw, desvMax, entreFases, sumW, ctx, ev, estado };
+  const sinCorregir = familia === 'tand' && metrica == null ? seriesFp(bloque, true).flatMap((s) => s.puntos).filter((p) => p.sinCorregir).length : 0;
+  return { sinCorregir, lecturasFp, mode: a.mode, label: inf.label, config: inf.config, ano: inf.ano, orden: ordenDe(inf), metrica, unidad: bloque.unidad, faseNames, faseAvg, faseMin, faseMax, colLabels, valores, valoresRaw, desvMax, entreFases, sumW, ctx, ev, estado };
 }
 
 // Resumen "Todos los años" con VALORES REALES: rango mín–máx medido por fase

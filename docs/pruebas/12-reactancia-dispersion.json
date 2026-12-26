@@ -48,7 +48,7 @@
       {
         "norma": "IEEE C57.152-2013 §7.2.12.5 · p. 44",
         "umbral": "Frente al ensayo anterior: hasta 2% de cambio no es significativo · más de 3%, posible movimiento del devanado",
-        "tipo": "solo compara"
+        "tipo": "califica"
       }
     ],
     "pendiente_de_validar": {

@@ -199,25 +199,67 @@ describe('guardar «Editar datos» no pierde ni tapa nada', () => {
     const doc = { ...informe('g', 2024, u, { tand: [{ code: 'CH', valor_pct: 0.3 }] }), pdf: { estado: 'procesado', downloadURL: 'http://ejemplo.test/a.pdf' } };
     await mostrar(u, [doc], { g: [tand('Tan δ @ 10 kV', 1.35, 0.3, 0.3)] });
     assert.equal(kpi(), 'fuera de norma');
+    P.doc.querySelector('[data-edit]').click(); await espera();
+    assert.match(texto($('mBody')), /Del PDF dejaría de contar: tan δ 1\.35% \(aquí dice 0\.3%\)/);
     const parche = await guarda({ ed_confirmar: true });
-    assert.deepEqual(parche.editados, ['tand:CH']);
+    assert.deepEqual(parche.editados, ['tand']);
     await P.llegan([{ ...doc, ...parche }]);
     assert.equal(kpi(), 'dentro de norma');
     P.doc.querySelector('[data-edit]').click(); await espera();
     assert.equal($('ed_confirmar'), null, 'ya no hace falta preguntarlo');
   });
-  test('F6 · lo leído sin IA se ve por verificar y deja de estarlo al escribirlo en su fila', async () => {
+  test('confirmar un informe viejo no descarta a ciegas la falla que el formulario no enseña', async () => {
+    const doc = { ...informe('g', 2024, u, { tand: [{ code: 'CH', valor_pct: 0.3 }] }), pdf: { estado: 'procesado', downloadURL: 'http://ejemplo.test/a.pdf' } };
+    await mostrar(u, [doc], { g: [porToma('resistencia', 'Resistencia de devanados AT', 'mΩ', [[1000, 1003, 1080]])] });
+    assert.equal(kpi(), 'fuera de norma');
+    P.doc.querySelector('[data-edit]').click(); await espera();
+    assert.match(texto($('mBody')), /Del PDF dejaría de contar: resistencia de devanados 7\.785% \(aquí está en blanco\)/);
+    assert.deepEqual((await guarda({ ed_ejec: 'Otro' })).editados.filter((e) => e !== 'previo'), [], 'sin marcar la casilla no se descarta nada');
+  });
+  test('F6 · lo leído sin IA se ve por verificar y deja de estarlo cuando la persona lo confirma', async () => {
     const doc = { ...informe('g', 2024, u, { tand: [{ code: 'CH', valor_pct: 0.3 }], sin_confirmar: { resistencia: 0.9, collar: 310 } }), pdf: { estado: 'extraido', downloadURL: 'http://ejemplo.test/a.pdf' } };
     await mostrar(u, [doc], {});
-    assert.match(fila(/Resistencia de devanados/), /verificar: se leyó 0\.9% sin IA/);
-    assert.match(fila(/aislamiento del transformador/), /leído sin IA, verifícalo/);
-    assert.notEqual(kpi(), 'dentro de norma');
+    assert.match(fila(/Resistencia de devanados/), /vigilar \/ verificar · se leyó 0\.9% sin IA/);
+    assert.match(fila(/aislamiento del transformador/), /vigilar \/ verificar · se leyó 0\.3% sin IA/);
+    assert.equal(kpi(), 'vigilar / verificar');
+    assert.match(texto($('tendencia-cont')), /leído sin IA, sin confirmar/);
     P.doc.querySelector('[data-edit]').click(); await espera();
-    assert.match(texto($('mBody')), /Leído sin IA y sin confirmar: resistencia de devanados 0\.9% · collar caliente 310 mW/);
+    assert.match(texto($('mBody')), /Leído sin IA y sin confirmar: tan δ 0\.3% · collar caliente 310 mW · resistencia de devanados 0\.9%/);
+    // Escribir los sueltos en su fila los confirma a ellos, no a la tan δ.
     const parche = await guarda({ ed_res_d_0: '0.9', ed_collar: '31' });
-    assert.deepEqual(parche.sin_confirmar, {});
+    assert.deepEqual([parche.sin_confirmar, parche.pdf.estado], [{}, 'extraido']);
     await P.llegan([{ ...doc, ...parche }]);
+    assert.equal(kpi(), 'vigilar / verificar');
+    assert.match(fila(/aislamiento del transformador/), /se leyó 0\.3% sin IA/);
+    // La casilla lo confirma todo.
+    const fin = await guarda({ ed_revisado: true });
+    assert.equal(fin.pdf.estado, 'procesado');
+    await P.llegan([{ ...doc, ...parche, ...fin }]);
     assert.equal(kpi(), 'dentro de norma');
+    P.doc.querySelector('[data-edit]').click(); await espera();
+    assert.equal($('ed_revisado'), null, 'ya no hace falta preguntarlo');
+  });
+  test('una casilla que no se entiende detiene el guardado y dice cuál es', async () => {
+    const doc = informe('g', 2024, u, { tand: [{ code: 'CH', valor_pct: 1.4 }], aislamiento: [{ devanado: 'AT', asociado: 'Tierra', gohm: 0.45 }] });
+    await mostrar(u, [doc], {});
+    for (const [campos, dice] of [[{ ed_tand_CH: '1.4 %' }, /«1\.4 %» en tan δ CH: escribe solo el número/], [{ ed_ais_g_0: '450 MΩ' }, /«450 MΩ» en el aislamiento AT–Tierra/], [{ ed_exc: 'n/d' }, /«n\/d» en la excitación/], [{ ed_ais_dev_0: '' }, /Falta decir de qué devanado es el aislamiento de 0\.45 GΩ/]]) {
+      const antes = P.datos.guardados.length;
+      await guarda(campos);
+      assert.equal(P.datos.guardados.length, antes, JSON.stringify(campos) + ' no se guarda');
+      assert.match(texto(P.doc.querySelector('body')), dice);
+    }
+    globalThis.closeUpload?.();
+  });
+  test('la peor lectura de una sección se enseña, y las filas que no caben en las casillas también', async () => {
+    const doc = informe('g', 2024, u, { tand: [{ code: 'CH', valor_pct: 0.3 }, { code: 'CH', valor_pct: 1.6 }, { code: 'CH+CHL', valor_pct: 1.2 }], resistencia: [{ devanado: 'AT', delta_max_pct: 0.4 }, { devanado: 'AT', delta_max_pct: 6 }, { devanado: 'MT y BT', delta_max_pct: 7 }] });
+    await mostrar(u, [doc], {});
+    P.doc.querySelector('[data-edit]').click(); await espera();
+    assert.deepEqual(['ed_tand_CH', 'ed_tand_CH+CHL', 'ed_res_d_0', 'ed_res_d_3'].map((id) => $('mBody').querySelectorAll('input').find((e) => e.id === id)?.getAttribute('value')), ['1.6', '1.2', '6', '7']);
+    assert.match(texto($('mBody')), /MT y BT/);
+    const parche = await guarda({ ed_res_d_3: '0.7' });
+    assert.deepEqual(parche.resistencia.map((r) => [r.devanado, r.delta_max_pct]).sort(), [['AT', 0.4], ['AT', 6], ['MT y BT', 0.7]].sort());
+    assert.deepEqual(parche.editados, ['resistencia:MT/BT']);
+    assert.equal(parche.tand.length, 3);
   });
 });
 
@@ -231,11 +273,15 @@ describe('lo que dice la pantalla', () => {
     await P.llegan([]);
     assert.deepEqual([kpi(), color()], ['—', '']);
   });
-  test('N2 · una reactancia sin placa también muestra su cambio en «Tendencia»', async () => {
+  test('N2 · una reactancia sin placa se califica por su cambio, y todos los recuadros dicen lo mismo', async () => {
     const z = (y) => [bloque('reactancia', 'Impedancia de cortocircuito', '%', 'Conexión', 'barra', [['Impedancia (%)', [['AT-BT', y]]]])];
     await mostrar(u, [informe('a', 2021, u), informe('b', 2024, u)], { a: z(5), b: z(5.4) });
     assert.match(texto($('tendencia-cont')), /\+8%.*significativo/s);
-    assert.doesNotMatch(texto($('tendencia-cont')), /Sin bloques/);
+    assert.doesNotMatch(texto($('tendencia-cont')), /Sin bloques|una línea por ensayo/);
+    assert.match(fila(/eactancia/), /investigar · cambió \+8% desde el ensayo anterior/);
+    assert.deepEqual([kpi(), color()], ['investigar', 'is-o']);
+    await mostrar(u, [informe('a', 2021, u), informe('b', 2024, u)], { a: z(5), b: z(5.05) });
+    assert.equal(kpi(), 'dentro de norma');
   });
   test('N4 y T6 · bajo cada gráfica, solo la cláusula que respalda el número', async () => {
     await mostrar(u, [informe('c', 2024, u)], { c: [porToma('excitacion', 'Corriente de excitación AT', 'mA', [[10, 7, 10.2]]), porToma('resistencia', 'Resistencia de devanados AT', 'mΩ', [[100, 100.3, 100.6]])] });

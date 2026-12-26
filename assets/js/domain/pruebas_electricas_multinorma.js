@@ -18,7 +18,7 @@
 // ══════════════════════════════════════════════════════════════
 
 import { ESTADOS, UMBRALES, minNetaGohm } from './pruebas_electricas_semaforo.js';
-import { faseDe, devanadoDe, esNucleo, tensionesKv, kvDevanado } from './pruebas_electricas_rotulos.js';
+import { faseDe, devanadoDe, esNucleo, tensionesKv, kvDevanado, llano } from './pruebas_electricas_rotulos.js';
 
 const num = (v) => (typeof v === 'number' && Number.isFinite(v)) ? v : null;
 
@@ -50,7 +50,7 @@ const medido = (dato, unidad, falta) => (v, ctx) => {
   if (d != null) return `medido: ${+d.toFixed(2)}${unidad}`;
   return hayMedida(v, ctx) ? falta : null;
 };
-const hayMedida = (v, ctx) => num(v) != null || num(ctx.entreFasesPct) != null || num(ctx.difPlacaPct) != null || num(ctx.difPromedioPct) != null;
+const hayMedida = (v, ctx) => num(v) != null || num(ctx.entreFasesPct) != null || num(ctx.difPlacaPct) != null || num(ctx.difPromedioPct) != null || num(ctx.cambioPct) != null;
 
 // Dato que la norma EXIGE para poder calificar (el valor de placa del buje). Si la
 // prueba se hizo y falta ese dato —en todos los bujes o en alguno—, el resultado es
@@ -218,7 +218,8 @@ export const CRITERIOS_MULTINORMA = Object.freeze({
       delContexto((c) => c.difPromedioPct, maximo(UMBRALES.reactancia.limite, null)),
       medido((c) => c.difPromedioPct, '%', 'faltan las tres lecturas por fase')),
     optica('IEEE', '§7.2.12.5', 'p. 44', 'Frente al ensayo anterior: hasta 2% de cambio no es significativo · más de 3%, posible movimiento del devanado',
-      null, 'se compara en la misma toma y conexión · la pestaña Tendencia calcula ese cambio')
+      delContexto((c) => c.cambioPct, (d) => (d > UMBRALES.reactancia.limite ? ESTADOS.NARANJA : d > UMBRALES.reactancia.sinCambio ? ESTADOS.AMBAR : ESTADOS.VERDE)),
+      medido((c) => c.cambioPct, '%', 'no hay un ensayo anterior en la misma toma y conexión'))
   ],
   collar: [
     optica('NETA', '§7.2.2.D.5', 'p. 50', 'Investigar por encima de 0.1 W (100 mW)', maximo(UMBRALES.collar.limite, null)),
@@ -242,7 +243,7 @@ export const CRITERIOS_MULTINORMA = Object.freeze({
 
 // Qué mide cada criterio, donde una prueba califica más de una magnitud: que NETA pida más
 // GΩ y que IEEE acepte el índice de polarización no es una contradicción entre normas.
-const MAGNITUDES = Object.freeze({ aislamiento: ['gohm', 'ip', 'gohm', 'ip'] });
+const MAGNITUDES = Object.freeze({ aislamiento: ['gohm', 'ip', 'gohm', 'ip'], reactancia: ['placa', 'fases', 'placa', 'fases', 'cambio'] });
 
 const citar = (o) => (o.clausula ? `${CUERPOS[o.cuerpo].nombre} ${o.clausula}` : CUERPOS[o.cuerpo].nombre);
 const evaluable = (o) => o.estado && o.estado.nivel >= 0;
@@ -404,7 +405,7 @@ const menor = (...v) => extremo(Math.min, ...v);
 // dice la prueba («collar») o la fila («resistencia:AT», «tand:CH»): con la prueba entera
 // solo cuenta lo guardado; con la fila, `completarInforme` ya quitó esa lectura y las
 // demás se siguen calificando.
-const medidoDe = (inf, key) => (inf && inf.medido && !lista(inf.editados).includes(key) && inf.medido[key]) || {};
+const medidoDe = (inf, key) => (inf && inf.medido && (key === 'nucleo' || !lista(inf.editados).includes(key)) && inf.medido[key]) || {};
 // Informes corregidos a mano ANTES de que existiera esa marca: no se sabe qué prueba se
 // tocó, así que entre el valor guardado y el leído por la IA manda el PEOR. «previo» lo
 // recuerda cuando el informe se vuelve a editar.
@@ -421,13 +422,38 @@ export const filasCorregidas = (inf, key) => lista(inf && inf.editados).map(Stri
 /** ¿Alguien corrigió esta prueba, entera o en alguna fila? */
 export const pruebaCorregida = (inf, key) => filasCorregidas(inf, key).length > 0;
 
+/**
+ * Lo que el lector local leyó SIN IA de una prueba y nadie ha confirmado: ni verde ni rojo,
+ * por verificar. Un número suelto que no se sabe de qué devanado es viene en `sin_confirmar`;
+ * la tan δ y la excitación, en su sitio, con el PDF en estado «extraido».
+ * @returns {number|null}  el valor por confirmar (el peor, si son varias secciones)
+ */
+export function leidoSinConfirmar(inf, key) {
+  const suelto = num(((inf && inf.sin_confirmar) || {})[key]);
+  if (suelto != null || !(inf && inf.pdf && inf.pdf.estado === 'extraido')) return suelto;
+  const dichas = filasCorregidas(inf, key);
+  if (key === 'excitacion') return dichas.length ? null : deltaExcitacion(inf.excitacion);
+  return key === 'tand' ? mayor(lista(inf.tand).filter((t) => !dichas.includes('') && !dichas.includes(codigoSeccion(t.code))).map((t) => t.valor_pct)) : null;
+}
+
+const PIEZAS_NUCLEO = [['núcleo', /nucle|(^|[^a-z])core/], ['herrajes', /herraje|clamp/], ['yugo', /yugo|yoke/], ['bastidor', /bastidor|frame/]];
+/** Marca de una lectura del núcleo: «nucleo» es la del núcleo a tierra; las otras piezas, «nucleo:herrajes»… */
+export function marcaNucleo(rotulo) {
+  const t = llano(rotulo), p = PIEZAS_NUCLEO.filter(([, re]) => re.test(t)).map(([n]) => n);
+  return !p.length || (p.length === 1 && p[0] === 'núcleo') ? 'nucleo' : `nucleo:${p.join('–')}`;
+}
+
 // Cada dato del formulario con la marca que le toca. Una fila que no dice de qué devanado
 // es marca la prueba entera. El núcleo se escribe en la lista del aislamiento, pero es
 // otra prueba. «Verificar» no cambia el valor: no cuenta como corrección.
+// Una letra sola en la casilla «Devanado» es el devanado (P/S/T o H/X/Y); en «Asociado»,
+// la «T» es tierra.
+const devFormulario = (d) => { const t = String(d == null ? '' : d).trim(); return { P: 'AT', H: 'AT', S: 'MT', X: 'MT', T: 'BT', Y: 'BT' }[t.toUpperCase()] || t; };
 function datosFormulario(m) {
   const fila = (key, f, valor, v) => {
-    const c = claveFila([f.devanado, f.asociado].filter(Boolean).join('-'));
-    return { marca: c ? `${key}:${c}` : key, valor, v: [f.devanado, f.asociado, v] };
+    const c = claveFila([devFormulario(f.devanado), f.asociado].filter(Boolean).join('-'));
+    // Con devanado, lo que cuenta es el valor: «MT» y «MT (YNyn0)» son la misma fila.
+    return { marca: c ? `${key}:${c}` : key, valor, v: c ? v : [f.devanado, f.asociado, v] };
   };
   const suelto = (marca, valor) => ({ marca, valor, v: valor });
   return [
@@ -436,10 +462,27 @@ function datosFormulario(m) {
     ...lista(m.relacion).map((r) => fila('relacion', r, r.desviacion_pct, r.desviacion_pct)),
     ...lista(m.resistencia).map((r) => fila('resistencia', r, r.no_medido || r.delta_max_pct, [r.delta_max_pct, !!r.no_medido])),
     ...lista(m.aislamiento).map((a) => (esNucleo([a.devanado, a.asociado].filter(Boolean).join('-'))
-      ? suelto('nucleo', a.gohm) : fila('aislamiento', a, a.gohm, a.gohm))),
+      ? suelto(marcaNucleo([a.devanado, a.asociado].filter(Boolean).join('-')), a.gohm) : fila('aislamiento', a, a.gohm, a.gohm))),
     { marca: 'drm', valor: m.drmOn, v: [m.drm_min, m.drm_max] }
   ].filter((d) => d.valor != null && d.valor !== false && String(d.valor).trim() !== '')
     .map((d) => ({ marca: d.marca, id: JSON.stringify([d.marca, d.v]) }));
+}
+
+// Pruebas cuyo dato se escribe entero en el formulario.
+const DEL_FORMULARIO = ['tand', 'excitacion', 'collar', 'relacion', 'resistencia', 'aislamiento'];
+
+// La relación «AT» que solo ganó su otro devanado («AT/MT») sigue siendo la misma fila: se
+// compara ya con su nombre nuevo, para no marcar como corregidas todas las de AT.
+function mismasRelaciones(antes, ahora) {
+  const clave = (r) => claveFila([devFormulario(r.devanado), r.asociado].filter(Boolean).join('-'));
+  const renombradas = new Map();
+  const relacion = antes.map((r) => {
+    const n = r.i == null ? null : ahora.find((x) => x.i === r.i), v = clave(r), w = n ? clave(n) : '';
+    if (!v || v.includes('/') || !w.split('/').includes(v) || w === v) return r;
+    renombradas.set(`relacion:${v}`, `relacion:${w}`);
+    return { ...r, devanado: n.devanado, asociado: n.asociado };
+  });
+  return { relacion, renombradas };
 }
 
 /**
@@ -452,11 +495,15 @@ function datosFormulario(m) {
  * @returns {string[]}  «collar», «tand:CH», «relacion:AT/MT»…
  */
 export function pruebasEditadas(inf, antes, ahora, { confirmar = false } = {}) {
-  const a = datosFormulario(antes), b = datosFormulario(ahora);
+  const { relacion, renombradas } = mismasRelaciones(lista(antes.relacion), lista(ahora.relacion));
+  const a = datosFormulario({ ...antes, relacion }), b = datosFormulario(ahora);
   const sinPar = (x, y) => x.filter((d) => !y.some((e) => e.id === d.id));
-  const nuevas = [...sinPar(a, b), ...(confirmar ? b : sinPar(b, a))].map((d) => d.marca);
-  const previas = lista(inf && inf.editados).filter((e) => !(confirmar && e === EDICION_PREVIA));
-  return [...new Set([...(corregidoSinMarca(inf) && !confirmar ? [EDICION_PREVIA] : []), ...previas, ...nuevas])];
+  // Al confirmar, lo que está en blanco también es una respuesta: ya no se toma del PDF.
+  const leidas = inf && inf.medido;
+  const enteras = !confirmar ? [] : DEL_FORMULARIO.filter((k) => !leidas || leidas[k] || b.some((d) => d.marca.split(':')[0] === k));
+  const nuevas = [...sinPar(a, b), ...(confirmar ? b : sinPar(b, a))].map((d) => d.marca).filter((q) => !enteras.includes(q.split(':')[0]));
+  const previas = lista(inf && inf.editados).filter((e) => !(confirmar && (e === EDICION_PREVIA || enteras.includes(String(e).split(':')[0])))).map((e) => renombradas.get(e) || e);
+  return [...new Set([...(corregidoSinMarca(inf) && !confirmar ? [EDICION_PREVIA] : []), ...previas, ...enteras, ...nuevas])];
 }
 
 /** Código de la sección de aislamiento de un rótulo («CH (AT–T)» → «CH»). */
@@ -559,7 +606,12 @@ export function contextoPrueba(key, inf, base = {}) {
     ctx.sinCalculada = mayor(filas.map((r) => r.desviacion_pct), medido.desviacion) == null
       && (ctx.entreFasesPct != null || ctx.externasPct != null);
   }
-  if (key === 'reactancia') { ctx.difPlacaPct = num(medido.difPlaca); ctx.difPromedioPct = num(medido.difPromedio); }
+  if (key === 'reactancia') {
+    ctx.difPlacaPct = num(medido.difPlaca); ctx.difPromedioPct = num(medido.difPromedio);
+    // Cambio frente al ensayo anterior (IEEE §7.2.12.5): lo pone `anotarCambios`.
+    ctx.cambio = Object.values(medido.cambios || {}).reduce((p, d) => (p == null || Math.abs(d) > Math.abs(p) ? d : p), null);
+    ctx.cambioPct = ctx.cambio == null ? null : Math.abs(ctx.cambio);
+  }
   return ctx;
 }
 

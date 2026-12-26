@@ -40,6 +40,33 @@ describe('F1 · ningún PDF guardado se pierde', () => {
   });
 });
 
+describe('reemplazar un informe nunca deja la unidad sin ninguno', () => {
+  const m = { ano: 2024, fecha: '19/01/2024', tand: [{ code: 'CH', valor_pct: 0.32 }] };
+  const primera = async (s) => { await sembrar(s, PLACA); N.ia = respuesta(m); await P.subir(s, [{ nombre: 'informe.pdf', texto: TEXTO, marca: 'original' }]); };
+  const conserva = (s) => { const d = informes(s); assert.deepEqual([d.length, N.archivos.get(d[0].pdf.storagePath)], [1, 'original']); };
+  test('si el nuevo no pasa la validación, el anterior sigue ahí con su PDF', async () => {
+    await primera('R1');
+    N.ia = respuesta({ ...m, tand: [{ code: 'CH', valor_pct: -0.4 }] });
+    await P.subir('R1', [{ nombre: 'informe.pdf', texto: TEXTO, marca: 'nuevo' }], { decision: 'reemplazar' });
+    conserva('R1');
+  });
+  test('si falla la red al guardar el nuevo, también', async () => {
+    await primera('R2');
+    N.falla = (op, ruta) => op === 'escribir' && /informes\//.test(ruta);
+    await P.subir('R2', [{ nombre: 'informe.pdf', texto: TEXTO, marca: 'nuevo' }], { decision: 'reemplazar' });
+    N.falla = null;
+    conserva('R2');
+  });
+  test('si lo que falla es quitar el anterior, quedan los dos y se avisa', async () => {
+    await primera('R3');
+    N.falla = (op) => op === 'borrar';
+    await P.subir('R3', [{ nombre: 'informe.pdf', texto: TEXTO, marca: 'nuevo' }], { decision: 'reemplazar' });
+    N.falla = null;
+    assert.deepEqual(informes('R3').map((d) => N.archivos.get(d.pdf.storagePath)).sort(), ['nuevo', 'original']);
+    assert.match(texto(P.doc.querySelector('body')), /el anterior \(19\/01\/2024\) no se pudo quitar/);
+  });
+});
+
 describe('F2 · la placa guardada no se borra con casillas en blanco', () => {
   const aisBT = { ano: 2023, fecha: '10/05/2023', aislamiento: [{ devanado: 'AT', asociado: 'Tierra', gohm: 20 }, { devanado: 'BT', asociado: 'Tierra', gohm: 0.9 }], pdf: { estado: 'extraido_ia', downloadURL: 'u' } };
   const placaDe = (s) => Object.keys(PLACA).map((k) => ficha(s)[k]);

@@ -31,7 +31,7 @@ const RE_NUCLEO = /nucle|yugo|herraje|(^|[^a-z])(core|clamps?|frame)([^a-z]|$)/;
 // «tan», «tand», «tan δ», «tangente»… como palabra: «capaciTANcia» y «reacTANcia» no.
 const RE_TAN = /(^|[^a-z])tan(d|g|gente|delta|gent)?([^a-z]|$)|factor\s*(de\s*)?(potencia|disipacion)|power\s*factor|(^|[^a-z])fp([^a-z]|$)/;
 const RE_AISL = /aisl|insulation|megg|megado|(^|[^a-z])ir([^a-z]|$)/;
-const RE_IP = /(^|[^a-z])(ip|pi|i\.\s?p|p\.\s?i)([^a-z]|$)|(^|[^a-z])ind(ice)?[^a-z].*polariz|polarization index/;
+const RE_IP = /(^|[^a-z])(ip|pi|i\.\s?p|p\.\s?i)([^a-z]|$)|(^|[^a-z])ind(ices?)?([^a-z].*)?polariz|polarization index/;
 const RE_DAR = /(^|[^a-z])(dar|iad)([^a-z]|$)|absor(cion|ption)/;
 
 // En ORDEN: gana la primera. Lo específico va antes que lo general.
@@ -213,7 +213,8 @@ export function minutosDe(rotulo, ejeEnSegundos = false) {
 export function tensionesKv(texto) {
   const t = String(texto == null ? '' : texto).replace(/√\s*3/g, '')
     // «H1: 110 kV / X1: 13.8 kV»: el número del borne no es una tensión.
-    .replace(/(^|[^a-z0-9])[hxy][0-3](?![\d.,])\s*[:=-]?/gi, '$1 ')
+    .replace(/(^|[^a-z0-9])[hxy][0-3](?:\s*[-–,]?\s*[hxy][0-3])*(?![\d.,]*\d)\s*[:=-]?/gi, '$1 ')
+    .replace(/(^|[^a-z0-9.,])[1-3][un](?:\s*[-–,]?\s*[1-3][uvwn])*(?![a-z\d.,]*\d)\s*[:=-]?/gi, '$1 ') // y los de IEC: 1U-1V-1W
     // La regulación («± 8×1.25%», «+/- 2x2.5%», «+6/-10 x 1.25%») no es un devanado…
     .replace(/\(?\s*(?:±|\+\s*\/?\s*-|-\s*\/\s*\+|\+\s*\d+\s*\/\s*-\s*\d+)\s*\d*(?:[.,]\d+)?\s*(?:[x×*]\s*\d+(?:[.,]\d+)?)?\s*%?\s*\)?/gi, ' ')
     // …y «110 000 V» es un solo número.

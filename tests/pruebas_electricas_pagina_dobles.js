@@ -32,11 +32,13 @@ const SDK = `
   const hijos = (c) => [...g.docs].filter(([r]) => r.startsWith(c.ruta + '/') && !r.slice(c.ruta.length + 1).includes('/')).map(([r, d]) => ({ id: r.split('/').pop(), ref: { ruta: r }, data: () => copia(d) }));
   const avisar = (ruta) => { const c = ruta.split('/').slice(0, -1).join('/'); g.subs.filter((s) => s.ruta === c).forEach((s) => queueMicrotask(() => s.f({ docs: hijos(s) }))); };
   // Como el SDK: lo escrito se ve al instante y la promesa se cumple cuando responde el servidor.
-  const escribir = async (r, d) => { g.docs.set(r, copia(d)); avisar(r); await esp(g.escribir); };
+  // «falla(operación, ruta)» imita un rechazo del servidor.
+  const rechaza = (op, ruta) => { if (g.falla && g.falla(op, ruta)) throw new Error('sin red'); };
+  const escribir = async (r, d) => { rechaza('escribir', r); g.docs.set(r, copia(d)); avisar(r); await esp(g.escribir); };
   export const setDoc = (r, d, o = {}) => escribir(r.ruta, o.merge ? { ...g.docs.get(r.ruta), ...d } : d);
   export const updateDoc = (r, d) => escribir(r.ruta, { ...g.docs.get(r.ruta), ...d });
   export const addDoc = async (c, d) => { const r = doc(c, 'inf' + (++g.n)); await escribir(r.ruta, d); return r; };
-  export const deleteDoc = async (r) => { g.docs.delete(r.ruta); avisar(r.ruta); await esp(g.escribir); };
+  export const deleteDoc = async (r) => { rechaza('borrar', r.ruta); g.docs.delete(r.ruta); avisar(r.ruta); await esp(g.escribir); };
   export const getDoc = async (r) => { await esp(g.leer); const d = copia(g.docs.get(r.ruta)); return { id: r.ruta.split('/').pop(), exists: () => !!d, data: () => d }; };
   export const getDocs = async (c) => { await esp(g.leer); return { docs: hijos(c) }; };
   export const onSnapshot = (c, f) => { const s = { ruta: c.ruta, f }; g.subs.push(s); esp(g.leer).then(() => { if (g.subs.includes(s)) f({ docs: hijos(c) }); }); return () => { g.subs = g.subs.filter((x) => x !== s); }; };
@@ -215,7 +217,7 @@ export async function abrirPagina({ nube = false } = {}) {
     createElement: (t) => new Elemento(t), createElementNS: (_, t) => new Elemento(t),
     createDocumentFragment: () => new Fragmento(), createTextNode: (t) => new Texto(t),
     addEventListener(t, f) { (doc.oyentes[t] ||= []).push(f); }, removeEventListener() {},
-    getElementById: (id) => doc.querySelector('#' + id)
+    getElementById: (id) => doc.querySelectorAll('[id]').find((e) => e.getAttribute('id') === id) || null
   });
   Object.defineProperty(doc, 'body', { get: () => doc.querySelector('body') });
   const pagina = fs.readFileSync(new URL('../pages/pruebas-electricas.html', import.meta.url), 'utf8');

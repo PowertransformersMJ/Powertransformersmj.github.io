@@ -38,13 +38,14 @@ const aKvs = (kv) => (Array.isArray(kv) ? kv : typeof kv === 'number' ? [kv] : t
  *   todas (kV) o el texto de la placa
  * @param {{equipoNuevo?:boolean}} [opts]  recepción de un equipo nuevo (`esEquipoNuevo`)
  */
-export function conCriterios(data, kv, { equipoNuevo = false } = {}) {
-  const bloques = (data && data.bloques) || [];
+export function conCriterios(data, kv, { equipoNuevo = false, ano = null, cambios = null } = {}) {
+  const conAno = (b) => (b && ano != null ? { ...b, informe: { ...b.informe, ano } } : b);
+  const bloques = ((data && data.bloques) || []).map(conAno);
   const kvs = aKvs(kv);
   // Lo que otro bloque del MISMO informe aporta a este: el IP aparte, la placa del buje.
   const { bushing, ip_min, medido } = medirBloques(bloques);
   const a20 = (medido.tand && medido.tand.a20) || [];
-  const informe = { kvs, ...(equipoNuevo ? { equipoNuevo: true } : {}), ...(bushing ? { bushing } : {}), ...(ip_min != null ? { ip_min } : {}), ...(a20.length ? { a20 } : {}) };
+  const informe = { kvs, ...(equipoNuevo ? { equipoNuevo: true } : {}), ...(bushing ? { bushing } : {}), ...(ip_min != null ? { ip_min } : {}), ...(a20.length ? { a20 } : {}), ...(ano != null ? { ano } : {}), ...(cambios ? { cambios } : {}) };
   return { ...data, bloques: bloques.map((b) => (b ? conCriterio({ ...b, informe }) : b)) };
 }
 

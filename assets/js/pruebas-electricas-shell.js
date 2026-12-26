@@ -38,13 +38,13 @@ import {
   cargarPdfJs, PDFJS_CMAP_URL, PDFJS_FONTS_URL, PDFJS_OPCIONES_SEGURAS
 } from './pdfjs-loader.js';
 import { conCriterios } from './domain/pruebas_electricas_criterios.js';
-import { evaluarMultiNorma, segmentarPorCuerpo, CUERPOS, ORDEN_CUERPOS, esEquipoNuevo, pruebasEditadas, pruebaCorregida, filasCorregidas, corregidoSinMarca } from './domain/pruebas_electricas_multinorma.js';
+import { evaluarMultiNorma, segmentarPorCuerpo, CUERPOS, ORDEN_CUERPOS, esEquipoNuevo, pruebasEditadas, pruebaCorregida, filasCorregidas, corregidoSinMarca, metricaPrueba, leidoSinConfirmar } from './domain/pruebas_electricas_multinorma.js';
 import {
   derivarBushing, bloquesMultiAno, ordenInforme, ordenarInformes, informeVigente, configInforme,
   etiquetaFecha, familiaMA, excluidaDelOverlay
 } from './domain/pruebas_electricas_bloques.js';
 import { completarInforme, unirTand } from './domain/pruebas_electricas_medicion.js';
-import { familiaPrueba, tensionesKv } from './domain/pruebas_electricas_rotulos.js';
+import { familiaPrueba, tensionesKv, devanadoDe } from './domain/pruebas_electricas_rotulos.js';
 import { renderMatriz, estadoVigente, lineaTiempoInformes, calificarPrueba, UNIDAD_LEIDO } from './ui/pruebas/semaforo.js';
 import { ESTADOS } from './domain/pruebas_electricas_semaforo.js';
 import { celdaCuerpoHtml, criteriosPorNormaHtml, insigniaCuerpo, sinVeredicto } from './ui/pruebas/normas-html.js';
@@ -54,7 +54,7 @@ import { montarPanelTand } from './ui/pruebas/tand-panel.js';
 import { montarPanelExcitacion } from './ui/pruebas/excitacion-panel.js';
 import { montarPanelPrueba } from './ui/pruebas/tablas-pruebas-panel.js';
 import { confirmarUpsert } from './ui/pruebas/modal-upsert.js';
-import { bloquesTendencia, resumenTendenciaParaIA, analisisTendencia } from './domain/pruebas_electricas_tendencia.js';
+import { bloquesTendencia, resumenTendenciaParaIA, analisisTendencia, anotarCambios } from './domain/pruebas_electricas_tendencia.js';
 
 /* ─── Estado de la vista ──────────────────────────────────────── */
 const state = {
@@ -109,7 +109,10 @@ function baseTendencia(docs) {
   return { minClase: minNetaGohm(kvs[0]), kvs, anoUnidad: anoUnidadActiva() };
 }
 // Los bloques de un informe con su criterio: su placa y si es la recepción de un equipo nuevo.
-const criteriosDe = (data, inf) => conCriterios(data, kvsDeInforme(inf), { equipoNuevo: esEquipoNuevo(inf, anoUnidadActiva()) });
+const criteriosDe = (data, inf) => conCriterios(data, kvsDeInforme(inf), {
+  equipoNuevo: esEquipoNuevo(inf, anoUnidadActiva()), ano: (inf && inf.ano) ?? null,
+  cambios: (inf && inf.medido && inf.medido.reactancia && inf.medido.reactancia.cambios) || null
+});
 
 /* ─── Seed: unidad + 3 informes base (datos reales históricos) ─── */
 // La capa de datos emite [] cuando Firebase no está activo ("solo datos
@@ -392,7 +395,7 @@ function renderTendenciaUI(informes) {
   const n = docs.length;
   const aviso = n < 2
     ? `<p class="muted small">Solo hay ${n} informe cargado para esta unidad: cada gráfica muestra un punto. Carga informes de otras fechas para trazar la tendencia y revelar degradación.</p>`
-    : `<p class="muted small">${n} informes en el tiempo · una línea por ensayo contra su umbral normativo.</p>`;
+    : `<p class="muted small">${n} informes en el tiempo${bloques.length ? ' · una línea por ensayo contra su umbral normativo' : ''}.</p>`;
   cont.innerHTML = aviso
     + diagnosticoUnidadHtml(docs)
     + timelineHtml(docs)
@@ -448,7 +451,8 @@ function diagnosticoUnidadHtml(docs) {
     const proy = m.proyeccion
       ? `<p class="pe-diag-rec" style="margin:2px 0 0"><b>Proyección</b> — ${esc(m.proyeccion.texto)}</p>`
       : '';
-    return `<details class="pe-diag-row"${m.relevante ? ' open' : ''}${hi}><summary>${rel}<span class="pe-diag-m">${esc(m.titulo)}</span> ${badge} ${porNorma} ${accBadge} ${trendMarker(m)} ${div}</summary>`
+    const duda = m.porConfirmar ? '<span class="muted small">leído sin IA, sin confirmar</span>' : '';
+    return `<details class="pe-diag-row"${m.relevante ? ' open' : ''}${hi}><summary>${rel}<span class="pe-diag-m">${esc(m.titulo)}</span> ${badge} ${duda} ${porNorma} ${accBadge} ${trendMarker(m)} ${div}</summary>`
       + cambios + proy
       + `<p class="pe-diag-rec"><b>${esc(acc.etiqueta || 'Acción')} · criterio + diagnóstico</b> — ${esc(acc.texto || m.recomendacion)}</p></details>`;
   }).join('');
@@ -700,7 +704,7 @@ function montarMultiAno() {
   const esTand = (b) => { const f = familiaMA(b); return !!f && f.key === 'tand'; }; // reconoce tan/FP/factor de potencia (no solo "tan")
   const tandItems = docs.map((inf) => {
     const d = state.bloquesCache.get(inf.id);
-    const t = unirTand(((d && d.bloques) || []).filter(esTand)); // puede traer varios bloques
+    const t = unirTand(((d && d.bloques) || []).filter(esTand), inf.ano); // puede traer varios bloques
     return t ? { id: inf.id, label: etiquetaFecha(inf.fecha, inf.ano), ano: inf.ano, config: configInforme(inf), kvAT: kvsDeInforme(inf)[0] ?? null, bloque: t } : null;
   }).filter(Boolean);
   // La CORRIENTE DE EXCITACIÓN se condensa en su propio panel (espejo del tan δ;
@@ -733,11 +737,11 @@ function montarMultiAno() {
   // Estas gráficas y tablas muestran lo que se leyó del PDF. Donde alguien corrigió un
   // dato se dice al lado, para que nadie lea como vigente un valor descartado.
   const avisoMano = (key) => {
-    const con = docs.filter((inf) => pruebaCorregida(inf, key));
+    const con = items.filter((it) => it.bloques.some((b) => (familiaMA(b) || {}).key === key)).map((it) => docs.find((d) => d.id === it.id)).filter((inf) => pruebaCorregida(inf, key));
     if (!con.length) return null;
     const cuales = con.map((inf) => { const f = filasCorregidas(inf, key).filter(Boolean); return etiquetaFecha(inf.fecha, inf.ano) + (f.length ? ` (${f.join(', ')})` : ''); });
     return Object.assign(document.createElement('p'), { className: 'pe-aviso-mano', textContent:
-      `Corregido a mano en el informe ${cuales.join(' · ')}: aquí se ve lo que se leyó del PDF. El dato corregido es el que cuenta en «Calificación global por prueba» y en la pestaña «Tendencia».` });
+      `Corregido a mano en el informe ${cuales.join(' · ')}: aquí se ve lo que se leyó del PDF. El dato corregido es el que cuenta en ${con.includes(informeVigente(docs)) ? '«Calificación global por prueba» y en ' : ''}la pestaña «Tendencia».` });
   };
   const avisar = (donde, key) => { const a = avisoMano(key); if (a) donde.appendChild(a); };
   // SEGMENTO "Factor de Potencia / Tan δ — devanados" (espejo del de excitación,
@@ -956,6 +960,7 @@ function completarDeBloques(informes) {
     const { medido, bushing, ip_min } = completarInforme(inf, d.bloques, kvsUnidadActiva());
     Object.assign(inf, { medido }, bushing ? { bushing } : {}, ip_min != null ? { ip_min } : {});
   }
+  anotarCambios(informes);
 }
 
 // Tendencia (cada métrica contra su norma) + KPI del estado vigente. Determinista
@@ -1113,7 +1118,9 @@ async function montarBloques(unidadId, informes) {
       const data = state.bloquesCache.get(inf.id);
       const enc = encabezadoInforme(inf);
       if (enc) detalle.appendChild(enc);
-      const mano = FAMILIAS_SCORE.map((f) => [f.label, loCorregido(inf, f.key)]).filter(([, c]) => c).map(([l, c]) => (c === 'dato' ? l : `${l} (${c})`));
+      // Al confirmar un informe viejo se marcan todas sus pruebas: aquí, solo las que trae.
+      const trae = (key) => metricaPrueba(key, inf) != null || ((data && data.bloques) || []).some((b) => familiaPrueba(b) === key);
+      const mano = FAMILIAS_SCORE.filter((f) => trae(f.key)).map((f) => [f.label, loCorregido(inf, f.key)]).filter(([, c]) => c).map(([l, c]) => (c === 'dato' ? l : `${l} (${c})`));
       const decir = (t) => detalle.appendChild(Object.assign(document.createElement('p'), { className: 'pe-aviso-mano', textContent: t }));
       if (mano.length) decir(`Corregido a mano en este informe: ${mano.join(' · ')}. El resultado y la tendencia usan el dato corregido; estas gráficas y tablas muestran lo que se leyó del PDF.`);
       if (corregidoSinMarca(inf)) decir(AVISO_SIN_MARCA);
@@ -1257,16 +1264,16 @@ function renderScorecard(cont, data, inf) {
   // de bujes (C1) separado del FP del transformador. Una prueba sin dato medido
   // NO se oculta ni se fusiona: se marca "No realizada" (su ausencia es señal,
   // independiente de si se hizo o no ese año). (Decisión del director; no tocar.)
-  const nota = (key) => {
+  const nota = (key, texto = '') => {
     const c = loCorregido(inf, key);
-    if (c) return ` · ${c} corregido a mano`;
-    // «extraido»: el PDF se leyó sin IA, con el lector local.
-    return inf && inf.pdf && inf.pdf.estado === 'extraido' && !(inf.sin_confirmar || {})[key] ? ' · leído sin IA, verifícalo' : '';
+    // El lector local (sin IA) leyó algo que nadie ha confirmado y el texto no lo dice ya.
+    const duda = leidoSinConfirmar(inf, key) != null && !texto.includes('sin IA');
+    return (c ? ` · ${c} corregido a mano` : '') + (duda ? ' · leído sin IA, verifícalo' : '');
   };
   const filas = FAMILIAS_SCORE.map((fam) => {
     const r = calificarPrueba(fam.key, inf, opts);
     const fila = { ...fam, cuerpos: r.cuerpos };
-    if (r.estado.nivel >= 0) return { ...fila, estado: r.estado, texto: r.texto, nota: nota(fam.key), medida: true };
+    if (r.estado.nivel >= 0) return { ...fila, estado: r.estado, texto: r.texto, nota: nota(fam.key, r.texto), medida: true };
     // Sin veredicto de norma: se distingue «se hizo, y se compara» de «no se hizo».
     if (r.estado === ESTADOS.COMPARATIVO || presentes.has(fam.key)) {
       const dato = r.estado === ESTADOS.COMPARATIVO ? `${r.texto} · ` : '';
@@ -2047,6 +2054,7 @@ async function storeReport() {
       // Informes ya existentes de la unidad → para detectar re-carga del MISMO
       // (por fecha exacta / año) y ofrecer reemplazar en vez de duplicar.
       const existentesUnidad = await listarInformes(unidadId).catch(() => []);
+      const sinQuitar = []; // informes reemplazados que no se pudieron borrar
       const ordenados = UP.items.slice().sort((a, b) => (a.ano || 0) - (b.ano || 0));
       let i = 0;
       let identidadGuardada = false; // la placa se guarda una sola vez (primer informe que la traiga)
@@ -2126,21 +2134,30 @@ async function storeReport() {
         // REEMPLAZAR (borra el anterior + su PDF) o crear uno nuevo. Evita
         // duplicados al re-cargar; el director tiene el control.
         const prev = buscarInformeExistente(existentesUnidad, informe.fecha, informe.ano);
+        let reemplazado = null;
         if (prev) {
           // Previsualización lado a lado (guardado vs nuevo) para constatar si es
           // el MISMO informe o uno DISTINTO en la misma fecha (ADR-021).
           const decision = await confirmarUpsert(prev, informe, UP.serie, item);
-          if (decision === 'reemplazar') {
-            // El PDF viejo solo se borra si no es el recién subido ni lo usa otro informe.
-            const rutaPrev = prev.pdf && prev.pdf.storagePath;
-            const enUso = rutaPrev === (pdfMeta && pdfMeta.storagePath) || existentesUnidad.some((e) => e.id !== prev.id && e.pdf && e.pdf.storagePath === rutaPrev);
-            if (rutaPrev && !enUso) await eliminarPDF(rutaPrev).catch(() => {});
-            await eliminarInforme(unidadId, prev.id).catch((e) => console.warn('[pruebas-electricas] no se pudo borrar el informe a reemplazar', e));
-            const idx = existentesUnidad.findIndex((e) => e.id === prev.id);
+          if (decision === 'reemplazar') reemplazado = prev;
+        }
+        // Primero se guarda el nuevo. El anterior y su PDF solo se borran cuando el nuevo
+        // ya quedó: si no pasa la validación o falla la red, el que había sigue ahí.
+        const nuevoId = await crearInforme(unidadId, informe, uid);
+        if (reemplazado) {
+          // El PDF viejo solo se borra si no es el recién subido ni lo usa otro informe.
+          const rutaPrev = reemplazado.pdf && reemplazado.pdf.storagePath;
+          const enUso = rutaPrev === (pdfMeta && pdfMeta.storagePath) || existentesUnidad.some((e) => e.id !== reemplazado.id && e.pdf && e.pdf.storagePath === rutaPrev);
+          try {
+            await eliminarInforme(unidadId, reemplazado.id);
+            const idx = existentesUnidad.findIndex((e) => e.id === reemplazado.id);
             if (idx >= 0) existentesUnidad.splice(idx, 1);
+            if (rutaPrev && !enUso) await eliminarPDF(rutaPrev).catch(() => {});
+          } catch (e) {
+            console.warn('[pruebas-electricas] no se pudo borrar el informe reemplazado', e);
+            sinQuitar.push(informe.fecha || informe.ano);
           }
         }
-        const nuevoId = await crearInforme(unidadId, informe, uid);
         // Registra el nuevo en la lista local para detectar duplicados de los
         // SIGUIENTES items del mismo lote.
         existentesUnidad.push({ id: nuevoId, fecha: informe.fecha, ano: informe.ano, pdf: informe.pdf });
@@ -2164,7 +2181,8 @@ async function storeReport() {
         `<div class="bigp">${total === 1 ? 'Informe almacenado' : `${total} informes almacenados`}</div>` +
         `<p class="muted small">La matriz y las tablas se actualizarán en vivo.</p></div>`;
       setTimeout(closeUpload, 1400);
-      toast(total === 1 ? 'Informe almacenado.' : `${total} informes almacenados.`);
+      if (sinQuitar.length) toast(`El informe nuevo quedó guardado, pero el anterior (${sinQuitar.join(', ')}) no se pudo quitar: bórralo desde la lista.`, 'warn');
+      else toast(total === 1 ? 'Informe almacenado.' : `${total} informes almacenados.`);
     } else {
       body.innerHTML = `<div class="proc"><div class="okc">✓</div>` +
         `<div class="bigp">Modo demostración</div>` +
@@ -2209,31 +2227,34 @@ function nparse(v) {
   return Number.isFinite(n) ? n : null;
 }
 
+// La fila que enseña el formulario cuando hay varias del mismo dato (dos tomas del mismo
+// devanado, dos tensiones de la misma sección): la PEOR. Corregirla cambia solo esa.
+const peorFila = (filas, valor) => filas.reduce((p, x) => (p && (valor(p) ?? -Infinity) >= (valor(x) ?? -Infinity) ? p : x), null);
+const filaTand = (inf, c) => peorFila((inf.tand || []).filter((t) => t && t.code === c), (t) => t.valor_pct);
+const filaRes = (inf, dev) => peorFila((inf.resistencia || []).filter((x) => x && devanadoDe(x.devanado) === dev), (x) => x.delta_max_pct);
+// Las guardadas que no caben en las casillas fijas («MT y BT», «CH+CHL») también se
+// enseñan: si no, seguirían contando sin que nadie pudiera corregirlas ni quitarlas.
+const resSueltas = (inf) => (inf.resistencia || []).filter((x) => x && !DEVANADOS_RES.includes(devanadoDe(x.devanado)));
+const seccionesTand = (inf) => [...new Set([...CONFIGS_TAND, ...(inf.tand || []).filter((t) => t && t.code).map((t) => t.code)])];
+
 // Construye el modelo editable desde un informe existente.
 function modeloDesdeInforme(inf) {
   const tand = {};
-  CONFIGS_TAND.forEach((c) => { tand[c] = ''; });
-  (inf.tand || []).forEach((t) => {
-    if (t && t.code && Object.prototype.hasOwnProperty.call(tand, t.code)) {
-      tand[t.code] = nstr(t.valor_pct);
-    }
+  seccionesTand(inf).forEach((c) => { tand[c] = nstr((filaTand(inf, c) || {}).valor_pct); });
+  const casillaRes = (devanado, r) => ({
+    devanado, delta_max_pct: nstr(r.delta_max_pct), verificar: !!r.verificar, no_medido: !!r.no_medido
   });
-  const res = DEVANADOS_RES.map((dev) => {
-    const r = (inf.resistencia || []).find((x) => (x.devanado || '').toUpperCase() === dev) || {};
-    return {
-      devanado: dev,
-      delta_max_pct: nstr(r.delta_max_pct),
-      verificar: !!r.verificar,
-      no_medido: !!r.no_medido
-    };
-  });
-  const rel = (inf.relacion || []).map((r) => ({
+  const res = [...DEVANADOS_RES.map((dev) => casillaRes(dev, filaRes(inf, dev) || {})),
+    ...resSueltas(inf).map((r) => casillaRes(r.devanado || 'sin devanado', r))];
+  const rel = (inf.relacion || []).map((r, i) => ({
+    i, // de qué fila guardada salió
     devanado: r.devanado || 'AT',
     asociado: r.asociado || '',
     desviacion_pct: nstr(r.desviacion_pct)
   }));
   if (!rel.length) rel.push({ devanado: 'AT', asociado: 'MT', desviacion_pct: '' });
-  const ais = (inf.aislamiento || []).map((a) => ({
+  const ais = (inf.aislamiento || []).map((a, i) => ({
+    i,
     devanado: a.devanado || '',
     asociado: a.asociado || '',
     gohm: nstr(a.gohm)
@@ -2282,7 +2303,7 @@ function cosecharEditor() {
   m.fecha = g('ed_fecha');
   m.ejecutante = g('ed_ejec');
   m.equipo = g('ed_equipo');
-  CONFIGS_TAND.forEach((c) => { m.tand[c] = g('ed_tand_' + c); });
+  Object.keys(m.tand).forEach((c) => { m.tand[c] = g('ed_tand_' + c); });
   m.excitacion_delta = g('ed_exc');
   m.collar_mw = g('ed_collar');
   m.resistencia.forEach((r, i) => {
@@ -2304,15 +2325,28 @@ function cosecharEditor() {
   m.drm_min = g('ed_drm_min');
   m.drm_max = g('ed_drm_max');
   const conf = $('ed_confirmar'); if (conf) m.confirmar = conf.checked;
+  const rev = $('ed_revisado'); if (rev) m.revisado = rev.checked;
 }
 
 // El lector local (sin IA) saca un número por prueba y no sabe de qué devanado es: se
 // enseña para que la persona lo escriba en su fila.
 function leidoSinConfirmarHtml(inf) {
-  const s = (inf && inf.sin_confirmar) || {};
-  const nombre = { relacion: 'relación', resistencia: 'resistencia de devanados', aislamiento: 'aislamiento', collar: 'collar caliente' };
-  const v = Object.keys(nombre).filter((k) => s[k] != null).map((k) => `${nombre[k]} ${s[k]}${UNIDAD_LEIDO[k]}`);
-  return v.length ? `<p class="pe-aviso-mano">Leído sin IA y sin confirmar: ${esc(v.join(' · '))}. Compáralo con el PDF y escríbelo en su fila.</p>` : '';
+  const v = Object.keys(NOMBRE_PRUEBA).filter((k) => leidoSinConfirmar(inf, k) != null).map((k) => `${NOMBRE_PRUEBA[k]} ${leidoSinConfirmar(inf, k)}${UNIDAD_LEIDO[k]}`);
+  return v.length ? `<p class="pe-aviso-mano">Leído sin IA y sin confirmar: ${esc(v.join(' · '))}. Compáralo con el PDF: si es una medida, déjala escrita en su fila; si no, déjala en blanco. Luego marca la casilla «Ya comparé con el PDF», al final.</p>` : '';
+}
+const NOMBRE_PRUEBA = { tand: 'tan δ', excitacion: 'excitación', collar: 'collar caliente', relacion: 'relación', resistencia: 'resistencia de devanados', aislamiento: 'aislamiento' };
+
+// Al confirmar un informe viejo solo cuenta lo escrito en el formulario. Antes de marcar
+// la casilla se dice qué lectura del PDF dejaría de contar, para que nadie descarte a
+// ciegas una falla que el formulario no enseña.
+function dejariaDeContarHtml(inf) {
+  const d = state.bloquesCache.get(inf.id), m = modeloDesdeInforme(inf);
+  if (!d || !d.bloques || !d.bloques.length) return '';
+  const con = completarInforme({ ...inf, editados: pruebasEditadas(inf, m, m, { confirmar: true }) }, d.bloques, kvsUnidadActiva());
+  const num = (k, i) => { const v = metricaPrueba(k, i, { kvs: kvsUnidadActiva() }); return v == null ? null : `${+v.toFixed(3)}${UNIDAD_LEIDO[k]}`; };
+  const v = Object.keys(NOMBRE_PRUEBA).map((k) => [NOMBRE_PRUEBA[k], num(k, inf), num(k, con)]).filter(([, a, b]) => a !== b && a != null)
+    .map(([n, a, b]) => `${n} ${a} (${b == null ? 'aquí está en blanco' : `aquí dice ${b}`})`);
+  return v.length ? ` <b>Del PDF dejaría de contar:</b> ${esc(v.join(' · '))}.` : '';
 }
 
 function renderEditor() {
@@ -2322,15 +2356,15 @@ function renderEditor() {
   if (!body || !m) return;
   if (title) title.textContent = `Editar datos · ${esc(ED.inf.ano || ED.inf.id)}`;
 
-  const tandInputs = CONFIGS_TAND.map((c) =>
-    `<label class="ed-cell"><span>${c}</span>` +
-    `<input class="inp" id="ed_tand_${c}" type="text" inputmode="decimal" ` +
+  const tandInputs = Object.keys(m.tand).map((c) =>
+    `<label class="ed-cell"><span>${esc(c)}</span>` +
+    `<input class="inp" id="ed_tand_${esc(c)}" type="text" inputmode="decimal" ` +
     `value="${esc(m.tand[c])}" placeholder="%"></label>`
   ).join('');
 
   const resRows = m.resistencia.map((r, i) =>
-    `<div class="ed-row" style="grid-template-columns:48px 1fr auto auto">` +
-    `<span class="ed-dev">${r.devanado}</span>` +
+    `<div class="ed-row ed-row-res">` +
+    `<span class="ed-dev">${esc(r.devanado)}</span>` +
     `<input class="inp" id="ed_res_d_${i}" type="text" inputmode="decimal" ` +
     `value="${esc(r.delta_max_pct)}" placeholder="desbalance %">` +
     `<label class="ed-flag"><input type="checkbox" id="ed_res_v_${i}" ${r.verificar ? 'checked' : ''}> verificar</label>` +
@@ -2400,9 +2434,13 @@ function renderEditor() {
 
     // Informes corregidos antes de que se guardara qué prueba se tocó: sin esta casilla, un
     // valor bueno que no cambia no habría cómo darlo por bueno.
+    (Object.keys(NOMBRE_PRUEBA).some((k) => leidoSinConfirmar(ED.inf, k) != null)
+      ? `<label class="chk" style="margin-top:12px"><input type="checkbox" id="ed_revisado" ${m.revisado ? 'checked' : ''}>` +
+        `<span><b>Ya comparé con el PDF lo que se leyó sin IA.</b> Los valores de este formulario son los correctos; lo que no está en su fila no es una medida.</span></label>`
+      : '') +
     (corregidoSinMarca(ED.inf)
       ? `<label class="chk" style="margin-top:12px"><input type="checkbox" id="ed_confirmar" ${m.confirmar ? 'checked' : ''}>` +
-        `<span><b>Estos valores son los correctos.</b> Que cuenten en vez de lo que se leyó del PDF.</span></label>`
+        `<span><b>Estos valores son los correctos.</b> Que cuenten en vez de lo que se leyó del PDF.${dejariaDeContarHtml(ED.inf)}</span></label>`
       : '') +
 
     `<div class="mfoot">` +
@@ -2443,6 +2481,22 @@ function renderEditor() {
   });
 }
 
+// Una casilla con «0,45 GΩ» no es una casilla vacía: guardarla así borraba la medida y la
+// prueba quedaba «dentro de norma». Tampoco se adivina la unidad (450 MΩ no son 450 GΩ).
+function loQueNoSeEntiende(m) {
+  const par = (r) => [r.devanado, r.asociado].filter(Boolean).join('–');
+  const casillas = [['el año', m.ano], ...Object.entries(m.tand).map(([c, v]) => [`tan δ ${c}`, v]),
+    ['la excitación', m.excitacion_delta], ['el collar caliente', m.collar_mw],
+    ...m.relacion.map((r) => [`la relación ${par(r)}`, r.desviacion_pct]),
+    ...m.resistencia.map((r) => [`la resistencia ${r.devanado}`, r.delta_max_pct]),
+    ...m.aislamiento.map((a) => [`el aislamiento ${par(a)}`, a.gohm]),
+    ...(m.drmOn ? [['el tiempo mínimo', m.drm_min], ['el tiempo máximo', m.drm_max]] : [])];
+  const mala = casillas.find(([, v]) => String(v == null ? '' : v).trim() && nparse(v) == null);
+  if (mala) return `No se entiende «${mala[1]}» en ${mala[0]}: escribe solo el número, sin la unidad.`;
+  const sinDevanado = m.aislamiento.find((a) => nparse(a.gohm) != null && !String(a.devanado || '').trim());
+  return sinDevanado ? `Falta decir de qué devanado es el aislamiento de ${sinDevanado.gohm} GΩ.` : null;
+}
+
 // Arma el parche normativo desde el modelo editado, lo valida y lo persiste.
 //
 // El formulario enseña un resumen de lo guardado. Lo que NO se tocó se vuelve a guardar tal
@@ -2452,51 +2506,52 @@ function renderEditor() {
 async function saveEditor() {
   cosecharEditor();
   const m = ED.model;
+  const pega = loQueNoSeEntiende(m);
+  if (pega) return toast(pega, 'warn');
   const inf = ED.inf;
   const antes = modeloDesdeInforme(inf);
   const igual = (x, y) => JSON.stringify(x) === JSON.stringify(y);
   // Cada fila del formulario con la guardada de la que salió, si nadie la cambió.
-  const filas = (guardadas, previas, ahora, nueva) => {
-    const libres = (guardadas || []).map((g, i) => ({ g, p: previas[i] }));
-    return ahora.map((r) => {
-      const i = libres.findIndex((l) => igual(l.p, r));
-      return i >= 0 ? libres.splice(i, 1)[0].g : nueva(r);
-    }).filter(Boolean);
-  };
+  const filas = (guardadas, previas, ahora, valor, nueva) => ahora.map((r) => {
+    const g = r.i == null ? null : (guardadas || [])[r.i], p = previas[r.i];
+    if (!g) return nueva(r);
+    if (igual(p, r)) return g;
+    // Cambiar el rótulo no cambia la medida: sus fases y su toma se quedan.
+    return r[valor] === p[valor] ? { ...g, devanado: r.devanado, asociado: r.asociado, calif: '' } : nueva(r);
+  }).filter(Boolean);
   const tandGuardada = inf.tand || [];
   const tand = [
-    ...CONFIGS_TAND.flatMap((c) => {
-      if (m.tand[c] !== antes.tand[c]) return [{ code: c, valor_pct: nparse(m.tand[c]) }];
-      return tandGuardada.filter((t) => t && t.code === c);
+    ...Object.keys(m.tand).flatMap((c) => {
+      const suyas = tandGuardada.filter((t) => t && t.code === c);
+      return m.tand[c] === antes.tand[c] ? suyas : [{ code: c, valor_pct: nparse(m.tand[c]) }, ...suyas.filter((t) => t !== filaTand(inf, c))];
     }),
-    ...tandGuardada.filter((t) => t && !CONFIGS_TAND.includes(t.code)) // el formulario no las muestra
+    ...tandGuardada.filter((t) => t && !t.code) // sin sección no hay casilla donde enseñarla
   ];
-  const relacion = filas(inf.relacion, antes.relacion, m.relacion, (r) => (
+  const relacion = filas(inf.relacion, antes.relacion, m.relacion, 'desviacion_pct', (r) => (
     // La fila AT/MT en blanco que ofrece el formulario no es una medición.
     nparse(r.desviacion_pct) == null && ((r.asociado || '').trim() === '' || antes.relacion.some((p) => igual(p, r))) ? null : {
       devanado: (r.devanado || 'AT').trim() || 'AT',
       asociado: (r.asociado || '').trim(),
       desviacion_pct: nparse(r.desviacion_pct)
     }));
-  const devDe = (x) => ((x && x.devanado) || '').toUpperCase();
-  const resistencia = [
-    ...m.resistencia.flatMap((r, i) => {
-      const p = antes.resistencia[i], suyas = (inf.resistencia || []).filter((x) => devDe(x) === r.devanado);
+  const sueltas = resSueltas(inf);
+  const resistencia = m.resistencia.flatMap((r, i) => {
+      const p = antes.resistencia[i], suelta = sueltas[i - DEVANADOS_RES.length];
+      const suyas = suelta ? [suelta] : (inf.resistencia || []).filter((x) => x && devanadoDe(x.devanado) === r.devanado);
+      const vista = suelta || filaRes(inf, r.devanado), otras = suyas.filter((x) => x !== vista);
       if (igual(r, p)) return suyas;
       // Marcar «verificar» no cambia la medida: se conserva con su marca nueva.
       if (suyas.length && r.delta_max_pct === p.delta_max_pct && r.no_medido === p.no_medido) {
         return suyas.map((x) => ({ ...x, verificar: r.verificar, calif: '', fases: (x.fases || []).map((f) => ({ ...f, verificar: r.verificar && f.verificar })) }));
       }
-      if (nparse(r.delta_max_pct) == null && !r.verificar && !r.no_medido) return [];
+      if (nparse(r.delta_max_pct) == null && !r.verificar && !r.no_medido) return otras;
       return [{
-        devanado: r.devanado,
+        devanado: vista ? vista.devanado : r.devanado,
         ...(r.no_medido ? { no_medido: true } : { delta_max_pct: nparse(r.delta_max_pct) }),
         ...(r.verificar ? { verificar: true } : {})
-      }];
-    }),
-    ...(inf.resistencia || []).filter((r) => !DEVANADOS_RES.includes(devDe(r))) // tampoco estos
-  ];
-  const aislamiento = filas(inf.aislamiento, antes.aislamiento, m.aislamiento, (a) => (
+      }, ...otras];
+  });
+  const aislamiento = filas(inf.aislamiento, antes.aislamiento, m.aislamiento, 'gohm', (a) => (
     (a.devanado || '').trim() === '' || nparse(a.gohm) == null ? null : {
       devanado: (a.devanado || '').trim(),
       asociado: (a.asociado || '').trim(),
@@ -2505,8 +2560,11 @@ async function saveEditor() {
   const excDelta = nparse(m.excitacion_delta);
   const collarMw = nparse(m.collar_mw);
   const editados = pruebasEditadas(inf, antes, m, { confirmar: m.confirmar });
-  // Lo que ya se escribió en su fila deja de estar «sin confirmar».
-  const sinConfirmar = Object.fromEntries(Object.entries(inf.sin_confirmar || {}).filter(([k]) => !pruebaCorregida({ editados }, k)));
+  // Lo leído sin IA deja de estar «sin confirmar» cuando la persona marca la casilla o
+  // escribe ESE número en una fila. Medir la baja no dice nada de lo que se leyó de la alta.
+  const escrito = { relacion: m.relacion.map((r) => r.desviacion_pct), resistencia: m.resistencia.map((r) => r.delta_max_pct), aislamiento: m.aislamiento.map((a) => a.gohm) };
+  const sinConfirmar = m.revisado ? {} : Object.fromEntries(Object.entries(inf.sin_confirmar || {})
+    .filter(([k, v]) => !(k === 'collar' ? pruebaCorregida({ editados }, k) : (escrito[k] || []).some((x) => nparse(x) === v))));
   const entrada = {
     unidadId: ED.unidadId,
     serie: inf.serie || ED.unidadId,
@@ -2530,6 +2588,9 @@ async function saveEditor() {
     ...(inf.sin_confirmar ? { sin_confirmar: sinConfirmar } : {}),
     pdf: inf.pdf ? { ...inf.pdf, estado: 'procesado' } : undefined
   };
+  // Mientras quede algo leído sin IA y sin confirmar, el informe sigue diciéndolo.
+  if (inf.pdf && inf.pdf.estado === 'extraido' && !m.revisado
+    && ['tand', 'excitacion'].some((k) => leidoSinConfirmar({ ...entrada, pdf: inf.pdf }, k) != null)) entrada.pdf.estado = 'extraido';
   if (igual([m.drmOn, m.drm_min, m.drm_max], [antes.drmOn, antes.drm_min, antes.drm_max])) entrada.drm = inf.drm;
   else if (m.drmOn) {
     const lo = nparse(m.drm_min);

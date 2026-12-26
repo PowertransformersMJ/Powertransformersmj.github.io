@@ -20,7 +20,7 @@ import {
   estadoGlobal
 } from '../../domain/pruebas_electricas_semaforo.js';
 import {
-  evaluarMultiNorma, metricaPrueba, contextoPrueba, segmentarPorCuerpo
+  evaluarMultiNorma, metricaPrueba, contextoPrueba, segmentarPorCuerpo, leidoSinConfirmar
 } from '../../domain/pruebas_electricas_multinorma.js';
 import { minNetaGohm, kvAT } from '../../domain/pruebas_electricas_schema.js';
 import { ordenarInformes, informeVigente } from '../../domain/pruebas_electricas_bloques.js';
@@ -59,7 +59,7 @@ const FILAS = [
 // norma (`segmentarPorCuerpo`).
 // Hasta 3 decimales: 0.504 no puede salir como «0.50» al lado de un «investigar».
 const cifra = (v) => String(+v.toFixed(3));
-export const UNIDAD_LEIDO = { relacion: '%', resistencia: '%', aislamiento: ' GΩ', collar: ' mW' };
+export const UNIDAD_LEIDO = { tand: '%', excitacion: '%', relacion: '%', resistencia: '%', aislamiento: ' GΩ', collar: ' mW' };
 function textoBuje(m, ctx) {
   const partes = [];
   if (ctx.fpRatioPlacaMax != null) partes.push(`FP ${ctx.fpRatioPlacaMax.toFixed(2)}× la placa`);
@@ -75,6 +75,12 @@ function textoRelacion(m, ctx) {
   if (m > UMBRALES.relacion.limite && !ctx.sinCalculada) return `${cifra(m)}%`;
   return `${cifra(Math.max(ctx.entreFasesPct ?? 0, ctx.externasPct ?? 0))}% entre fases`;
 }
+// Más de 3 % contra la placa o entre fases, o un cambio frente al ensayo anterior (IEEE, p. 44).
+function textoReactancia(m, ctx) {
+  const { limite, sinCambio } = UMBRALES.reactancia;
+  const cambio = ctx.cambioPct > sinCambio ? `cambió ${ctx.cambio > 0 ? '+' : ''}${cifra(ctx.cambio)}% desde el ensayo anterior` : null;
+  return [m != null && (m > limite || !cambio) ? `${cifra(m)}%` : null, cambio].filter(Boolean).join(' · ');
+}
 function textoMetrica(key, m, estado, ctx) {
   if (estado === ESTADOS.VERDE) return 'OK';
   if (key === 'bushing') return textoBuje(m, ctx);
@@ -82,6 +88,7 @@ function textoMetrica(key, m, estado, ctx) {
   if (key === 'nucleo') return `${cifra(m)} MΩ`;
   if (key === 'aislamiento') return [m != null ? `${cifra(m)}GΩ` : null, ctx.ipMin != null ? `IP ${ctx.ipMin}` : null].filter(Boolean).join(' · ');
   if (key === 'collar') return `${cifra(m)}mW`;
+  if (key === 'reactancia') return textoReactancia(m, ctx);
   return `${cifra(m)}%${key === 'excitacion' && ctx.forma && ctx.forma !== 'HLH' ? ' · patrón atípico' : ''}`;
 }
 
@@ -113,12 +120,10 @@ function calificarPrueba(key, inf, opts = {}) {
       ? { estado, texto: `${textoMetrica(key, m, estado, ctx)} · dato por verificar`, cuerpos }
       : { estado: ESTADOS.AMBAR, texto: 'verificar', cuerpos };
   }
-  if (estado === ESTADOS.NEUTRAL) {
-    // El lector local encontró un número y no sabe de qué devanado es: ni verde ni rojo.
-    const leido = (inf.sin_confirmar || {})[key];
-    if (leido != null) return { estado: ESTADOS.AMBAR, texto: `verificar: se leyó ${cifra(leido)}${UNIDAD_LEIDO[key]} sin IA, confírmalo en «Editar datos»`, cuerpos };
-    return { estado, texto: 'n/d', cuerpos };
-  }
+  // Lo que leyó el lector local sin IA no aprueba una prueba hasta que alguien lo confirme.
+  const leido = leidoSinConfirmar(inf, key);
+  if (leido != null && estado.nivel < ESTADOS.AMBAR.nivel) return { estado: ESTADOS.AMBAR, texto: `se leyó ${cifra(leido)}${UNIDAD_LEIDO[key]} sin IA, confírmalo en «Editar datos»`, cuerpos };
+  if (estado === ESTADOS.NEUTRAL) return { estado, texto: 'n/d', cuerpos };
   return { estado, texto: textoMetrica(key, m, estado, ctx), cuerpos };
 }
 
@@ -144,7 +149,7 @@ export function renderMatriz(cont, informes, opts = {}) {
   const head = `<tr><th>Tipo de prueba</th>${anos.map((a) => `<th>${a}</th>`).join('')}<th>Criterio</th></tr>`;
   const minNeta = (opts && typeof opts.minNeta === 'number') ? opts.minNeta : null;
   // Núcleo y reactancia se hacen poco: su fila sale solo si algún informe las trae.
-  const filas = FILAS.filter((f) => !f.soloConDato || docs.some((inf) => metricaPrueba(f.key, inf) != null));
+  const filas = FILAS.filter((f) => !f.soloConDato || docs.some((inf) => calificarPrueba(f.key, inf, opts).estado.nivel >= 0));
   const body = filas.map((fila) => {
     const celdas = docs.map((inf) => {
       const { estado, texto } = calificarPrueba(fila.key, inf, opts);

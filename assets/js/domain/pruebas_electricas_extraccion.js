@@ -83,14 +83,15 @@ function esTokenNumerico(tok) {
 function tandDeCodigo(texto, alias) {
   for (const a of alias) {
     const tok = escapeRe(a);
-    // límite de palabra a ambos lados para alias cortos tipo "cl".
-    // El '+' también delimita: en una fila combinada "CH + CHL" el
-    // "ch" precede a un '+' y el "chl" sigue a un '+'; ninguno debe
-    // tomarse como medición aislada (su número es de la combinación).
-    const re = new RegExp(`(?:^|[^a-z0-9+])${tok}(?![a-z0-9+])[^\\d\\n]{0,24}?${NUM}\\s*%`, 'i');
-    const m = texto.match(re);
-    if (m) {
-      const v = parseNum(m[1]);
+    const re = new RegExp(`(?:^|[^a-z0-9+])${tok}(?![a-z0-9+])([^\\d\\n]{0,24}?)${NUM}\\s*%`, 'gi');
+    for (const m of texto.matchAll(re)) {
+      let valor = m[2];
+      if (esLimite(m[1])) { // «CH (<= 0.5 %) 0.82 %»: el limite no es la medida
+        const n = texto.slice(m.index + m[0].length).match(new RegExp(`^([^\\d\\n]{0,24}?)${NUM}\\s*%`, 'i'));
+        if (!n || esLimite(n[1]) || /(?:^|[^a-z])c[hlt]{1,2}(?![a-z])/.test(n[1])) continue;
+        valor = n[2];
+      }
+      const v = parseNum(valor);
       if (v != null && v >= 0 && v <= 10) return { valor_pct: v, alias: a };
     }
   }
@@ -251,23 +252,29 @@ function extraerTand(texto) {
 // Busca `etiqueta … número unidad?` y valida el rango. Devuelve el
 // número o null. `unidad` es un patrón opcional que debe seguir. El límite de la norma
 // («desviación máxima permitida 0.5 %») no es la medida: se salta y se mira el siguiente.
-const RE_LIMITE = /permi[ts]|permisib|admisib|acepta|toleran|limite|segun|norma|criterio|[<>≤≥±]|\+\s*\/\s*-/;
+const RE_LIMITE = /permi[ts]|permisib|admisib|acepta|toleran|limite|segun|\bnorma\b|criterio|[<>≤≥±]|\+\s*\/\s*-/;
 // Solo cuenta lo que va pegado al número: en «… según IEEE. Medido 0.08», 0.08 es la medida.
-const esLimite = (previo) => RE_LIMITE.test(previo.split(/[.;]\s|medid[oa]s?|obtenid[oa]s?|measured/).pop());
-function tras(texto, etiquetas, { min, max, unidad } = {}) {
-  const u = unidad ? `\\s*(?:${unidad})` : '';
+const pegado = (previo) => previo.split(/[.;]\s|medid[oa]s?|obtenid[oa]s?|measured/).pop();
+const esLimite = (previo) => RE_LIMITE.test(pegado(previo));
+// En una tabla, el limite o el veredicto de la fila ANTERIOR no califica este numero.
+const suFila = (previo) => previo.split(/\d|\b(?:at|mt|bt)\b/).pop();
+function tras(texto, etiquetas, { min, max } = {}) {
   for (const et of etiquetas) {
-    const m = texto.match(new RegExp(et, 'i'));
-    let resto = m ? texto.slice(m.index + m[0].length) : '', antes = m ? m[0].slice(-24) : '';
-    for (let i = 0; m && i < 4; i += 1) {
-      const n = resto.match(new RegExp(`^([^\\d\\n]{0,40}?)${NUM}${u}`, 'i'));
-      if (!n) break;
-      const v = parseNum(n[2]);
-      if (!esLimite(antes + n[1])) {
-        if (v != null && (min == null || v >= min) && (max == null || v <= max)) return { valor: v, etiqueta: et };
-        break;
+    for (const m of texto.matchAll(new RegExp(`(${et})([^\\d\\n]{0,40}?)${NUM}`, 'gi'))) {
+      let previo = m[1].slice(-24) + m[2], tok = m[3], fin = m.index + m[0].length, pct = false;
+      for (let i = 0; i < 8; i += 1) {
+        const conPct = /^\s*%/.test(texto.slice(fin, fin + 4));
+        const limite = esLimite(previo);
+        if (!limite && (!pct || conPct)) {
+          const v = parseNum(tok);
+          if (v != null && (min == null || v >= min) && (max == null || v <= max)) return { valor: v, etiqueta: et };
+          break;
+        }
+        if (limite && conPct) pct = true; // tras un limite en %, la medida tambien viene en %
+        const n = texto.slice(fin).match(new RegExp(`^([^\\d\\n]{0,40}?)${NUM}`, 'i'));
+        if (!n) break;
+        previo = n[1]; tok = n[2]; fin += n[0].length;
       }
-      resto = resto.slice(n[0].length); antes = '';
     }
   }
   return null;
@@ -286,9 +293,9 @@ function extraerExcitacion(texto) {
 
   // (a) Δ% declarado explícitamente cerca de "excitacion".
   const reDelta = new RegExp(
-    `(?:corriente de )?excitacion[^%]{0,80}?(?:delta|diferencia|desbalance|variacion|%\\s*dif)[^\\d]{0,20}?${NUM}\\s*%`, 'i');
+    `(?:corriente de )?excitacion[^%]{0,80}?(?:delta|diferencia|desbalance|variacion|%\\s*dif)([^\\d]{0,20}?)${NUM}\\s*%`, 'i');
   const md = texto.match(reDelta);
-  if (md) { delta = parseNum(md[1]); traza.delta = `${delta}% (declarado)`; }
+  if (md && !esLimite(md[1])) { delta = parseNum(md[2]); traza.delta = `${delta}% (declarado)`; }
 
   // Región de datos: el título "excitación" aparece primero en el
   // índice/portada; la tabla de datos vive en la ÚLTIMA ocurrencia.
@@ -384,7 +391,7 @@ function extraerRelacion(texto) {
       const region = resto.slice(0, finObs >= 0 ? Math.min(finObs, 1500) : 1500);
       for (const x of region.matchAll(new RegExp(NUM, 'g'))) {
         const tok = x[1];
-        if (esLimite(region.slice(Math.max(0, x.index - 24), x.index))) continue; // «± 0.5 %» es la norma
+        if (esLimite(suFila(region.slice(Math.max(0, x.index - 24), x.index)))) continue; // «± 0.5 %» es la norma
         if (!/[.,]/.test(tok)) continue;                 // sólo decimales (excluye taps/voltajes enteros)
         const a = Math.abs(parseNum(tok));
         if (a > 0 && a < 1.5) candidatos.push(a);         // desviaciones (excluye relaciones ≥1.5)
@@ -428,7 +435,7 @@ function extraerAislamiento(texto) {
   while ((mg = reG.exec(texto)) != null) {
     if (mg[1]) continue; // signo de comparación → es umbral
     const prev = texto.slice(Math.max(0, mg.index - 16), mg.index);
-    if (/minim|maxim/.test(prev) || esLimite(prev)) continue; // "(valor minimo 1gω)"
+    if (/minim|maxim/.test(pegado(prev)) || esLimite(suFila(prev))) continue; // "(valor minimo 1gω)"
     const v = parseNum(mg[2]);
     if (v != null && v >= 0 && v < 100000) valsG.push(v);
   }
@@ -445,14 +452,12 @@ function extraerAislamiento(texto) {
     }
     if (valsM.length) { gohm = Math.min(...valsM); traza.aislamiento = `${gohm} GΩ (mín tabla, ${valsM.length})`; }
   }
-  // (c) Fallback MΩ → GΩ.
+  // (c) Fallback MΩ → GΩ: la menor de las lecturas rotuladas que no sean el limite.
   if (gohm == null) {
-    const m = texto.match(new RegExp(
-      `(?:resistencia de aislamiento|aislamiento|insulation resistance|megger)([^\\d\\n]{0,40}?)${NUM}\\s*m\\s*(?:ohm|ω)`, 'i'));
-    if (m && !/minim/.test(m[1]) && !esLimite(m[1])) {
-      const mohm = parseNum(m[2]);
-      if (mohm != null && mohm >= 0) { gohm = mohm / 1000; traza.aislamiento = `${gohm} GΩ (de ${mohm} MΩ)`; }
-    }
+    const vals = [...texto.matchAll(new RegExp(
+      `(?:resistencia de aislamiento|aislamiento|insulation resistance|megger)([^\\d\\n]{0,40}?)${NUM}\\s*m\\s*(?:ohm|ω)`, 'gi'))]
+      .filter((m) => !/minim/.test(pegado(m[1])) && !esLimite(m[1])).map((m) => parseNum(m[2])).filter((v) => v != null && v >= 0);
+    if (vals.length) { const mohm = Math.min(...vals); gohm = mohm / 1000; traza.aislamiento = `${gohm} GΩ (de ${mohm} MΩ)`; }
   }
   return { aislamiento: { gohm }, traza };
 }
