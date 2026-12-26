@@ -345,6 +345,7 @@
   .pe-scope .pe-mn-cuerpo .pe-mn-list li{grid-template-columns:1fr;}
   .pe-scope .pe-mn-cuerpo .mn-v{justify-self:start;}
   .pe-scope .pe-vp-diag-crit{padding-left:12px !important;}
+  .pe-scope .pe-diag-cambios .badge{white-space:normal;}
   /* calificación apilada: prueba → resultado → NETA → IEEE, sin desplazar de lado */
   .pe-scope .matrix table.mn-score,.pe-scope .mn-score tbody{display:block;min-width:0;}
   .pe-scope .mn-score thead{display:none;}

@@ -124,6 +124,8 @@ export async function guardarUnidad(data) {
   const payload = sanitizarUnidad(data);
   const errs = validarUnidad(payload);
   if (errs.length) throw new Error('Validación unidad:\n  · ' + errs.join('\n  · '));
+  // Una casilla en blanco no borra lo que la placa ya tiene guardado (se mezcla con lo existente).
+  for (const [k, v] of Object.entries(payload)) if (v == null || v === '' || (Array.isArray(v) && !v.length)) delete payload[k];
   payload.updatedAt = serverTimestamp();
   await setDoc(unidadRef(payload.serie), deepClean(payload), { merge: true });
   return payload.serie;
@@ -227,7 +229,8 @@ export async function subirPDF(unidadId, file, onProgress) {
   const { ref: sref, uploadBytesResumable, getDownloadURL } =
     await import('https://www.gstatic.com/firebasejs/10.14.1/firebase-storage.js');
   const filename = (file && file.name) ? file.name : `informe-${Date.now()}.pdf`;
-  const storagePath = `${COL_UNIDADES}/${unidadId}/${filename}`;
+  // Ruta única: dos PDF con el mismo nombre no se pisan entre sí.
+  const storagePath = `${COL_UNIDADES}/${unidadId}/${Date.now()}-${filename}`;
   const contentType = (file && file.type) || 'application/pdf';
   const task = uploadBytesResumable(sref(storage, storagePath), file, { contentType });
   return new Promise((resolve, reject) => {

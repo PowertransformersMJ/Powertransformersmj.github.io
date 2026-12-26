@@ -2095,7 +2095,10 @@ async function storeReport() {
           // el MISMO informe o uno DISTINTO en la misma fecha (ADR-021).
           const decision = await confirmarUpsert(prev, informe, UP.serie, item);
           if (decision === 'reemplazar') {
-            if (prev.pdf && prev.pdf.storagePath) await eliminarPDF(prev.pdf.storagePath).catch(() => {});
+            // El PDF viejo solo se borra si no es el recién subido ni lo usa otro informe.
+            const rutaPrev = prev.pdf && prev.pdf.storagePath;
+            const enUso = rutaPrev === (pdfMeta && pdfMeta.storagePath) || existentesUnidad.some((e) => e.id !== prev.id && e.pdf && e.pdf.storagePath === rutaPrev);
+            if (rutaPrev && !enUso) await eliminarPDF(rutaPrev).catch(() => {});
             await eliminarInforme(unidadId, prev.id).catch((e) => console.warn('[pruebas-electricas] no se pudo borrar el informe a reemplazar', e));
             const idx = existentesUnidad.findIndex((e) => e.id === prev.id);
             if (idx >= 0) existentesUnidad.splice(idx, 1);
@@ -2112,6 +2115,10 @@ async function storeReport() {
         if (diagIA) {
           try {
             await guardarBloques(unidadId, nuevoId, bloquesIA || [], diagIA);
+            // El tablero abierto pudo leer el informe antes que sus bloques: que los vuelva a leer.
+            state.bloquesCache.delete(nuevoId);
+            const activa = state.unidadActiva && (state.unidadActiva.id || state.unidadActiva.serie);
+            if (activa === unidadId) renderInformesUI(state.informes);
           } catch (e) {
             console.warn('[pruebas-electricas] no se pudo guardar el diagnóstico de extracción', e);
           }

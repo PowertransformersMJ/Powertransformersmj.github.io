@@ -12,7 +12,7 @@
 
 /** Minúsculas, sin tildes y con guiones bajos como espacios. */
 export const llano = (s) => String(s == null ? '' : s)
-  .normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/_+/g, ' ').trim();
+  .normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/º/g, '°').replace(/_+/g, ' ').trim();
 
 const numero = (v) => {
   if (v === '' || v == null || typeof v === 'boolean') return null;
@@ -126,7 +126,7 @@ export function parDe(rotulo) {
 
 /** Fase A/B/C de un rótulo («Fase A», «MT-B», «H1-H0», «X0X3», «r-n», «1U», «2V-2N»…), o null. */
 export function faseDe(rotulo) {
-  const t = sinTildes(rotulo);
+  const t = sinTildes(rotulo).replace(/(\d+([.,]\d+)?\s*)?[°º]\s*C(?![A-Za-z])/g, ' ').trim();
   if (!t) return null;
   let m = t.match(/(?:^|[^A-Za-z])(?:fase|phase|ph)\s*[-:._]?\s*([ABCRSTUVW123])(?![A-Za-z0-9])/i);
   if (m && !parDe(t)) return FASE[m[1].toUpperCase()];

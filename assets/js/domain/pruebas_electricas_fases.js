@@ -24,7 +24,7 @@ export const limpio = (v) => (v == null ? null : +v.toFixed(6));
 
 // Series que NO son una lectura de fase: valores de referencia, desviaciones y las
 // magnitudes que la acompañan (potencia, tensión aplicada, temperatura del ensayo).
-const RE_REFERENCIA = /teoric|calculad|placa|nominal|fabrica|referencia|(^|[^a-z])ref([^a-z]|$)|anterior|promedio|limite|desv|(^|[^a-z])dif|%/;
+const RE_REFERENCIA = /teoric|theor|calculad|calculated|nameplate|expected|(^|[^a-z])calc([^a-z]|$)|placa|nominal|fabrica|referencia|(^|[^a-z])ref([^a-z]|$)|anterior|promedio|limite|desv|(^|[^a-z])dif|%/;
 const RE_ACOMPANA = /\(kv\)|\(\s*°\s*c\s*\)|tension aplicada|^(temp|humedad|tension|voltaje)|^corriente (de (prueba|ensayo|inyec)|inyectada|aplicada)/;
 const RE_POTENCIA = /perdid|potencia|watt|vatio|\(\s*[mk]w\s*\)|(^|[^a-z])p\s*[-:,]?\s*w([^a-z]|$)|(fase|phase)\s*[abc123]\s*[-,]?\s*[mk]?w([^a-z]|$)/;
 const suelta = (l) => new RegExp(`(^|[^a-z])${l}([^a-z]|$)`);
@@ -39,7 +39,7 @@ function esPotencia(n, otros) {
   return !(hay(CON_U, CON_V) && hay(CON_V, CON_U));
 }
 // «Fase A (TAP nominal)» es una medida hecha en esa toma, no un valor de placa.
-const sinToma = (n) => n.replace(/(tap|toma|posicion|pos|derivacion)\.?\s*(\w+\s*)?nominal/g, ' ');
+export const sinToma = (n) => n.replace(/(tap|toma|posicion|pos|derivacion|corriente|tension|voltaje|potencia)\.?\s*(\w+\s*)?nominal/g, ' ');
 const esLectura = (nombre, otros) => {
   const n = sinToma(llano(nombre));
   return !RE_REFERENCIA.test(n) && !RE_ACOMPANA.test(n) && !esPotencia(n, otros) && !esCapacitancia(nombre);
@@ -60,7 +60,8 @@ function seriesMedidas(bloque) {
  */
 export function gruposDeFases(bloque) {
   const series = seriesMedidas(bloque);
-  const varias = series.length > 1;
+  const ns = series.map((s) => llano(s.nombre)), cor = (t) => /corregid|corrected|referid|\d\s*°\s*c/.test(t);
+  const varias = series.length > 1 && !(ns.some(cor) && !ns.every(cor)) && !ns.every((t) => /(^|[^a-z])(tap|toma|pos\w*)\.?\s*\d/.test(t));
   // El nombre de la serie dice la fase solo si las series son fases DISTINTAS: una sola
   // serie llamada «R» es la resistencia, no la fase R.
   const faseSerie = (s) => faseDe(s.nombre) || parDe(s.nombre);
@@ -186,8 +187,9 @@ function esDesviacion(k) {
   const t = sinFase(llano(k));
   return (RE_DESV.test(t) || (/%/.test(t) && RE_DESV_PCT.test(t))) && !/fase/.test(t) && !RE_OTRA.test(t);
 }
-const RE_TEORICA = /teor|calculad|esperad|^(nominal|placa)$|(rel|relac\w*|ratio|ttr)\.?\s*\(?\s*(de\s*)?(placa|nominal)|nominal ratio/;
-const esTeorica = (k) => { const t = sinToma(llano(k)).trim(); return RE_TEORICA.test(t) && !RE_OTRA.test(t); };
+const RE_TEORICA = /teor|theor|calculad|calculated|(^|[^a-z])calc([^a-z]|$)|esperad|expected|^(nominal|placa)$|(^|[^a-z])(rel|relac\w*|ratio|ttr)([^a-z].*)?[^a-z](placa|nominal|nameplate)|(nominal|nameplate|rated) ratio/;
+const RE_NO_TEORICA = /volt|corriente|current|potencia|limite|minim|maxim|medid|measured/;
+const esTeorica = (k) => { const t = sinToma(llano(k).replace(/(rel\w*|ratio)\.? de (tension|voltaje)\w*/, 'relacion')).trim(); return RE_TEORICA.test(t) && !RE_OTRA.test(t) && !RE_NO_TEORICA.test(t); };
 
 /**
  * La relación teórica y el %DIF a veces no vienen en el punto sino en una serie aparte o
