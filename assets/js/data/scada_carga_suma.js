@@ -20,6 +20,8 @@
 
 import { leerSeriesPunto, leerResumenMes } from './scada_carga.js';
 import { especSuma, componerSerieMes } from '../domain/scada_carga_suma.js';
+// Suma de circuitos DESDE un mes (2026-12-26): archivo NUEVO (L-102); sin `desde` en la decisión, la MISMA fila (nada cambia).
+import { filaSumaDelMes } from '../domain/scada_carga_suma_desde.js';
 import { analizarClaveHomologada, claveEfectiva } from '../domain/scada_carga_homologacion.js';
 import { claveId } from '../domain/scada_carga_csv.js';
 import { especMedidaComun, dividirSerie, dividirLectura } from '../domain/scada_carga_medida_comun.js';
@@ -53,12 +55,15 @@ export async function leerSeriesEquipo(cid, meses, fila, { puntos = null } = {})
   meses.forEach((mes, i) => {
     const t = base.porMes[mes];
     if (!t || t.estado !== 'ok') { porMes[mes] = t; return; }
+    // Un mes anterior al `desde` de la suma va con la medida propia: ni circuitos ni candado (sus lecturas no lo bloquean).
+    const suya = especSuma(filaSumaDelMes(fila, mes));
+    if (!suya) { porMes[mes] = mc ? dividirLectura({ porMes: { [mes]: t } }, mc).porMes[mes] : t; return; }
     const deMes = otros.map((o) => o.porMes[mes]);
     const rg = resumenes[i];
     if (deMes.some((x) => x && x.estado === 'fallo') || !rg || rg.estado === 'fallo') { porMes[mes] = { estado: 'fallo' }; return; }
     const series = Object.fromEntries(circuitos.map((c, k) => [c, deMes[k] && deMes[k].estado === 'ok' ? deMes[k].serie : null]));
     const guardadas = rg.estado === 'ok' && rg.datos && rg.datos.claves ? rg.datos.claves : {};
-    const r = componerSerieMes({ mes, trafo: t.serie, circuitos: series, spec, guardadas, puntos });
+    const r = componerSerieMes({ mes, trafo: t.serie, circuitos: series, spec: suya, guardadas, puntos });
     porMes[mes] = { estado: 'ok', serie: mc ? dividirSerie(r.serie, mc) : r.serie, derivado: r.derivado };
   });
   return { porMes };

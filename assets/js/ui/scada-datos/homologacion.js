@@ -20,6 +20,8 @@ import { guardarHomologacion, decidirFila } from '../../data/scada_carga_admin.j
 import { leerResumenMes } from '../../data/scada_carga.js';
 import { nombreMes } from '../../domain/scada_carga_fecha.js';
 // Suma de circuitos (2026-10-24): archivo NUEVO. Sin suma en la decisión, el diálogo evalúa y guarda lo de siempre.
+// Suma de circuitos DESDE un mes (2026-12-26): archivo NUEVO (L-102); sin `desde` en la decisión, la MISMA fila (nada cambia).
+import { desdeSuma, filaSumaDelMes, textoDesdeSuma } from '../../domain/scada_carga_suma_desde.js';
 import { SUMA, erroresSuma, componerResumen, claveSuma, firmaSuma, textoCuadre, claveEnSumaAjena, especSuma } from '../../domain/scada_carga_suma.js';
 // Diferencia de barra (2026-11-04, `99 §208`): archivo NUEVO (L-102).
 import { DIF, textoParte } from '../../domain/scada_carga_diferencia.js';
@@ -83,7 +85,7 @@ export function montarHomologacion(cont, { alCambiar }) {
     const cid = k ? claveId(k.est, k.elem) : null;
     const punto = cid ? ctx.puntos[cid] || null : null;
     // Con suma de circuitos, el nivel sumado se evalúa con su resumen DERIVADO (como en la página); sin suma, el mismo objeto.
-    const r = cid && resumenUltimo && resumenUltimo.claves ? componerResumen(resumenUltimo.claves, cid, fila, ctx.puntos) : null;
+    const r = cid && resumenUltimo && resumenUltimo.claves ? componerResumen(resumenUltimo.claves, cid, filaSumaDelMes(fila, mesResumen), ctx.puntos) : null;
     const tx = txDeFila(fila, ctx);
     const a = avisosFila(fila, { ...ctx.conteos, tx, punto, resumenPorNivel: r });
     return { ...a, estado: estadoEfectivo(fila, a.avisos), tx, punto, cid, r };
@@ -277,6 +279,7 @@ export function montarHomologacion(cont, { alCambiar }) {
           ? el('p', { class: 'cs-ayuda' }, 'Circuitos de esta estación en los datos cargados: ', ...sugeridos.map((e) => el('button', { type: 'button', class: 'btn btn--ghost btn--sm', onclick: () => agregar(e) }, '+ ' + e)))
           : el('p', { class: 'cs-ayuda' }, 'Los circuitos de esta estación todavía no están en los datos cargados: escriba sus nombres; entran al volver a cargar los meses.'),
         el('label', { class: 'cs-check', for: idBarra }, barra, ' La barra de este nivel la alimenta solo este transformador (obligatorio para usar la suma)'),
+        desdeSuma(g) ? el('p', { class: 'cs-ayuda' }, 'La suma rige' + textoDesdeSuma(g) + '; los meses anteriores usan la medida propia del transformador. Se conserva al guardar.') : null,
         marcas, cuadre));
     }
     const bloquesSuma = [];
@@ -356,6 +359,8 @@ export function montarHomologacion(cont, { alCambiar }) {
           suma[nv] = { de: listaDe(sumaUI[nv].de.value), fases: [...SUMA.fases], barra_propia: !!sumaUI[nv].barra.checked };
           // Barra partida y guarda de potencia guardadas: se copian si la lista de circuitos del nivel no cambió.
           Object.assign(suma[nv], marcasQueSiguen(nv, suma[nv].de));
+          // El mes desde el que rige la suma: el diálogo lo muestra y lo conserva (sin esto, «Guardar» la extendía a todo el año).
+          if (sumaGuardada[nv] && sumaGuardada[nv].desde !== undefined) suma[nv].desde = sumaGuardada[nv].desde;
         }
       }
       // Diferencia de barra guardada: se copia tal cual en los niveles que siguen asignados y en «Medir con» la diferencia.

@@ -50,6 +50,8 @@ import { esUnidadReserva } from '../../domain/scada_carga_reserva.js';
 import { horasNoCargadasEnVentana } from '../../domain/scada_carga_no_cargadas.js';
 // Cambio de medida desde un mes (2026-10-26): archivo NUEVO; el detalle muestra UNA configuración (la del mes pedido).
 import { segmentoDelMes, segmentos as segmentosDeFila, puntoDelSegmento, textoVentana, motivoSinCarga, filasDelMes } from '../../domain/scada_carga_cambio_medida.js';
+// Suma de circuitos DESDE un mes (2026-12-26): archivo NUEVO (L-102); sin `desde` en la decisión, la MISMA fila (nada cambia).
+import { filaSumaDelMes, mesesConSuma, textoDesdeSuma } from '../../domain/scada_carga_suma_desde.js';
 import { SUMA, especSuma, derivadoDeMeses, textoCuadre, estadoSumaNivel } from '../../domain/scada_carga_suma.js';
 // Diferencia de barra (2026-11-04, `99 §208`): archivo NUEVO (L-102).
 import { textoParte } from '../../domain/scada_carga_diferencia.js';
@@ -82,7 +84,7 @@ function textoSumaDetalle(a) {
     const distintas = ['IR', 'IS', 'IT'].filter((F) => rz[F] && (Math.abs(rz[F].min - 1) > SUMA.tolCuadre || Math.abs(rz[F].max - 1) > SUMA.tolCuadre))
       // Se comparan los textos ya redondeados: dos razones que se leen iguales van una sola vez (nunca «2,02–2,02»).
       .map((F) => 'fase ' + FASE_CORTA[F] + ' lee ' + (num(rz[F].min, 2) === num(rz[F].max, 2) ? num(rz[F].min, 2) : num(rz[F].min, 2) + '–' + num(rz[F].max, 2)) + ' ×');
-    return NIVELES[nv].etiqueta + ' = suma de circuitos ' + sp.elems.join(' + ') + ' (dato derivado; la medida propia del transformador se conserva y no se usa'
+    return NIVELES[nv].etiqueta + ' = suma de circuitos ' + sp.elems.join(' + ') + textoDesdeSuma(sp) + (sp.desde ? ' (dato derivado; antes, la medida propia del transformador, que desde ese mes se conserva y no se usa' : ' (dato derivado; la medida propia del transformador se conserva y no se usa')
       + (distintas.length ? ': su ' + distintas.join(', su ') : '')
       // Barra partida con guarda de potencia (2026-11-04): solo con la marca en la decisión.
       + (sp.guardaPotencia === true ? '; ' + (sp.barraPartida === true ? 'barra partida' : 'guarda de potencia') + ': sin las horas en que el transformador no lleva solo esos circuitos' : '') + ')';
@@ -509,7 +511,7 @@ export function montarDetalle(cont, ctx, { alVolver }) {
     }
     // Barra partida con guarda de potencia (2026-11-04): las marcas salen de la decisión (sin ellas, el texto de siempre).
     const spm = (especSuma(a.fila) || { porNivel: {} }).porNivel[nv] || {};
-    const base = info.suma.de.join(' + ') + ' (corrientes sumadas hora por hora; tensión, P y Q del transformador)'
+    const base = info.suma.de.join(' + ') + textoDesdeSuma(spm) + ' (corrientes sumadas hora por hora; tensión, P y Q del transformador)'
       + (spm.guardaPotencia === true ? ' · ' + (spm.barraPartida === true ? 'barra partida' : 'guarda de potencia')
         + ': solo cuentan las horas en que la potencia del transformador cuadra a ±5 % con la de estos circuitos'
         + (spm.sentidoP === -1 ? ' (la del transformador llega con el signo contrario y se compara cambiada de signo)' : '') : '');
@@ -550,7 +552,7 @@ export function montarDetalle(cont, ctx, { alVolver }) {
     const info = (a.calc && a.calc.niveles.find((x) => x.nivel === nv)) || {};
     const origen = !info.suma ? null : info.suma.modo === 'diferencia'
       ? 'IR, IS, IT = corriente equivalente de la diferencia de barra (salidas ' + info.suma.salidas.join(' + ') + ' − transformador ' + info.suma.restar.join(' − ') + ', con P y Q); P, Q = diferencia; U = medida del transformador restado'
-      : 'IR, IS, IT = suma de circuitos ' + info.suma.de.join(' + ') + ' (derivada); U, P y Q = del transformador';
+      : 'IR, IS, IT = suma de circuitos ' + info.suma.de.join(' + ') + textoDesdeSuma(info.suma) + ' (derivada' + (info.suma.desde ? '; antes, la medida del transformador' : '') + '); U, P y Q = del transformador';
     // Medida común (2026-11-06): la misma columna 'Origen' al final y el nombre del archivo lo dice (solo con la marca).
     const origenComun = !info.suma && info.medidaComun ? origenCsvMedidaComun(info.medidaComun) : null;
     const motivo = (k) => MOTIVO[k] || MOTIVO_LECTURA[k] || ('código ' + k);
@@ -660,6 +662,12 @@ export function montarDetalle(cont, ctx, { alVolver }) {
     }
   }
 
+  /** La fila tal como mide en el rango a la vista: si termina antes del mes en que empieza la suma, sin ella (como la lista). */
+  function filaDelRango(a) {
+    const ms = mesesDelRango(a.desde, a.hasta);
+    return filaSumaDelMes(a.fila, ms.length ? ms[ms.length - 1] : null);
+  }
+
   /** Lee y calcula el rango [desde, hasta) (inicios de intervalo). */
   async function cargar(desde, hasta, { enfocar = false, aviso = null } = {}) {
     const mio = ++token;
@@ -681,7 +689,7 @@ export function montarDetalle(cont, ctx, { alVolver }) {
     // El encabezado no muestra cifras de otro rango mientras se lee este (ni si falla).
     a.calc = null; a.porNivel = null; a.leyendo = true; a.sumaRango = null;
     try {
-      a.previo = calcularEquipo({ tx: a.tx, fila: a.fila, punto: a.punto, resumenPorNivel: null, conteos: conteosDe(a), umbrales: ctx.umbrales });
+      a.previo = calcularEquipo({ tx: a.tx, fila: filaDelRango(a), punto: a.punto, resumenPorNivel: null, conteos: conteosDe(a), umbrales: ctx.umbrales });
     } catch (e) { a.previo = null; }
     liberarFigura(figura); figura = null;
     const avisoEl = () => (aviso ? el('div', { class: 'cs-panel', role: 'status' }, aviso) : null);
@@ -714,7 +722,7 @@ export function montarDetalle(cont, ctx, { alVolver }) {
       }
       const recs = Object.fromEntries(Object.entries(porNivel).map(([nv, r]) => [nv, { t: r.t, fam: r.fam }]));
       // Primero el mapa nivel → devanado (de la homologación), luego la ampacidad por nivel.
-      const previo = calcularEquipo({ tx: a.tx, fila: a.fila, punto: a.punto, resumenPorNivel: null, conteos: conteosDe(a), umbrales: ctx.umbrales });
+      const previo = calcularEquipo({ tx: a.tx, fila: filaDelRango(a), punto: a.punto, resumenPorNivel: null, conteos: conteosDe(a), umbrales: ctx.umbrales });
       for (const nv of Object.keys(porNivel)) {
         const i = previo.niveles.find((x) => x.nivel === nv);
         const A = i && i.devanado ? a.placa[i.devanado].A : null;
@@ -724,12 +732,12 @@ export function montarDetalle(cont, ctx, { alVolver }) {
       }
       // Suma de circuitos: el nivel sumado lleva el derivado del RANGO (válido solo si cada mes leído trae el suyo); sin él,
       // calcularEquipo lo deja sin cifra (nunca la medida propia del transformador).
-      const spec = especSuma(a.fila);
+      const spec = especSuma(filaDelRango(a));
       a.sumaRango = {};
       if (spec && spec.cid === a.cid) {
         for (const [nv, sp] of Object.entries(spec.porNivel)) {
           if (!resumenPorNivel[nv]) continue;
-          const conDatos = existentes.filter((m) => porMes[m] && porMes[m].estado === 'ok').map((m) => ({ mes: m, derivado: (porMes[m].derivado && porMes[m].derivado[nv]) || null }));
+          const conDatos = mesesConSuma(sp, existentes).filter((m) => porMes[m] && porMes[m].estado === 'ok').map((m) => ({ mes: m, derivado: (porMes[m].derivado && porMes[m].derivado[nv]) || null }));
           a.sumaRango[nv] = derivadoDeMeses(conDatos, sp);
           // Barra partida con guarda (2026-11-04): las horas que la guarda quitó DENTRO del rango (código 8 en las corrientes
           // sumadas), para que el motivo «sin horas» hable del rango y no de los meses enteros. Solo con la guarda.
@@ -753,7 +761,7 @@ export function montarDetalle(cont, ctx, { alVolver }) {
       }
       // Un mes o un rango libre: su cobertura sin las horas que el parque aún no cargó, como la lista (`99 §254`).
       const fueraMes = firmezaPeriodo ? 0 : horasNoCargadasEnVentana(ctx.catalogo, desde, hasta);
-      a.calc = calcularEquipo({ tx: a.tx, fila: a.fila, punto: a.punto, resumenPorNivel, conteos: conteosDe(a), umbrales: ctx.umbrales, mesesFallidos: [...fallidos], firmezaPeriodo, fueraMes });
+      a.calc = calcularEquipo({ tx: a.tx, fila: filaDelRango(a), punto: a.punto, resumenPorNivel, conteos: conteosDe(a), umbrales: ctx.umbrales, mesesFallidos: [...fallidos], firmezaPeriodo, fueraMes });
       a.leyendo = false;
       const sinNada = Object.values(porNivel).every((d) => !d.resumen.i.n);
       conservarFoco(() => poner(cont, encabezado(a), a.placaNodo, a.historiaNodo, a.mensualNodo, avisoEl(), selectorRango(a),

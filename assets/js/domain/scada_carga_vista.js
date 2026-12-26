@@ -20,6 +20,8 @@ import { filaCargabilidad } from './cargabilidad_parque.js';
 import { devanadosDe } from './scada_carga_devanados.js';
 // Suma de circuitos (2026-10-24): archivo NUEVO; sin suma en la decisión, nada de esto cambia una cifra (L-102).
 import { especSuma, estadoSumaNivel, componerResumen, textoSuma } from './scada_carga_suma.js';
+// Suma de circuitos DESDE un mes (2026-12-26): archivo NUEVO (L-102); sin `desde` en la decisión, la MISMA fila (nada cambia).
+import { filaSumaDelMes, textoDesdeSuma } from './scada_carga_suma_desde.js';
 // Sobrecarga por devanado (2026-10-26): archivo NUEVO; solo NOMBRA las marcas de siempre y evalúa los circuitos sin confirmar.
 import { sobrecargaDeMes, tieneSobrecarga } from './scada_carga_sobrecarga.js';
 // Cambio de medida desde un mes (2026-10-26): archivo NUEVO; sin medidas anteriores devuelve la MISMA fila (nada cambia).
@@ -158,12 +160,13 @@ export function calcularEquipo({ tx, fila, punto, resumenPorNivel, conteos, umbr
     const xComun = d && !sp && mc && mc.porNivel[nv] && mc.porNivel[nv].devanado === d ? mc.porNivel[nv] : null;
     const repComun = xComun ? { n: xComun.n, ...(xComun.parte != null ? { parte: xComun.parte } : {}) } : null;
     const fila1 = {
-      nivel: nv, etiqueta: sp ? NIVELES[nv].etiqueta + (sp.modo === 'diferencia' ? ' · diferencia de barra' : ' · suma de circuitos') : (repComun ? etiquetaMedidaComun(nv, repComun) : NIVELES[nv].etiqueta), devanado: d, nombreDevanado: d ? DEVANADO[d] : null, A,
+      nivel: nv, etiqueta: sp ? NIVELES[nv].etiqueta + (sp.modo === 'diferencia' ? ' · diferencia de barra' : ' · suma de circuitos' + textoDesdeSuma(sp)) : (repComun ? etiquetaMedidaComun(nv, repComun) : NIVELES[nv].etiqueta), devanado: d, nombreDevanado: d ? DEVANADO[d] : null, A,
       pct, escala, cobertura: r ? coberturaSinNoCargadas(r, fueraMes) : null, n: r && r.i ? r.i.n : 0, sostenidaPct: sostPct, picoPct,
       sinDatos: !r || !r.i || r.i.n === 0,
       ...(fsc ? { faseSinCarga: fsc } : {}),
       ...(bm != null ? { bandaMuerta: bm, bandaMuertaPct: bmPct } : {}),
       ...(sp ? { suma: { de: sp.elems, estado: es ? es.estado : null, veredicto: es ? es.veredicto : null,
+        ...(sp.desde ? { desde: sp.desde } : {}),
         // Diferencia de barra (`99 §208`): de qué salidas y qué transformador restado sale el nivel.
         ...(sp.modo === 'diferencia' ? { modo: 'diferencia', salidas: sp.salidas, restar: sp.restar } : {}) } } : {}),
       // Medida común (campo NUEVO, solo con la marca: cada consumidor lo lee con guarda).
@@ -311,7 +314,7 @@ export function filasLista({ parque, homologacion, catalogo, resumenMes, umbrale
   const claves = (resumenMes && resumenMes.claves) || {};
   return (parque || []).map((tx) => {
     const base = filaDeTransformador(tx, porMat);
-    const fila = base ? filaDelMes(base, mesLista) : null;
+    const fila = base ? filaSumaDelMes(filaDelMes(base, mesLista), mesLista) : null;
     const k = fila ? analizarClaveHomologada(claveEfectiva(fila)) : null;
     const cid = k ? claveId(k.est, k.elem) : null;
     const punto = cid ? puntos[cid] || null : null;

@@ -24,6 +24,8 @@ import { nombreMes } from '../../domain/scada_carga_fecha.js';
 import { leerSeriesPunto, leerCatalogo, olvidarCache, leerResumenMes } from '../../data/scada_carga.js';
 import { abrirCarga, cerrarCarga, escribirSeries, escribirResumen, escribirCatalogo, cargaIdDelCatalogo } from '../../data/scada_carga_admin.js';
 // Suma de circuitos (2026-10-24): archivo NUEVO. Sin sumas en la homologación, la carga es la de siempre.
+// Suma de circuitos DESDE un mes (2026-12-26): archivo NUEVO (L-102); sin `desde` en la decisión, la MISMA fila (nada cambia).
+import { filaSumaDelMes } from '../../domain/scada_carga_suma_desde.js';
 import { especSuma, aliasTocaSuma, componerResumen, textoSuma, textoCuadre, claveSuma } from '../../domain/scada_carga_suma.js';
 // Diferencia de barra (2026-11-04, `99 §208`): archivo NUEVO (L-102).
 import { DIF, textoParte } from '../../domain/scada_carga_diferencia.js';
@@ -126,7 +128,7 @@ export function montarCargaMes(cont, { alTerminar }) {
   }
   /** Las sumas vigentes en un texto comparable (transformador, nivel, circuitos y fases): cambia si cambia cualquiera. */
   function firmaSumas() {
-    return JSON.stringify(filasConSuma().map((x) => [x.spec.cid, Object.values(x.spec.porNivel).map((p) => p.firma).sort()]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)))
+    return JSON.stringify(filasConSuma().map((x) => [x.spec.cid, Object.values(x.spec.porNivel).map((p) => p.firma + (p.desde ? '|desde ' + p.desde : '')).sort()]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)))
       // La bandera «Invalid» no confiable también se aplica con la homologación de cuando se LEYÓ la carpeta (2026-10-28).
       + '|' + JSON.stringify([...puntosInvalidNoConfiable(filasVigentes())].sort())
       // Y la banda muerta de la corriente (2026-10-28), con sus niveles.
@@ -329,9 +331,12 @@ export function montarCargaMes(cont, { alTerminar }) {
       puntosCat[cid] = { ...(g || {}), ...p, niveles: { ...((g && g.niveles) || {}), ...(p.niveles || {}) } };
     }
     const lineas = [];
-    for (const { f, spec } of conSuma) {
-      const tx = parque.find((t) => normalizarMatricula((t.identificacion && (t.identificacion.matricula || t.identificacion.codigo)) || t.codigo) === normalizarMatricula(f.matricula)) || null;
+    for (const { f: fBase, spec: specBase } of conSuma) {
+      const tx = parque.find((t) => normalizarMatricula((t.identificacion && (t.identificacion.matricula || t.identificacion.codigo)) || t.codigo) === normalizarMatricula(fBase.matricula)) || null;
       for (const mes of meses) {
+        // Un mes anterior al `desde` de la suma se guarda con la medida propia: no hay suma que mostrar ni que exigir.
+        const f = filaSumaDelMes(fBase, mes); const spec = f === fBase ? specBase : especSuma(f);
+        if (!spec) continue;
         const claves = (procesado.resumen && procesado.resumen[mes]) || {};
         // Ni el transformador ni la suma en esta carga para ese mes. (Circuitos SIN el transformador: el lector tapó el
         // derivado viejo con «falta» y se dice en su línea.)

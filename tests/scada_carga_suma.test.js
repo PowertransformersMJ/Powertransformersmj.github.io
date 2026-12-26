@@ -473,7 +473,7 @@ describe('SIN suma, todo da exactamente lo mismo que antes (no-regresión)', () 
     assert.match(det, /\.\.\.\(origen \? \['Origen'\] : \[\]\)/, 'la columna Origen solo en un nivel sumado (al final)');
     assert.match(det, /\(origen \? \(info\.suma\.modo === 'diferencia' \? '_diferencia-barra' : '_suma-circuitos'\) : ''\)/, 'la suma conserva su nombre');
     const his = readFileSync(new URL('../assets/js/ui/cargabilidad-scada/historia.js', import.meta.url), 'utf8');
-    assert.match(his, /componerResumen\(leidas\[k\]\.datos\.claves, a\.cid, a\.fila, \(ctx\.catalogo && ctx\.catalogo\.puntos\) \|\| null\)/);
+    assert.match(his, /componerResumen\(leidas\[k\]\.datos\.claves, a\.cid, filaSumaDelMes\(a\.fila, meses\[k\]\), \(ctx\.catalogo && ctx\.catalogo\.puntos\) \|\| null\)/);
     assert.match(his, /leerSeriesEquipo\(a\.cid, \[mes\], a\.fila, \{ puntos: \(ctx\.catalogo && ctx\.catalogo\.puntos\) \|\| null \}\)/);
   });
   test('worker e importación: sin sumas no se calcula nada; con sumas, lector nuevo con versión y freno si es viejo', () => {
@@ -552,12 +552,16 @@ describe('L-102 y compilación', () => {
       './scada_carga_limpieza.js:validos',
       // Archivo NUEVO en 2026-11-06 (medida común de transformadores en paralelo): sin copia vieja en caché.
       './scada_carga_medida_comun.js:dividirResumen,especMedidaComun',
-      './scada_carga_series.js:horasMes'
+      './scada_carga_series.js:horasMes',
+      // Archivo NUEVO en 2026-12-26 (suma desde un mes): sin copia vieja en caché.
+      './scada_carga_suma_desde.js:desdeSuma,erroresDesdeSuma,filaSumaDelMes,textoDesdeSuma'
     ].sort());
     const data = src('data/scada_carga_suma.js');
     assert.deepEqual([...data.matchAll(/^import .*$/gm)].map((m) => m[0]), [
       "import { leerSeriesPunto, leerResumenMes } from './scada_carga.js';",
       "import { especSuma, componerSerieMes } from '../domain/scada_carga_suma.js';",
+      // Suma desde un mes (2026-12-26): archivo NUEVO.
+      "import { filaSumaDelMes } from '../domain/scada_carga_suma_desde.js';",
       // Medida común (2026-11-06): exportaciones ya publicadas de la homologación y del CSV, y el archivo NUEVO.
       "import { analizarClaveHomologada, claveEfectiva } from '../domain/scada_carga_homologacion.js';",
       "import { claveId } from '../domain/scada_carga_csv.js';",
@@ -575,7 +579,7 @@ describe('L-102 y compilación', () => {
     const h = src('ui/scada-datos/homologacion.js');
     assert.match(h, /suma\[nv\] = \{ de: listaDe\(sumaUI\[nv\]\.de\.value\), fases: \[\.\.\.SUMA\.fases\], barra_propia: !!sumaUI\[nv\]\.barra\.checked \};/);
     assert.match(h, /const errores = erroresSuma\(f, decision, \{ filas: ctx\.filas, puntos: ctx\.puntos, filaId: f\.id \}\);/);
-    assert.match(h, /componerResumen\(resumenUltimo\.claves, cid, fila, ctx\.puntos\)/);
+    assert.match(h, /componerResumen\(resumenUltimo\.claves, cid, filaSumaDelMes\(fila, mesResumen\), ctx\.puntos\)/);
     assert.match(h, /'Medir con la medida del transformador'/); assert.match(h, /'Medir con la suma de circuitos'/);
     assert.match(h, /La barra de este nivel la alimenta solo este transformador/);
     assert.match(h, /El cuadre con el transformador se calculará al volver a cargar los meses\./);
@@ -744,7 +748,7 @@ describe('revisión adversarial 2026-10-24: candado del detalle, D5 después de 
     const src = (f) => readFileSync(new URL('../assets/js/' + f, import.meta.url), 'utf8');
     const data = src('data/scada_carga_suma.js');
     assert.match(data, /Promise\.all\(meses\.map\(\(m\) => leerResumenMes\(m\)\)\)/, 'el detalle lee el resumen guardado de cada mes');
-    assert.match(data, /componerSerieMes\(\{ mes, trafo: t\.serie, circuitos: series, spec, guardadas, puntos \}\)/);
+    assert.match(data, /componerSerieMes\(\{ mes, trafo: t\.serie, circuitos: series, spec: suya, guardadas, puntos \}\)/);
     assert.match(data, /\|\| !rg \|\| rg\.estado === 'fallo'\) \{ porMes\[mes\] = \{ estado: 'fallo' \}; return; \}/, 'sin poder leer lo guardado, «no se pudo leer»');
     const im = src('ui/scada-datos/importar-mes.js');
     assert.match(im, /firmaSumasLeidas = firmaSumas\(\);\n    w\.postMessage\(\{ tipo: 'analizar'/);
