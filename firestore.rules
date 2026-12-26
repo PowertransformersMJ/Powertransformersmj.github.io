@@ -1696,6 +1696,39 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    // ── IDS · inspecciones documentadas de seguridad (pages/ids.html, 2026-12-26) ──
+    // Un documento por PDF (id = su huella SHA-256): 85 respuestas (S/N/A/_ en blanco) y los datos del trabajo, SIN cédulas,
+    // celulares ni nombres. Lee el equipo (no el visitante); crea solo un admin con perfil, a su nombre y con la hora del
+    // servidor. Nadie cambia ni borra: una IDS corregida se sube y queda encima (la página usa la última de cada trimestre).
+    match /ids_inspecciones/{huella} {
+      allow get: if isTeamMember();
+      allow list: if isTeamMember() && request.query.limit <= 400;
+      allow create: if hasProfile() && isAdmin() && huella.matches('^[0-9a-f]{64}$')
+                    && request.resource.data.keys().hasOnly(['version', 'frente', 'trimestre', 'anio', 'fecha', 'contrato', 'orden', 'lugar',
+                                                             'municipio', 'personas', 'horaInicial', 'horaFinal', 'respuestas', 'soportes',
+                                                             'archivo', 'cargadoPor', 'cargadoEn'])
+                    && request.resource.data.version == 1
+                    && request.resource.data.frente in ['CDM_G1', 'TYS_G2', 'TYS_G3', 'MOTOTRANSPORTAMOS', 'APPLUS_BRIGADA',
+                                                        'APPLUS_PREDICTIVO', 'UT_CIDET_CDM']
+                    && request.resource.data.trimestre in [1, 2, 3, 4]
+                    && request.resource.data.anio is int && request.resource.data.anio >= 2020 && request.resource.data.anio <= 2100
+                    && request.resource.data.fecha.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+                    && request.resource.data.contrato.matches('^[0-9]{0,20}$')
+                    && request.resource.data.orden is string && request.resource.data.orden.size() <= 40
+                    && request.resource.data.lugar is string && request.resource.data.lugar.size() <= 200
+                    && request.resource.data.municipio is string && request.resource.data.municipio.size() <= 120
+                    && request.resource.data.personas is int
+                    && request.resource.data.horaInicial is string && request.resource.data.horaInicial.size() <= 12
+                    && request.resource.data.horaFinal is string && request.resource.data.horaFinal.size() <= 12
+                    && request.resource.data.respuestas.matches('^[SNA_]{85}$')
+                    && request.resource.data.soportes is int
+                    && request.resource.data.archivo is string && request.resource.data.archivo.size() <= 200
+                    && request.resource.data.cargadoPor.keys().hasOnly(['uid', 'nombre'])
+                    && request.resource.data.cargadoPor.uid == request.auth.uid
+                    && request.resource.data.cargadoEn == request.time;
+      allow update, delete: if false;
+    }
+
     // ── Cargabilidad SCADA (ADR-122, decisión del Ingeniero 2026-09-30) ──────────────
     // Mediciones horarias del SCADA por punto y mes, ya limpias y compactas (Bytes), su
     // resumen mensual, el catálogo de lo cargado, la homologación matrícula ↔ punto y el

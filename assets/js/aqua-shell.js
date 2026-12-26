@@ -78,6 +78,7 @@
       '/pages/dashboard.html':               'pages/analisis.html#tab=dashboard',
       '/pages/kpis.html':                    'pages/analisis.html#tab=kpis',
       '/pages/alertas.html':                 'pages/analisis.html#tab=alertas',
+      '/pages/ids.html':                     'pages/analisis.html#tab=ids',
       '/admin/plan-inversion.html':          'pages/analisis.html#tab=plan-inversion',
       '/admin/desempeno-aliados.html':       'pages/analisis.html#tab=desempeno',
       // Administración
@@ -245,6 +246,7 @@
         <a href="${u('pages/analisis.html')}#tab=dashboard" class="sb-item" data-key="analisis" data-default-tab><span class="i"><i data-lucide="bar-chart-3"></i></span>Dashboard</a>
         <a href="${u('pages/analisis.html')}#tab=kpis" class="sb-item" data-key="kpis"><span class="i"><i data-lucide="target"></i></span>KPIs</a>
         <a href="${u('pages/analisis.html')}#tab=alertas" class="sb-item" data-key="alertas"><span class="i"><i data-lucide="bell-ring"></i></span>Alertas</a>
+        <a href="${u('pages/analisis.html')}#tab=ids" class="sb-item" data-key="ids"><span class="i"><i data-lucide="clipboard-check"></i></span>IDS · Seguridad</a>
         <a href="${u('pages/indicadores-calidad.html')}" class="sb-item" data-key="calidad"><span class="i"><i data-lucide="trending-up"></i></span>Indicadores de Calidad</a>
         <a href="${u('pages/analisis.html')}#tab=desempeno" class="sb-item" data-key="desempeno-aliados"><span class="i"><i data-lucide="users"></i></span>Desempeño de Aliados</a>
         <a href="${u('pages/analisis.html')}#tab=plan-inversion" class="sb-item" data-key="plan-inversion"><span class="i"><i data-lucide="wallet"></i></span>Plan de Inversión</a>
