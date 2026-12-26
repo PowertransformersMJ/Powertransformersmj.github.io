@@ -183,7 +183,7 @@ export function avisosDe(libro) {
   const conValor = regs.filter((r) => r.valor != null).length;
   av.push(`Columna VALOR: llena en ${conValor} de ${regs.length} registros (los de brigada BT no llevan valor).`);
   const sinNumero = regs.filter((r) => !r.numero).length;
-  if (sinNumero) av.push(`Columna NUMERO (contrato u ODT): vacía en ${sinNumero} registros.`);
+  if (sinNumero) av.push(`Columna NUMERO (consignación u ODT): vacía en ${sinNumero} registros.`);
   const distintas = new Set(regs.map((r) => r.actividad)).size;
   av.push(`ACTIVIDAD: ${distintas} textos distintos para ${regs.length} registros; hay variantes de escritura de la misma labor.`);
   return av;

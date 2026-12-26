@@ -92,7 +92,10 @@
 .bit-radio:focus-visible + .bit-pestana { outline: 2px solid var(--brand, #007aff); outline-offset: 2px; }
 .bit-panel { display: none; }
 .bit-raiz:has(#bit-p-esp:checked) .bit-panel[data-panel="esp"],
-.bit-raiz:has(#bit-p-pred:checked) .bit-panel[data-panel="pred"] { display: block; }
+.bit-raiz:has(#bit-p-pred:checked) .bit-panel[data-panel="pred"],
+.bit-raiz:has(#bit-p-izaje:checked) .bit-panel[data-panel="izaje"] { display: block; }
+.bit-izj-d { margin: 8px 0 6px; font-size: .84rem; line-height: 1.45; }
+.bit-izj-n { font-size: 1.5rem; }
 .bit-kpi.bit-rojo { border-top-color: var(--danger, #ff3b30); }
 .bit-alerta-roja { border-left: 5px solid var(--danger, #ff3b30); }
 .bit-rojo-t { color: #b3261e; font-weight: 600; }
