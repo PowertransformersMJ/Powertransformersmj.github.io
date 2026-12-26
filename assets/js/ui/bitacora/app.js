@@ -83,8 +83,7 @@ export function marco() {
   const paneles = SECCIONES.map((s) => `<div class="bit-panel" data-panel="${s.id}">
     <section class="bit-carga" data-bit="${s.id}-carga" hidden>
       <h2>Cargar el Excel · ${s.titulo}</h2>
-      <p class="bit-ayuda">${s.ayuda} Primero se muestra lo que se leyó; se guarda solo al confirmar. La carga anterior no se borra${s.unir ? '' : ':
-        queda guardada y la nueva pasa a ser la que se ve'}.</p>
+      <p class="bit-ayuda">${s.ayuda} Primero se muestra lo que se leyó; se guarda solo al confirmar. La carga anterior no se borra${s.unir ? '' : ': queda guardada y la nueva pasa a ser la que se ve'}.</p>
       <input type="file" accept=".xlsx,.xlsm,.xls,.xlsb" data-bit="${s.id}-archivo" aria-label="Archivo Excel · ${s.titulo}">
       <div data-bit="${s.id}-previa" class="bit-previa" role="status" aria-live="polite"></div>
     </section>
