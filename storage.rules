@@ -110,6 +110,20 @@ service firebase.storage {
       allow delete: if isAdmin();
     }
 
+    // ── IDS · PDF de las inspecciones de seguridad (2026-12-26) ──
+    // ids_inspecciones/{huella}: traen cédulas y celulares de terceros ⇒ SOLO un administrador con perfil activo los sube y
+    // los baja (`get`, nadie lista). Como application/octet-stream, hasta 10 MB, nunca encima de algo; nadie cambia ni borra.
+    // Un solo documento de Firestore (usuarios/{uid}): dentro del tope de dos (L-144); por eso no usa isAdmin().
+    function idsAdmin() { return hasProfile() && profile().rol == 'admin' && profile().activo == true; }
+    match /ids_inspecciones/{huella} {
+      allow get: if idsAdmin();
+      allow create: if resource == null && idsAdmin()
+        && ibrHuella(huella) && request.resource.metadata.huella == huella
+        && request.resource.size >= 1 && request.resource.size <= 10 * 1024 * 1024
+        && request.resource.contentType == 'application/octet-stream';
+      allow list, update, delete: if false;
+    }
+
     // ── Firmas personales (ADR-071) ──
     // `firmas/{uid}` — una por persona, y SOLO la suya. Es la única ruta del
     // bucket donde la lectura no basta con ser del equipo: se exige además
