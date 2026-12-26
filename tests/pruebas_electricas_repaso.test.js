@@ -218,6 +218,64 @@ describe('solo califica la medida de HOY, en todas las pruebas', () => {
     assert.deepEqual(noSonDeHoy(con('FP medido (%)', 'Protocolo', 'Factor a 20 °C', 'FP máx. corregido a 20 °C (%)', 'Factor de corrección')), ['Protocolo', 'Factor a 20 °C', 'FP máx. corregido a 20 °C (%)'], 'los dudosos se nombran');
     assert.deepEqual(noSonDeHoy(null), []);
   });
+  test('el límite de la norma nunca reemplaza a la lectura, sea de cuando sea', () => {
+    const LIM = ['(límite NETA)', '– límite NETA', ', criterio IEEE', '(máx. NETA)', '– aceptación NETA'];
+    for (const h of ['FP medido (%)', 'FP dic-2023 (%)', 'FP FAT (%)', 'FP 2024 (%)', 'Final']) for (const l of [...LIM.map((x) => 'FP (%) ' + x), 'Aceptación (%)', 'Aceptación (IEEE)', 'Umbral de aceptación', 'Máx. de aceptación (%)', 'Aceptación en servicio (%)', 'Protocolo', 'Valor NETA (máx. 0.5 % a 20 °C)', 'Tan δ (límite 0.5 %)']) {
+      const b = (y) => [bloque('tand', 'FP por sección', '%', serie(h, { CH: y, CL: 0.3 }), serie(l, { CH: 0.5, CL: 0.5 }))];
+      da('tand', b(1.3), ROJO, {}, P20, `${h} + ${l}`); da('tand', b(0.3), VERDE, {}, P20, `${h} + ${l}`);
+    }
+    for (const h of ['Aislamiento 1 min (GΩ)', 'Aislamiento dic-2023 (GΩ)', 'R FAT (GΩ)', '2023']) for (const [l, v] of [['Mín. (criterio NETA)', 5], ['Aislamiento – límite NETA', 5], ['Mín. de aceptación (GΩ)', 1], ['Protocolo', 25], ['Referencia (mín. 5 GΩ)', 5]]) {
+      const b = (y) => [bloque('aislamiento', 'Resistencia de aislamiento', 'GΩ', serie(h, { 'AT–T': y, 'BT–T': 18 }), serie(l, { 'AT–T': v, 'BT–T': v }))];
+      da('aislamiento', b(2.1), NARANJA, {}, DOS, `${h} + ${l}`); da('aislamiento', b(20), VERDE, {}, DOS, `${h} + ${l}`);
+    }
+    // El desempate son los valores: si repiten la cifra que cita el rótulo, es el límite; si no, la lectura.
+    const fp = (y, ...s) => [bloque('tand', 'FP', '%', serie('FP 10 kV – límite 0.5 %', { CH: y }), ...s)];
+    da('tand', fp(1.3, serie('Fábrica', { CH: 0.3 })), ROJO, {}, P20); da('tand', fp(0.5, serie('FP dic-2023 (%)', { CH: 1.3 })), ROJO, {}, P20);
+    for (const k of ['Referencia NETA a 20 °C (mín. 5 GΩ)', 'Valor a 20 °C (mín. NETA 5 GΩ)']) da('aislamiento', [bloque('aislamiento', 'Aislamiento', 'GΩ', serie('R 1 min (GΩ)', { 'AT–T': { y: 2.1, extra: { [k]: 5 } } }))], NARANJA, {}, P20, k);
+  });
+  test('bujes: ni el límite tapa la medida, ni la placa envejece, ni la fecha con puntos se pierde', () => {
+    const PL = { 'Tan δ placa (%)': 0.3, 'Cap. placa (pF)': 400, 'Cap. medida (pF)': 401 }, bu = (...s) => [bloque('bushing', 'Factor de potencia de bujes C1', '%', ...s)];
+    for (const h of ['Tan δ 2024 (%)', 'Tan δ medida (%)', 'Tan δ C1 (%) – límite 0.7 %', 'Tan δ C1 12.08.2024 (%)']) for (const l of ['Tan δ (límite NETA) (%)', 'Tan δ (%) – límite', 'Aceptación (%)', 'Referencia NETA', 'Factor', 'Tensión (V)', 'FAT', '15.03.2019']) {
+      da('bushing', bu(serie(h, { H1: { y: 0.95, extra: PL } }), serie(l, { H1: 0.5 })), ROJO, {}, DOS, `${h} + ${l}`);
+      // «Factor», a secas, puede ser el factor de potencia: ahí se queda con el peor.
+      da('bushing', bu(serie(h, { H1: { y: 0.31, extra: PL } }), serie(l, { H1: 0.5 })), l === 'Factor' ? NARANJA : VERDE, {}, DOS, `${h} + ${l}`);
+    }
+    da('bushing', bu(serie('FAT', { H1: { y: 0.3, extra: PL } }), serie('Actual', { H1: 0.95 })), ROJO, {}, DOS, 'la placa que venía en la serie de fábrica');
+    const con = (y, x) => bu(serie('Tan δ medida (%)', { H1: { y, extra: x } }));
+    da('bushing', con(0.31, { 'Tan δ placa (%)': 0.3, 'Cap. placa (pF)': 400, 'Cap. C1 15.03.2019 (pF)': 401, 'Cap. C1 12.08.2024 (pF)': 460 }), NARANJA, {}, DOS, 'ΔC1 15 %');
+    da('bushing', con(0.95, { 'Tan δ (límite de fábrica) (%)': 0.7, ...PL }), ROJO, {}, DOS, 'el límite de fábrica no es la placa');
+    da('bushing', con(0.95, { ...PL, 'Tan δ placa (%)': 0.4, 'Tan δ (máx. 0.5 % a 20 °C)': 0.5 }), NARANJA, {}, DOS); da('bushing', con(0.31, { ...PL, 'Tan δ (límite 0.5 %)': 0.5 }), VERDE, {}, DOS);
+    da('bushing', con(0.31, { 'Tan δ placa (%)': 0.3, 'Cap. C1 (límite ±5 % placa) (pF)': 420, 'Cap. placa (pF)': 400, 'Cap. medida (pF)': 401 }), VERDE, {}, DOS);
+  });
+  test('antes, placa y después no son tomas; y la lectura con nombre raro no se pierde', () => {
+    const z = (...s) => [bloque('reactancia', 'Impedancia de cortocircuito', '%', ...s.map(([n, y]) => serie(n, { 'AT–BT': y })))];
+    da('reactancia', z(['Zcc inicial (%)', 10.9], ['Zcc nominal (%)', 10], ['Zcc final (%)', 10.05]), VERDE, {}, DOS);
+    da('reactancia', z(['Tensión de impedancia', 10.9], ['Placa (%)', 10]), NARANJA, {}, DOS);
+    da('collar', [bloque('collar', 'Collar caliente', 'mW', serie('Tensión 10 kV', { H1: 160, H2: 40 }))], NARANJA, {}, DOS);
+    da('collar', [bloque('collar', 'Collar caliente', 'mW', serie('Pérdidas (mW) – límite 100 mW', { H1: 160 }), serie('Referencia NETA', { H1: 100 }))], NARANJA, {}, DOS);
+    da('relacion', [{ ...bloque('relacion', 'Relación de transformación', '', serie('Relación inicial', { 1: 8.1, 2: 7.9 }), serie('Relación nominal', { 1: 8, 2: 7.8 }), serie('Relación final', { 1: 8.005, 2: 7.801 })), eje_x: 'TAP' }], VERDE, {}, DOS);
+    da('relacion', [bloque('relacion', 'Desviación de la relación (%)', '%', serie('% Error lím. 0.5', { 1: 0.9, 2: 0.85 }))], ROJO, {}, DOS);
+    da('aislamiento', [bloque('aislamiento', 'Aislamiento', 'GΩ', serie('R corregida con factor de temp. (GΩ)', { 'AT–T': 2.1 }))], NARANJA, {}, P20);
+    da('tand', [bloque('tand', 'FP', '%', serie('Corr. factor de pérdidas (%)', { CH: 1.3 }))], ROJO, {}, P20);
+    da('tand', [bloque('tand', 'FP', '%', serie('FP 2019 voltaje 10 kV (%)', { CH: 1.3 }), serie('FP 2024 voltaje 10 kV (%)', { CH: 0.3 }))], VERDE, {}, P20);
+    da('tand', [bloque('tand', 'FP', '%', serie('FP dic-2023 (%)', { CH: 1.3 }), serie('FP nominal (%)', { CH: 0.3 }))], ROJO, {}, P20, 'la nominal es la placa');
+  });
+  test('la desviación o el promedio de hoy no ceden ante la de fábrica', () => {
+    const f = (...ys) => Object.fromEntries(['AT-A', 'AT-B', 'AT-C'].map((x, i) => [x, ys[i]]));
+    da('resistencia', [bloque('resistencia', 'Desbalance de resistencia de devanados', '%', serie('Desviación', { AT: 6, BT: 0.4 }), serie('Fábrica', { AT: 0.5, BT: 0.4 }))], ROJO, {}, DOS);
+    for (const h of ['R calculada a 75 °C (mΩ)', 'Resistencia promedio']) da('resistencia', [bloque('resistencia', 'Resistencia de devanados', 'mΩ', serie(h, f(800, 802, 880)), serie('R de fábrica a 75 °C (mΩ)', f(800, 802, 803)))], ROJO, {}, DOS, h);
+    da('excitacion', [bloque('excitacion', 'Corriente de excitación', '%', serie('Diferencia', { 1: 26 }), serie('Ensayo anterior', { 1: 2 }))], NARANJA, {}, DOS);
+  });
+  test('el aviso no nombra lo que sí se calificó', () => {
+    const n = (p, u, ...s) => noSonDeHoy({ ...bloque(p, 'x', u, ...s.map((k) => serie(k, { CH: 1 }))), informe: { ano: 2024 } });
+    for (const c of ['Criterio NETA (%)', 'Corriente (mA)', 'Temperatura (°C)', 'FP nominal (%)', 'Pérdidas (W)']) assert.deepEqual(n('tand', '%', 'FP dic-2023 (%)', c), [], c);
+    assert.deepEqual(n('aislamiento', 'GΩ', 'Aislamiento 2019', 'R 10 min (GΩ)'), []); assert.deepEqual(n('collar', 'mW', 'Pérdidas FAT', 'Tensión (kV)'), []);
+    assert.deepEqual(n('reactancia', '%', 'Zcc FAT (%)', 'Zcc placa (%)'), []);
+    assert.deepEqual(n('collar', 'mW', 'Pérdida tolerancia'), ['Pérdida tolerancia'], 'si solo viene el límite, queda sin dato y se dice');
+    // Dos bloques con la misma serie: el título añadido no la vuelve de fábrica.
+    const u = unirTand([bloque('tand', 'FP 2 kV', '%', serie('FP (%)', { CH: 0.3 })), bloque('tand', 'FP 10 kV – comparación con fábrica', '%', serie('FP (%)', { CH: 1.3 }), serie('Fábrica (%)', { CH: 0.3 }))], 2024);
+    assert.deepEqual(u.series.filter((s) => s.puntos.some((p) => p.deOtro)).map((s) => s.nombre), ['Fábrica (%)']);
+  });
   test('tan δ: «AT–Tierra (CH)» corregida es la CH guardada en caliente', () => {
     const med = [0.62, 0.55, 0.58], cor = [0.41, 0.36, 0.38], inf = { tand: ['CH', 'CHL', 'CL'].map((code, i) => ({ code, valor_pct: med[i] })) };
     for (const xs of [['AT–Tierra (CH)', 'AT–BT (CHL)', 'BT–Tierra (CL)'], ['AT–T', 'AT–BT', 'BT–T'], ['ICH', 'ICHL', 'ICL'], ['CH', 'CHL', 'CL']]) {

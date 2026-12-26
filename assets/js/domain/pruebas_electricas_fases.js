@@ -11,7 +11,7 @@
 // ══════════════════════════════════════════════════════════════
 
 import { deltaExternas, fasesABC, formaExcitacion } from './pruebas_electricas_multinorma.js';
-import { llano, faseDe, parDe, devanadoDe, restoDe, familiaPrueba, esCapacitancia, seriesDeHoy, sinLimites } from './pruebas_electricas_rotulos.js';
+import { llano, faseDe, parDe, devanadoDe, restoDe, familiaPrueba, esCapacitancia, seriesDeHoy, sinLimites, deOtroEnsayo } from './pruebas_electricas_rotulos.js';
 
 const num = (v) => {
   if (v === '' || v == null || typeof v === 'boolean') return null;
@@ -51,7 +51,10 @@ function seriesMedidas(bloque) {
   const otros = todas.map((s) => llano(s.nombre));
   const lecturas = todas.filter((s) => esLectura(s.nombre, otros));
   // Si todo es de fábrica o del ensayo anterior, cuenta; pero no su desviación ni su límite.
-  const deOtro = lecturas.length ? lecturas : todas.filter((s) => esLectura(llano(s.nombre).replace(/fabrica|anterior/g, ' '), otros));
+  const ano = num(bloque && bloque.informe && bloque.informe.ano), porFase = new Set(todas.map((s) => faseDe(s.nombre) || parDe(s.nombre)).filter(Boolean)).size >= 2;
+  const ajena = (s) => { const t = llano(s.nombre); return /desv|(^|[^a-z])dif|%|limite/.test(t) || (/^promedio/.test(t) && porFase); };
+  const hayHoy = enPct(bloque) || todas.some((s) => !ajena(s) && !deOtroEnsayo(s.nombre, ano));
+  const deOtro = lecturas.length ? lecturas : hayHoy ? [] : todas.filter((s) => esLectura(llano(s.nombre).replace(/fabrica|anterior/g, ' '), otros));
   return seriesDeHoy(bloque, deOtro.length ? deOtro : todas);
 }
 
@@ -268,9 +271,10 @@ export function medirRelacion(bloque) {
   const mayor = (a) => { const v = a.filter((x) => x != null); return v.length ? Math.max(...v) : null; };
   const grupos = gruposDeFases(bloque);
   if (enPct(bloque)) { // el bloque ya grafica la desviación
+    const series = sinLimites(arr(bloque.series));
     const dif = (a, b) => (a == null || b == null ? null : limpio(Math.abs(a - b)));
     return {
-      desviacion: mayor(seriesDeHoy(bloque, sinLimites(arr(bloque.series), num(bloque.informe && bloque.informe.ano))).flatMap((s) => arr(s.puntos)).map((p) => { const d = num(p && p.y); return d == null ? null : Math.abs(d); })),
+      desviacion: mayor(seriesDeHoy(bloque, series.length ? series : arr(bloque.series)).flatMap((s) => arr(s.puntos)).map((p) => { const d = num(p && p.y); return d == null ? null : Math.abs(d); })),
       entreFases: mayor(grupos.map((g) => { const v = g.fases.map((f) => f.y); return dif(Math.max(...v), Math.min(...v)); })),
       externas: mayor(grupos.map((g) => { const f = fasesABC(g.fases.map((q) => q.nombre), g.fases.map((q) => q.y)); return dif(num(f.A), num(f.C)); }))
     };
