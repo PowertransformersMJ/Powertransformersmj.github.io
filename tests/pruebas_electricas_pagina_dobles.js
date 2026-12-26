@@ -39,7 +39,7 @@ const SDK = `
   export const updateDoc = (r, d) => escribir(r.ruta, { ...g.docs.get(r.ruta), ...d });
   export const addDoc = async (c, d) => { const r = doc(c, 'inf' + (++g.n)); await escribir(r.ruta, d); return r; };
   export const deleteDoc = async (r) => { rechaza('borrar', r.ruta); g.docs.delete(r.ruta); avisar(r.ruta); await esp(g.escribir); };
-  export const getDoc = async (r) => { await esp(g.leer); const d = copia(g.docs.get(r.ruta)); return { id: r.ruta.split('/').pop(), exists: () => !!d, data: () => d }; };
+  export const getDoc = async (r) => { await esp(g.leer); rechaza('leer', r.ruta); const d = copia(g.docs.get(r.ruta)); return { id: r.ruta.split('/').pop(), exists: () => !!d, data: () => d }; };
   export const getDocs = async (c) => { await esp(g.leer); return { docs: hijos(c) }; };
   export const onSnapshot = (c, f) => { const s = { ruta: c.ruta, f }; g.subs.push(s); esp(g.leer).then(() => { if (g.subs.includes(s)) f({ docs: hijos(c) }); }); return () => { g.subs = g.subs.filter((x) => x !== s); }; };
   export const ref = (_, ruta) => ({ ruta });

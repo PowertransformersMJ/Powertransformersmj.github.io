@@ -165,13 +165,62 @@ export function devanadoDe(rotulo) {
  * de un borne IEC se conserva como «dev1»: 1U y 2U son devanados distintos.
  */
 export function restoDe(rotulo) {
-  return llano(sinTildes(rotulo))
+  // «AB», «BC», «CA» pegados son un par de fases, igual que «A-B» (los mismos que ve `parDe`).
+  return llano(sinTildes(rotulo).replace(/(^|[^A-Za-z0-9])(?:(?:[Ff]ase|FASE)s?\s*[-:.]?\s*)?(?:AB|BC|CA|AC|BA|CB)(?![A-Za-z0-9])/g, '$1 '))
     .replace(/(fase|phase|ph)\s*[-:.]?\s*[abcrstuvw123](?![a-z0-9])/g, ' ')
     .replace(/(^|[^a-z0-9])[hxy]\d(\s*-?\s*([hxy]?\d|p?n))?(?![a-z0-9])/g, ' ')
     .replace(/(^|[^a-z0-9])(at|hv|alta|primario|mt|media|secundario|bt|lv|baja|terciario|terc)(?![a-z0-9])/g, ' ')
     .replace(/(^|[^a-z0-9])([1-4])[uvw][12]?(\s*-\s*[1-4]?(p?n|[uvw][12]?))?(?![a-z0-9])/g, '$1dev$2 ')
     .replace(/(^|[^a-z0-9])[abcrstuvw](\s*-\s*([abcrstuvw]|p?n))?(?![a-z0-9])/g, ' ')
     .replace(/[^a-z0-9.%]+/g, ' ').trim();
+}
+
+/* ─── ¿Es una medida de HOY? ──────────────────────────────────── */
+// Un informe trae al lado de su lectura el factor de corrección, el límite de la norma y el
+// valor de fábrica o del ensayo anterior. Nada de eso califica al equipo de hoy, y se
+// decide aquí para TODAS las pruebas (99 §285).
+
+const RE_FACTOR_CORR = /(?<!(power|dissipation)\s*)(fact\w*|coef\w*|(^|[^a-z])[fk])\.?\s*(de\s*)?(corr(?!eg|ected)|temp)|corr\w*\.?\s*(fa?ct|coef)|^(fact\w*|coef\w*|f\.?\s?c|[fk])\.?\s*(k\s*)?\(?\s*(a\s*)?20\s*°?\s*c\s*\)?$|^correccion$/;
+/** «Factor de corrección», «Coeficiente a 20 °C», «Corr Fctr» (Doble): multiplica a la lectura, no es una. */
+export const esFactorCorr = (rotulo) => RE_FACTOR_CORR.test(llano(rotulo));
+
+const RE_LIMITE = /limite|(^|[^a-z])lim([^a-z]|$)|criterio|admisib|permi[ts]|permisib|toleran|acepta|requerid|^(norma|neta|ieee|ansi|protocolo)([^a-z]|$)/;
+// «Máx.» y «mín.» pueden ser el límite o la peor lectura («1 min» es un minuto).
+const RE_EXTREMO = /(^|[^a-z])max([^a-z]|$)|maxim|(?<!\d\s*)(^|[^a-z0-9])min([^a-z]|$)|minim/;
+const RE_MEDIDO = /medid|obtenid|measured/;
+/** Es el límite que pide la norma, no una lectura. */
+export const esLimiteNorma = (rotulo) => { const t = llano(rotulo); return RE_LIMITE.test(t) && !RE_MEDIDO.test(t); };
+/** Es un límite, o un máximo o mínimo que podría serlo. */
+export const esTope = (rotulo) => { const t = llano(rotulo); return (RE_LIMITE.test(t) || RE_EXTREMO.test(t)) && !RE_MEDIDO.test(t); };
+
+export const esPrevio = (rotulo) => /anterior|previ[oa]|previous|historic|(^|[^a-z])inicial/.test(llano(rotulo));
+// El año de una norma («C57.152-2013») no es el de un ensayo, ni «2000 V» es un año.
+const RE_CITA = /(?:ieee|ansi|neta|ats|mts|astm|iec|ntc|c57|std)[^()·;,]*/g;
+const RE_ANO = /(?<![\d.,])(?:19|20)\d\d(?![\d.,]*\d|\s*(?:k?va?|pf|ma|m?w|hz)(?![a-z]))/g;
+/** El rótulo es de fábrica, de un ensayo anterior o de un año anterior al del informe. */
+export function deOtroEnsayo(rotulo, ano) {
+  const t = llano(rotulo);
+  const u = t.replace(/previ[oa]s? a(l| (la|las|los|su))(?![a-z])|(curva|tabla)s? (de correccion )?de fabrica(?![a-z])/g, ' ');
+  if (esPrevio(u) || /fabrica(?![a-z])|factory|(^|[^a-z])fat([^a-z]|$)/.test(u)) return true;
+  const anos = (t.replace(RE_CITA, ' ').match(RE_ANO) || []).map(Number);
+  return numero(ano) != null && anos.length > 0 && anos.every((a) => a < numero(ano));
+}
+
+/**
+ * De las series medidas de un bloque, los puntos que califican al equipo de HOY: la de
+ * fábrica o de otro ensayo cede donde ya hay lectura de hoy (se dibuja igual). Si el
+ * bloque solo trae de esas, cuentan. Los puntos son los mismos objetos, sin copiar.
+ */
+export function seriesDeHoy(bloque, medidas = (bloque && bloque.series) || []) {
+  const ano = numero(bloque && bloque.informe && bloque.informe.ano);
+  // Eje de años: en la misma serie, cada punto es un ensayo distinto.
+  const porAno = /(^|[^a-z])(anos?|fechas?|years?|date)([^a-z]|$)/.test(llano(bloque && bloque.eje_x));
+  const vieja = (s, p) => deOtroEnsayo(s && s.nombre, ano) || (porAno && deOtroEnsayo(p.x, ano));
+  const fila = (s, p) => (porAno ? llano(s && s.nombre) : llano(p.x));
+  const puntos = (s) => ((s && s.puntos) || []).filter(Boolean);
+  if (!medidas.some((s) => puntos(s).some((p) => vieja(s, p)))) return medidas;
+  const deHoy = new Set(medidas.flatMap((s) => puntos(s).filter((p) => numero(p.y) != null && !vieja(s, p)).map((p) => fila(s, p))));
+  return medidas.map((s) => ({ ...s, puntos: puntos(s).filter((p) => !vieja(s, p) || !deHoy.has(fila(s, p))) })).filter((s) => s.puntos.length);
 }
 
 /* ─── Unidades ────────────────────────────────────────────────── */

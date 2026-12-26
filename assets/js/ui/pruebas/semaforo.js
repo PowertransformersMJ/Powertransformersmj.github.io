@@ -124,6 +124,8 @@ function calificarPrueba(key, inf, opts = {}) {
   const leido = leidoSinConfirmar(inf, key);
   if (leido != null && estado.nivel < ESTADOS.AMBAR.nivel) return { estado: ESTADOS.AMBAR, texto: `se leyó ${cifra(leido)}${UNIDAD_LEIDO[key]} sin IA, confírmalo en «Editar datos»`, cuerpos };
   if (estado === ESTADOS.NEUTRAL) return { estado, texto: 'n/d', cuerpos };
+  // Sin el detalle (tomas, bujes, núcleo) el resumen solo no aprueba una prueba.
+  if (inf.sin_detalle && estado.nivel < ESTADOS.AMBAR.nivel) return { estado: ESTADOS.AMBAR, texto: 'falta leer el detalle del informe', cuerpos };
   return { estado, texto: textoMetrica(key, m, estado, ctx), cuerpos };
 }
 

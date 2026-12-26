@@ -13,7 +13,8 @@
 
 import { metricaPrueba, contextoPrueba, evaluarMultiNorma, codigoSeccion, claveFila, filasCorregidas, marcaNucleo, conDuda } from './pruebas_electricas_multinorma.js';
 import {
-  llano, familiaPrueba, faseDe, devanadoDe, esNucleo, esIP, esDAR, esCapacitancia, factorGohm, minutosDe, tensionesKv
+  llano, familiaPrueba, faseDe, devanadoDe, esNucleo, esIP, esDAR, esCapacitancia, factorGohm, minutosDe, tensionesKv,
+  esFactorCorr, esLimiteNorma, esTope, esPrevio, deOtroEnsayo, seriesDeHoy
 } from './pruebas_electricas_rotulos.js';
 import {
   limpio, sinToma, gruposDeFases, peorDesbalance, desbalancesPorDevanado, formaBloque, medirRelacion
@@ -29,8 +30,6 @@ const mayor = (...v) => { const n = v.flat().map(num).filter((x) => x != null); 
 const menor = (...v) => { const n = v.flat().map(num).filter((x) => x != null); return n.length ? Math.min(...n) : null; };
 const puntosDe = (b) => arr(b && b.series).flatMap((s) => arr(s && s.puntos).map((p) => ({ serie: String(s.nombre || ''), x: p && p.x, y: num(p && p.y), extra: (p && p.extra) || {}, p })));
 
-// «Factor de corrección»: multiplica al factor de potencia, no es uno.
-const RE_FACTOR_CORR = /(?<!(power|dissipation)\s*)(fact\w*|(^|[^a-z])f)\.?\s*(de\s*)?(corr(?!eg|ected)|temp)|corr\w*\.?\s*fact/;
 // Serie que acompaña a la medición (temperatura, tensión, corriente, límite). Las palabras
 // van al INICIO y las unidades entre paréntesis: «Tan δ @ 10 kV» y «FP a 20 °C» sí miden.
 const RE_ACOMPANA = /^(temp|humedad|tension|voltaje|corriente|limite|(valor )?minim)|\(\s*(°\s*c|[kmµμu]?[av])\s*\)/;
@@ -67,11 +66,14 @@ function minutoDe(b, { serie, x }) {
 function lecturasGohm(b) {
   const f = aGohm(b);
   if (f == null) return [];
-  const A20 = (t) => /corr(?!ient)|20\s*°?\s*c(?![a-z])/.test(llano(t)) && !/(?<!\d)(?!20)\d+\s*°\s*c/.test(llano(t)) && !RE_FACTOR_CORR.test(llano(t)) && !esIP(t) && !esDAR(t);
+  const ano = anoInforme(b), hoy = seriesDeHoy(b, arr(b.series).filter((s) => s && !esAcompanante(s.nombre) && !esLimiteNorma(s.nombre)));
+  const A20 = (t) => /corr(?!ient)|20\s*°?\s*c(?![a-z])/.test(llano(t)) && !/(?<!\d)(?!20)\d+\s*°\s*c/.test(llano(t))
+    && !deOtroEnsayo(t, ano) && !esTope(t) && !esFactorCorr(t) && !esIP(t) && !esDAR(t);
   const exA20 = (q) => { const k = Object.keys(q.extra).find((t) => A20(t) && num(q.extra[t]) != null); if (!k) return null; const m = k.match(/\(([^)]*)\)\s*$/); return num(q.extra[k]) * ((m && factorGohm(m[1])) || f) / f; };
-  const conSerie = new Set(puntosDe(b).filter((q) => q.y != null && A20(q.serie)).map((q) => llano(q.x)));
-  const crudos = puntosDe(b).filter((q) => A20(q.serie) || !conSerie.has(llano(q.x))).map((q) => { const y = exA20(q); return { ...q, y: y ?? q.y, a20: y != null || A20(q.serie) }; });
-  return crudos.filter((q) => q.y != null && !esAcompanante(q.serie) && ![q.serie, q.x].some((r) => esIP(r) || esDAR(r)))
+  const puntos = puntosDe({ series: hoy });
+  const conSerie = new Set(puntos.filter((q) => q.y != null && A20(q.serie)).map((q) => llano(q.x)));
+  const crudos = puntos.filter((q) => A20(q.serie) || !conSerie.has(llano(q.x))).map((q) => { const y = exA20(q); return { ...q, y: y ?? q.y, a20: y != null || A20(q.serie) }; });
+  return crudos.filter((q) => q.y != null && ![q.serie, q.x].some((r) => esIP(r) || esDAR(r)))
     .filter((q) => { const t = minutoDe(b, q); return t == null || Math.abs(t - 1) < 0.05; })
     .map((q) => ({ rotulo: [q.serie, typeof q.x === 'number' ? '' : q.x].filter(Boolean).join(' · '), gohm: limpio(q.y * f), punto: q.p, ...(q.a20 ? { a20: true } : {}) }));
 }
@@ -156,18 +158,8 @@ export function soloCollar(bloque) {
 // placa, los límites y el factor de corrección. «Factor de pérdidas» sí lo es.
 const esFP = (rotulo) => {
   const t = llano(rotulo).replace(/(factor|tangente|angulo) de perdidas?/g, 'fp');
-  return !esCapacitancia(rotulo) && !RE_FACTOR_CORR.test(t) && !esAcompanante(rotulo)
+  return !esCapacitancia(rotulo) && !esFactorCorr(t) && !esAcompanante(rotulo)
     && !/^cap|corriente|perdida|watt|\((m?a|m?w)\)|limite|placa|anterior/.test(t);
-};
-// Un valor de fábrica o de un ensayo anterior no es la corrección de la lectura de hoy. El
-// año de una norma («C57.152-2013») no es el de un ensayo.
-const RE_CITA = /(?:ieee|ansi|neta|ats|mts|astm|iec|ntc|c57|std)[^()·;,]*/g;
-const deOtroEnsayo = (rotulo, ano) => {
-  const t = llano(rotulo);
-  const u = t.replace(/previ[oa]s? a(l| (la|las|los|su))(?![a-z])|(curva|tabla)s? (de correccion )?de fabrica(?![a-z])/g, ' ');
-  if (esPrevio(u) || /fabrica(?![a-z])|factory|(^|[^a-z])fat([^a-z]|$)/.test(u)) return true;
-  const anos = (t.replace(RE_CITA, ' ').match(/(?<![\d.,])(?:19|20)\d\d(?![\d.,]*\d)/g) || []).map(Number);
-  return num(ano) != null && anos.length > 0 && anos.every((a) => a < num(ano));
 };
 const anoInforme = (b) => num(b && b.informe && b.informe.ano);
 // ¿Todo el bloque es de otro ensayo? Un título de «comparación con fábrica» no lo hace viejo
@@ -181,7 +173,7 @@ const bloqueDeOtroEnsayo = (b) => {
 /** Los bloques con el año de su informe: sin él no se sabe qué rótulo es de un ensayo anterior. */
 export const conAno = (bloques, ano) => arr(bloques).map((b) => (b && ano != null ? { ...b, informe: { ...b.informe, ano } } : b));
 /** ¿El rótulo es de un factor de potencia ya corregido a 20 °C? */
-export const esA20 = (rotulo) => { const t = llano(rotulo); return /corr(?!ient)|20\s*°?\s*c(?![a-z])/.test(t) && esFP(rotulo); };
+export const esA20 = (rotulo) => { const t = llano(rotulo); return /corr(?!ient)|20\s*°?\s*c(?![a-z])/.test(t) && !esTope(rotulo) && esFP(rotulo); };
 const RE_POR_UNIDAD = /^\(?\s*(p\.?\s?u\.?|por unidad|adimensional)\s*\)?$/;
 
 /**
@@ -195,7 +187,7 @@ const RE_POR_UNIDAD = /^\(?\s*(p\.?\s?u\.?|por unidad|adimensional)\s*\)?$/;
 export function seriesFp(b, crudas = false) {
   const u = String((b && b.unidad) || '').trim();
   if (esCapacitancia(u) || /[mµ]?[AW]$/.test(u) || RE_POR_UNIDAD.test(llano(u))) return [];
-  const lecturas = arr(b && b.series).filter((s) => s && esFP(s.nombre || ''));
+  const lecturas = arr(b && b.series).filter((s) => s && esFP(s.nombre || '') && !esLimiteNorma(s.nombre));
   const corregidas = lecturas.filter((s) => esA20(s.nombre));
   const ano = anoInforme(b);
   const corHoy = (p) => Object.keys((p && p.extra) || {}).find((q) => esA20(q) && !deOtroEnsayo(q, ano) && num(p.extra[q]) != null);
@@ -220,8 +212,8 @@ export function seriesFp(b, crudas = false) {
   })];
 }
 
-/** Mayor FP (%) de un bloque; manda el corregido a 20 °C si lo trae. */
-export const fpMaximo = (b) => mayor(seriesFp(b).flatMap((s) => arr(s.puntos).map((p) => p && p.y)));
+/** Mayor FP (%) de HOY de un bloque; manda el corregido a 20 °C si lo trae. */
+export const fpMaximo = (b) => mayor(seriesDeHoy(b, seriesFp(b)).flatMap((s) => arr(s.puntos).map((p) => p && p.y)));
 
 /**
  * Todos los bloques de tan δ de UN informe en uno solo, con las series que se califican.
@@ -278,12 +270,11 @@ const soloC2 = (t) => /c2/i.test(String(t || '')) && !/c1/i.test(String(t || '')
 
 // Qué dice un rótulo de buje: FP o capacitancia, si es el valor de placa y si ya es una
 // variación. «PF» en mayúsculas es factor de potencia; «pF», picofaradios.
-const esPrevio = (r) => /anterior|previ[oa]|previous|historic|(^|[^a-z])inicial/.test(llano(r));
 const anoDe = (r) => +((String(r).match(/(^|\D)((19|20)\d{2})(?!\d)/) || [])[2] || 0);
 // De dos columnas iguales de años distintos, solo la más nueva; y si hay una sin año, esa.
 const viejas = (rs) => { const base = (r) => { const m = magnitudBuje(r); return m ? m.mag + m.placa : ''; }; return new Set(rs.filter((r) => anoDe(r) && rs.some((o) => o !== r && base(o) && base(o) === base(r) && (!anoDe(o) || anoDe(o) > anoDe(r))))); };
 function magnitudBuje(rotulo) {
-  if (RE_FACTOR_CORR.test(llano(rotulo)) || esPrevio(rotulo)) return null; // multiplica al FP, no es un FP
+  if (esFactorCorr(rotulo) || esPrevio(rotulo) || esLimiteNorma(rotulo)) return null; // multiplica al FP o lo limita: no es un FP
   const crudo = String(rotulo == null ? '' : rotulo);
   const farad = esCapacitancia(crudo) || /\(pf\)/.test(crudo) || /^cap/.test(llano(crudo));
   const t = llano(crudo.replace(/[pnµμu]F(?![A-Za-z])|\(pf\)/g, ' '));
@@ -310,11 +301,13 @@ function leerBujes(bloques) {
       let k = base;
       const previo = bujes.get(k);
       if (previo && previo.bloque !== i && previo.fp.length && magY === 'fp') k = `${base}#${i}`;
-      if (!bujes.has(k)) bujes.set(k, { bloque: i, fp: [], corregido: [] });
+      if (!bujes.has(k)) bujes.set(k, { bloque: i, fp: [], corregido: [], tope: [] });
       return bujes.get(k);
     };
     const anotar = (f, m, v, rotulo = '') => {
       if (!m || v == null) return;
+      // «Tan δ máx. (%)», «Cap. máx. (pF)»: solo cuenta si no hay otra lectura.
+      if (!m.placa && esTope(rotulo)) { f.tope.push([m, v]); return; }
       if (m.mag === 'fp') {
         if (m.placa) f.fpPlaca ??= v;
         else (/corr|20\s*°?\s*c(?![a-z])/.test(llano(rotulo)) ? f.corregido : f.fp).push(v);
@@ -325,7 +318,7 @@ function leerBujes(bloques) {
     const rotulos = [];
     for (const s of arr(b.series)) {
       const n = String(s.nombre || '');
-      if (esPrevio(n) || viejas(arr(b.series).map((q) => String(q.nombre || ''))).has(n)) continue;
+      if (esPrevio(n) || esLimiteNorma(n) || viejas(arr(b.series).map((q) => String(q.nombre || ''))).has(n)) continue;
       if (soloC2(n) || /(^|[^a-z])(ma|mw|w|kv)\)|corriente|perdida/.test(llano(n))) continue;
       // «C1» a secas en un bloque de FP es el FP de C1, no su capacitancia.
       const dicha = magnitudBuje(n);
@@ -336,7 +329,9 @@ function leerBujes(bloques) {
         if (!rotulos.some((r) => r.f === f)) rotulos.push({ r: llano(p.x), f });
         anotar(f, m, num(p.y), n);
         const v0 = viejas(Object.keys(p.extra || {}));
-        for (const k of Object.keys(p.extra || {})) if (!v0.has(k)) anotar(f, magnitudBuje(k), num(p.extra[k]), k);
+        // «Tan δ 2019 a 20 °C» al lado de la de hoy es la del ensayo anterior (la placa sí vale).
+        const deAntes = (k) => { const q = magnitudBuje(k); return !!q && !q.placa && !!m && !m.placa && q.mag === m.mag && num(p.y) != null && deOtroEnsayo(k, anoInforme(b)); };
+        for (const k of Object.keys(p.extra || {})) if (!v0.has(k) && !deAntes(k)) anotar(f, magnitudBuje(k), num(p.extra[k]), k);
       }
     }
     // La tabla del informe completa lo que las series no traen (casi siempre, la placa).
@@ -355,7 +350,10 @@ function leerBujes(bloques) {
       cols.forEach((m, q) => { if (!(m && m.mag === 'fp' && !m.placa && yaTieneFp)) anotar(f, m, num(arr(fila)[q]), b.tabla.columnas[q]); });
     });
   });
-  return [...bujes.values()].map((f) => ({ ...f, fp: f.corregido.length ? f.corregido : f.fp }));
+  return [...bujes.values()].map((f) => {
+    const tope = (mag) => f.tope.filter(([m]) => m.mag === mag).map(([, v]) => v);
+    return { ...f, cap: f.cap ?? tope('cap')[0], dcap: f.dcap ?? tope('dcap')[0], fp: f.corregido.length ? f.corregido : f.fp.length ? f.fp : tope('fp') };
+  });
 }
 
 /**
@@ -405,7 +403,8 @@ export function medirReactancia(b) {
   const comp = (t) => { const n = llano(t).replace(/\(.*|%/g, '').trim(); return !sonRST && (/^(r|rcc)$|^resist/.test(n) || (hayZ && /^(x|xcc)$|^reactan/.test(n))); };
   const esDif = (t) => /[Δ∆]/.test(String(t)) || /(^|[^a-z])(dif|desv|variac|error)/.test(llano(t));
   const enPct = /%/.test((b && b.unidad) || '');
-  const puntos = puntosDe(b).filter((q) => q.y != null && !esPlaca(q.serie) && !esDif(q.serie) && !comp(q.serie) && !comp(q.x));
+  const medidas = seriesDeHoy(b, arr(b && b.series).filter((s) => s && !esPlaca(s.nombre) && !esDif(s.nombre) && !comp(s.nombre)));
+  const puntos = puntosDe({ series: medidas }).filter((q) => q.y != null && !comp(q.x));
   const placaSerie = (x) => { const q = puntosDe(b).find((r) => esPlaca(r.serie) && !esDif(r.serie) && String(r.x) === String(x)); return q ? q.y : null; };
   const deExtra = (q, cumple) => { const k = Object.keys(q.extra).find((r) => cumple(r) && num(q.extra[r]) != null); return k == null ? null : { k, v: num(q.extra[k]) }; };
   const placaDe = (q) => {
@@ -428,7 +427,7 @@ export function medirReactancia(b) {
   // Con la fase cuando la trae: el promedio de las tres puede tapar que una se movió (p. 42).
   const anotar = (x, dev, v, fase) => { valores[[par || dev, llano(x), llano(b && b.unidad), ...(fase ? [fase] : [])].join('|')] = limpio(v); };
   const enGrupo = new Set();
-  const grupos = gruposDeFases({ ...b, series: arr(b && b.series).filter((s) => !esPlaca(s.nombre) && !esDif(s.nombre) && !comp(s.nombre)) });
+  const grupos = gruposDeFases({ ...b, series: medidas });
   for (const g of grupos.filter((q) => q.fases.length === 3)) {
     const prom = g.fases.reduce((a, f) => a + f.y, 0) / 3;
     if (!prom) continue;
@@ -477,7 +476,7 @@ export function medirBloques(bloques) {
   // Sin placa ni tres fases no hay veredicto, pero el valor sirve para el próximo ensayo.
   const valores = Object.assign({}, ...rea.map((r) => r.valores));
   if (Object.keys(valores).length) medido.reactancia = { ...medido.reactancia, valores };
-  poner('collar', { valor: mayor(de('collar').map((b) => puntosDe(soloCollar(b)).map((q) => q.y)).flat()) });
+  poner('collar', { valor: mayor(de('collar').map(soloCollar).map((b) => puntosDe({ series: seriesDeHoy(b) }).map((q) => q.y)).flat()) });
   return { medido, bushing: derivarBushing(bs), ip_min: ipMinimo(bs) };
 }
 

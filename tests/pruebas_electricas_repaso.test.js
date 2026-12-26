@@ -68,6 +68,93 @@ describe('tan δ: qué lectura es de hoy y de qué sección', () => {
   });
 });
 
+// Lo que un laboratorio escribe al lado de su lectura no puede aprobarla ni condenarla: el
+// factor de corrección, el límite de la norma, el valor de fábrica y el del ensayo anterior.
+describe('solo califica la medida de HOY, en todas las pruebas', () => {
+  const P20 = [34.5, 13.8];
+  const FACTOR = ['Factor de corrección', 'Coeficiente de corrección', 'Coef. corrección', 'Corr Fctr', 'Corr. Factor', 'Factor a 20 °C', 'Factor K (20 °C)', 'K corrección', 'F.C. 20 °C', 'Corrección'];
+  const VIEJO = ['Fábrica a 20 °C', 'Valor de fábrica corregido', 'Ensayo 2019 a 20 °C', 'Anterior a 20 °C', 'Corr. 20 °C 2019', 'Protocolo a 20 °C'];
+  const LIMITE = ['Mínimo NETA a 20 °C', 'Límite NETA a 20 °C', 'Máx. a 20 °C', 'Criterio IEEE a 20 °C', 'Máx. admisible (20 °C)'];
+  // Cada prueba con una lectura mala y una sana, y el valor «bonito» que traería la otra columna.
+  const PRUEBAS = {
+    tand: { mala: 1.3, sana: 0.3, bonito: 0.45, feo: 1.6, estado: ROJO, b: (y, extra, ...s) => bloque('tand', 'Factor de potencia por sección', '%', serie('FP medido (%)', { CH: { y, extra }, CHL: 0.25, CL: 0.3 }), ...s.map(([n, v]) => serie(n, { CH: v, CHL: 0.25, CL: 0.3 }))) },
+    aislamiento: { mala: 2.1, sana: 20, bonito: 40, feo: 1.2, estado: NARANJA, b: (y, extra, ...s) => bloque('aislamiento', 'Resistencia de aislamiento (1 min)', 'GΩ', serie('Aislamiento (GΩ)', { 'AT–T': { y, extra }, 'BT–T': 18 }), ...s.map(([n, v]) => serie(n, { 'AT–T': v, 'BT–T': 18 }))) },
+    nucleo: { mala: 90, sana: 800, bonito: 1800, feo: 40, estado: NARANJA, b: (y, extra, ...s) => bloque('nucleo', 'Aislamiento del núcleo (500 V CC)', 'MΩ', serie('Aislamiento (MΩ)', { 'Núcleo–Tierra': { y, extra } }), ...s.map(([n, v]) => serie(n, { 'Núcleo–Tierra': v }))) }
+  };
+  test('una columna o una serie de al lado no tapa la falla de hoy', () => {
+    for (const [key, p] of Object.entries(PRUEBAS)) {
+      da(key, [p.b(p.mala)], p.estado, {}, P20, key + ' sola');
+      for (const k of [...FACTOR, ...VIEJO, ...LIMITE]) da(key, [p.b(p.mala, { [k]: p.bonito })], p.estado, {}, P20, `${key} · columna «${k}»`);
+      for (const k of [...VIEJO, 'Fábrica', 'Ensayo anterior', '2019']) da(key, [p.b(p.mala, undefined, [k, p.bonito])], p.estado, {}, P20, `${key} · serie «${k}»`);
+    }
+  });
+  test('ni condena una medida sana', () => {
+    for (const [key, p] of Object.entries(PRUEBAS)) {
+      for (const k of [...FACTOR, ...VIEJO, ...LIMITE]) da(key, [p.b(p.sana, { [k]: p.feo })], VERDE, {}, P20, `${key} · columna «${k}»`);
+      for (const k of [...VIEJO, 'Fábrica', 'Ensayo anterior', '2019']) da(key, [p.b(p.sana, undefined, [k, p.feo])], VERDE, {}, P20, `${key} · serie «${k}»`);
+    }
+  });
+  test('la corrección de hoy sigue mandando, y si solo hay lecturas viejas, cuentan', () => {
+    da('tand', [PRUEBAS.tand.b(0.7, { 'Corr Fctr': 0.5, 'FP corregido a 20 °C (%)': 0.35 })], VERDE);
+    da('tand', [PRUEBAS.tand.b(1.33, { 'Coeficiente de corrección': 0.45, 'FP corregido a 20 °C (%)': 0.6 })], NARANJA);
+    da('aislamiento', [PRUEBAS.aislamiento.b(2.1, { 'Coeficiente de corrección': 5.7, 'R corregida 20 °C (GΩ)': 12 })], VERDE, {}, P20);
+    da('tand', [bloque('tand', 'Factor de potencia', '%', serie('FP 2019 (%)', { CH: 1.3 }))], ROJO);
+    // «Prueba a 2000 V» no es del año 2000, y «FP máximo» puede ser la única lectura.
+    da('tand', [bloque('tand', 'Factor de potencia', '%', serie('FP a 2000 V', { CH: 1.3 }), serie('FP a 10000 V', { CH: 0.3 }))], ROJO);
+    da('tand', [bloque('tand', 'Factor de potencia', '%', serie('FP máximo (%)', { CH: 1.3 }))], ROJO);
+  });
+  test('bujes: ni el ensayo anterior ni el límite reemplazan a la lectura', () => {
+    const b = (h1, extra, cap = 400) => [bloque('bushing', 'Factor de potencia de bujes', '%', serie('Tan δ medida (%)', { H1: { y: h1, extra: { 'Tan δ placa (%)': 0.3, 'Cap. placa (pF)': 400, ...extra, 'Cap. medida (pF)': cap } }, H2: { y: 0.31, extra: { 'Tan δ placa (%)': 0.3, 'Cap. placa (pF)': 400, 'Cap. medida (pF)': 401 } } }))];
+    for (const k of ['Tan δ 2019 a 20 °C (%)', 'Tan δ corregido 2019 (%)', 'Tan δ 2019 (%)', 'Corr Fctr']) da('bushing', b(0.95, { [k]: 0.31 }), ROJO, {}, DOS, k);
+    for (const k of ['Límite FP (%)', 'Tan δ máx. (%)', 'FP máx. admisible (%)', 'Criterio FP (%)']) da('bushing', b(0.31, { [k]: 0.7 }), VERDE, {}, DOS, k);
+    da('bushing', b(0.31, { 'Cap. máx. (pF)': 420 }, 454), NARANJA, {}, DOS, 'la capacitancia medida, no el máximo');
+    da('bushing', [bloque('bushing', 'Factor de potencia de bujes', '%', serie('Tan δ máx. (%)', { H1: { y: 0.95, extra: { 'Tan δ placa (%)': 0.3 } } }))], ROJO, {}, DOS, 'si es la única lectura, cuenta');
+  });
+  // Excitación, resistencia y relación: por fase y por año.
+  const F = ['A', 'B', 'C'], toma = (vs) => Object.fromEntries(vs.map((v, i) => [i + 1, v]));
+  const malas = { excitacion: [20, 7, 15], resistencia: [100, 100.3, 108], relacion: [3, 3, 3.06] }, sanas = { excitacion: [20, 7, 19.8], resistencia: [100, 100.3, 100.6], relacion: [3, 3, 3.003] };
+  const TIT = { excitacion: ['Corriente de excitación AT', 'mA'], resistencia: ['Resistencia de devanados AT', 'mΩ'], relacion: ['Relación de transformación AT/BT', ''] };
+  test('excitación, resistencia y relación: el ensayo de otro año, dibujado al lado', () => {
+    for (const k of Object.keys(TIT)) for (const [hoy, antes] of [['2024', '2020'], ['', '2020'], ['', '(ensayo anterior)'], ['', '(fábrica)']]) {
+      const b = (de, vieja) => [bloque(k, ...TIT[k], ...F.map((f, i) => serie(`Fase ${f} ${hoy}`.trim(), toma([de[i]]))), ...F.map((f, i) => serie(`Fase ${f} ${antes}`, toma([vieja[i]]))))];
+      assert.ok(tarjeta(k, b(malas[k], sanas[k]), {}, DOS).estado.nivel >= NARANJA.nivel, `${k} ${antes}: la falla de hoy se ve`);
+      da(k, b(sanas[k], malas[k]), VERDE, {}, DOS, `${k} ${antes}: la de antes no condena`);
+    }
+  });
+  test('una gráfica por fase con los años como series no se toma por tres fases', () => {
+    const b = (k) => F.map((f, i) => bloque(k, `${TIT[k][0]} – fase ${f}`, TIT[k][1], serie('2020', toma([sanas[k][i], sanas[k][i]])), serie('2024', toma([sanas[k][i] * 1.01, sanas[k][i] * 1.01]))));
+    da('excitacion', b('excitacion'), NARANJA, { excitacion: { devanado: 'AT', delta_ext_pct: 20 } }, DOS);
+    da('resistencia', b('resistencia'), ROJO, { resistencia: [{ devanado: 'AT', delta_max_pct: 8 }] }, DOS);
+  });
+  test('el año en el eje: solo el último', () => {
+    const b = (x1, x2) => [{ ...bloque('tand', 'Factor de potencia por año', '%', serie('CH', { 2020: x1, 2024: x2 })), eje_x: 'Año' }];
+    da('tand', b(1.6, 0.3), VERDE, {}, DOS);
+    da('tand', b(0.3, 1.6), ROJO, {}, DOS);
+  });
+  test('collar y reactancia tampoco se juzgan con el ensayo anterior', () => {
+    for (const [a, h] of [['2020', '2024'], ['Ensayo anterior', 'Ensayo actual']]) {
+      const b = (x, y) => [bloque('collar', 'Collar caliente', 'mW', serie(a, { H1: x }), serie(h, { H1: y }))];
+      da('collar', b(160, 40), VERDE, {}, DOS); da('collar', b(40, 160), NARANJA, {}, DOS);
+      const z = (x, y) => [bloque('reactancia', 'Impedancia de cortocircuito', '%', serie(a, { 'AT–BT': x }), serie(h, { 'AT–BT': y }), serie('Placa', { 'AT–BT': 10 }))];
+      da('reactancia', z(10.6, 10.05), VERDE, {}, DOS); da('reactancia', z(10.05, 10.6), NARANJA, {}, DOS);
+    }
+  });
+  test('«AB», «BC», «CA» pegados son las tres fases de un devanado en delta', () => {
+    for (const ns of [['AB', 'BC', 'CA'], ['Fase AB', 'Fase BC', 'Fase CA'], ['R AB (Ω)', 'R BC (Ω)', 'R CA (Ω)'], ['AT AB', 'AT BC', 'AT AC'], ['A-B', 'B-C', 'C-A']]) {
+      for (const k of ['resistencia', 'excitacion']) assert.ok(tarjeta(k, [bloque(k, ...TIT[k], ...ns.map((n, i) => serie(n, toma([malas[k][i], malas[k][i]]))))], {}, DOS).estado.nivel >= NARANJA.nivel, `${k} ${ns[0]}`);
+    }
+    da('resistencia', [bloque('resistencia', ...TIT.resistencia, serie('Resistencia', { AB: 100, BC: 100.3, CA: 108 }))], ROJO, {}, DOS);
+  });
+  test('tan δ: «AT–Tierra (CH)» corregida es la CH guardada en caliente', () => {
+    const med = [0.62, 0.55, 0.58], cor = [0.41, 0.36, 0.38], inf = { tand: ['CH', 'CHL', 'CL'].map((code, i) => ({ code, valor_pct: med[i] })) };
+    for (const xs of [['AT–Tierra (CH)', 'AT–BT (CHL)', 'BT–Tierra (CL)'], ['AT–T', 'AT–BT', 'BT–T'], ['ICH', 'ICHL', 'ICL'], ['CH', 'CHL', 'CL']]) {
+      da('tand', [bloque('tand', 'Factor de potencia', '%', serie('FP medido', Object.fromEntries(xs.map((x, i) => [x, { y: med[i], extra: { 'FP a 20 °C': cor[i] } }]))))], VERDE, inf, P20, xs[0]);
+    }
+    // Una sección que nadie corrigió sigue contando con su valor.
+    da('tand', [bloque('tand', 'Factor de potencia', '%', serie('FP medido', { 'AT–T': 0.62, 'BT–T': { y: 0.58, extra: { 'FP a 20 °C': 0.38 } } }))], NARANJA, inf, P20);
+  });
+});
+
 describe('rótulos', () => {
   test('el índice de polarización se reconoce en plural y pegado', () => {
     for (const r of ['Índices de polarización', 'Índice de polarización', 'indicePolarizacion', 'IP', 'P.I.']) assert.ok(esIP(r), r);
@@ -263,6 +350,14 @@ describe('lo que se lee sin IA', () => {
       ['Resistencia de aislamiento. Valor normativo 5 GΩ. AT-T 15 GΩ BT-T 12 GΩ', 'aislamiento', 12], ['Relación de transformación Toma Medida Calculada % Dif Límite: -0.5 % a +0.5 % 1 3.112 3.110 0.06 2 3.055 3.053 0.07', 'relacion', 0.07],
       ['Relación de transformación. Desviación máxima permitida: 0.5 %. Desviación medida: 0.72', 'relacion', 0.72], ['Relación de transformación. Desviación (%) (límite ± 0.5 %): 0.72', 'relacion', 0.72],
       ['Resistencia de devanados. Desbalance (%), límite 2 %: AT 5.6 BT 1.1', 'resistencia', 5.6], ['Resistencia de devanados. El desbalance no debe exceder 2 %. Desbalance obtenido 5.6 %', 'resistencia', 5.6]]) assert.equal(suelto(t)[k], v, t);
+  });
+  test('el «50 mA» del criterio no es la corriente de una fase', () => {
+    const exc = (t) => lee(t).excitacion;
+    for (const c of ['Diferencia de 10 % para corrientes menores de 50 mA.', 'Si I < 50 mA, 10 %; si I > 50 mA, 5 %.', 'Hasta 50 mA se admite 10 %.']) {
+      const { corriente_ma, delta_pct } = exc(`Corriente de excitación. ${c} Fase A 15.2 mA Fase B 12.1 mA Fase C 15.0 mA`);
+      assert.equal(corriente_ma, 15.2, c);
+      assert.ok(delta_pct <= 10, `${c}: ${delta_pct}`);
+    }
   });
   test('los miles de MΩ se leen enteros y no tapan la lectura baja', () => {
     for (const [t, v] of [['12000 MΩ', 12], ['12.000 MΩ', 12], ['12,000 MΩ', 12], ['9500 MΩ', 9.5], ['12000 MΩ BT-Tierra 350 MΩ', 0.35], ['12000 MΩ ≥ 5000 MΩ', 12], ['0.350 MΩ', 0.00035]]) assert.equal(suelto('Resistencia de aislamiento AT-Tierra ' + t).aislamiento, v, t);

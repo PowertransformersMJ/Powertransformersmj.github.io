@@ -311,6 +311,17 @@ describe('guardar «Editar datos» no pierde ni tapa nada', () => {
     await P.llegan([{ ...doc, ...await guarda({ ed_res_v_0: false }) }]);
     assert.equal(kpi(), 'dentro de norma');
   });
+  test('un valor escrito junto a la marca «no medido» no se descarta en silencio', async () => {
+    const doc = informe('g', 2024, u, { resistencia: [{ devanado: 'AT', delta_max_pct: 0.4 }, { devanado: 'BT', no_medido: true }] });
+    await mostrar(u, [doc], {});
+    const antes = P.datos.guardados.length;
+    await guarda({ ed_res_d_2: '6.9' });
+    assert.equal(P.datos.guardados.length, antes, 'no se guarda');
+    assert.match(texto(P.doc.querySelector('body')), /resistencia BT tiene 6\.9% y también la marca «no medido»/);
+    globalThis.closeUpload?.();
+    await P.llegan([{ ...doc, ...await guarda({ ed_res_d_2: '6.9', ed_res_n_2: false }) }]);
+    assert.equal(kpi(), 'fuera de norma');
+  });
   test('la relación leída sin IA se confirma aunque se escriba con su signo', async () => {
     const doc = { ...informe('g', 2024, u, { relacion: [{ devanado: 'AT', asociado: 'MT' }], sin_confirmar: { relacion: 0.32 } }), pdf: { estado: 'extraido', downloadURL: 'http://ejemplo.test/a.pdf' } };
     await mostrar(u, [doc], {});
@@ -346,6 +357,24 @@ describe('lo que dice la pantalla', () => {
     // Si lo del PDF no era peor, no se dice nada.
     await mostrar(u, [doc], { p: [tand('Tan δ @ 10 kV', 0.25, 0.3, 0.3)] });
     assert.match(fila(/aislamiento del transformador/), /CH corregido a mano(?! \()/);
+  });
+  test('si no se pudo leer el detalle, el informe no sale sano: se dice y se vuelve a intentar', async () => {
+    const doc = informe('d', 2024, u, { resistencia: [{ devanado: 'AT', delta_max_pct: 0.4 }] });
+    P.datos.unidades([u]); await espera(); await P.abrirUnidad(0);
+    P.datos.bloques = async () => { throw new Error('sin red'); };
+    await P.llegan([doc]);
+    assert.equal(kpi(), 'vigilar / verificar');
+    assert.match(fila(/Resistencia de devanados/), /falta leer el detalle del informe/);
+    assert.match(fila(/núcleo/), /Falta leer el detalle del informe/);
+    assert.match(texto($('bloques-cont')), /No se pudo leer el detalle de 01\/02\/2024/);
+    // Vuelve la red: con la siguiente actualización se lee solo.
+    conBloques({ d: [porToma('resistencia', 'Resistencia de devanados AT', 'mΩ', [[980, 982, 1050]])] });
+    await P.llegan([doc]);
+    assert.equal(kpi(), 'fuera de norma');
+    assert.doesNotMatch(texto($('bloques-cont')), /No se pudo leer/);
+    // Un informe sin detalle de verdad (hecho a mano) no queda en duda.
+    await mostrar(u, [informe('m', 2024, u, { resistencia: [{ devanado: 'AT', delta_max_pct: 0.4 }] })], {});
+    assert.equal(kpi(), 'dentro de norma');
   });
   test('un informe leído sin IA no afirma que una prueba no se hizo', async () => {
     for (const [estado, dice] of [['extraido', /Collar.*No realizada, o no se pudo leer del PDF: compruébalo/], ['extraido_ia', /Collar.*No realizada(?!,)/]]) {

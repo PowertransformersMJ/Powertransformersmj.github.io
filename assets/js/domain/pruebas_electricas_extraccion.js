@@ -297,6 +297,10 @@ function tras(texto, etiquetas, { min, max } = {}) {
 // de las dos; la central (B) cae naturalmente más baja y no entra. Las tres lecturas
 // llegan en el orden del informe: A, B, C.
 
+// «10 % para corrientes menores de 50 mA», «I < 50 mA»: es el criterio, no la corriente de una fase.
+const RE_UMBRAL_MA = /(?:[<>≤≥]=?|\b(?:menor|mayor|inferior|superior)(?:es)? (?:a|al|que|de)|\b(?:debajo|encima) de|\bhasta)\s*$/;
+const esUmbralMa = (t, x) => RE_UMBRAL_MA.test(t.slice(Math.max(0, x.index - 24), x.index)) || /^\s*o (?:mas|menos)\b/.test(t.slice(x.index + x[0].length));
+
 function extraerExcitacion(texto) {
   const traza = {};
   let delta = null;
@@ -355,7 +359,7 @@ function extraerExcitacion(texto) {
   // (e) Genérico: tres o más valores "NUM mA" en la región (formato
   //     simple "H1 10 mA H2 11 mA H3 12 mA"). Último recurso.
   if (fases == null && region) {
-    const mas = [...region.matchAll(new RegExp(`${NUM}\\s*m\\s*a\\b`, 'gi'))]
+    const mas = [...region.matchAll(new RegExp(`${NUM}\\s*m\\s*a\\b`, 'gi'))].filter((x) => !esUmbralMa(region, x))
       .map((x) => parseNum(x[1])).filter((v) => v != null && v >= 0 && v < 100000);
     if (mas.length >= 3) { fases = mas.slice(0, 3); traza.fuente = 'genérico mA'; }
   }

@@ -11,7 +11,7 @@
 // ══════════════════════════════════════════════════════════════
 
 import { deltaExternas, fasesABC, formaExcitacion } from './pruebas_electricas_multinorma.js';
-import { llano, faseDe, parDe, devanadoDe, restoDe, familiaPrueba, esCapacitancia } from './pruebas_electricas_rotulos.js';
+import { llano, faseDe, parDe, devanadoDe, restoDe, familiaPrueba, esCapacitancia, seriesDeHoy } from './pruebas_electricas_rotulos.js';
 
 const num = (v) => {
   if (v === '' || v == null || typeof v === 'boolean') return null;
@@ -45,12 +45,12 @@ const esLectura = (nombre, otros) => {
   return !RE_REFERENCIA.test(n) && !RE_ACOMPANA.test(n) && !esPotencia(n, otros) && !esCapacitancia(nombre);
 };
 
-/** Las series que son la medida (si ninguna se reconoce como tal, todas). */
+/** Las series que son la medida de hoy (si ninguna se reconoce como medida, todas). */
 function seriesMedidas(bloque) {
   const todas = arr(bloque && bloque.series).filter((s) => arr(s && s.puntos).length);
   const otros = todas.map((s) => llano(s.nombre));
   const lecturas = todas.filter((s) => esLectura(s.nombre, otros));
-  return lecturas.length ? lecturas : todas;
+  return seriesDeHoy(bloque, lecturas.length ? lecturas : todas);
 }
 
 /**
@@ -266,7 +266,7 @@ export function medirRelacion(bloque) {
   if (enPct(bloque)) { // el bloque ya grafica la desviación
     const dif = (a, b) => (a == null || b == null ? null : limpio(Math.abs(a - b)));
     return {
-      desviacion: mayor(arr(bloque.series).flatMap((s) => arr(s.puntos)).map((p) => { const d = num(p && p.y); return d == null ? null : Math.abs(d); })),
+      desviacion: mayor(seriesDeHoy(bloque, arr(bloque.series)).flatMap((s) => arr(s.puntos)).map((p) => { const d = num(p && p.y); return d == null ? null : Math.abs(d); })),
       entreFases: mayor(grupos.map((g) => { const v = g.fases.map((f) => f.y); return dif(Math.max(...v), Math.min(...v)); })),
       externas: mayor(grupos.map((g) => { const f = fasesABC(g.fases.map((q) => q.nombre), g.fases.map((q) => q.y)); return dif(num(f.A), num(f.C)); }))
     };

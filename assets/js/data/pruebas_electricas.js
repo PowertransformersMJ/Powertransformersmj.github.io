@@ -339,7 +339,7 @@ export async function cargarBloques(unidadId, informeId) {
     };
   } catch (err) {
     console.warn('[pruebas_electricas.cargarBloques]', err);
-    return null;
+    throw err; // quien llama distingue «no se pudo leer» de «no tiene detalle»
   }
 }
 

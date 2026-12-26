@@ -43,7 +43,7 @@ import {
   derivarBushing, bloquesMultiAno, ordenInforme, ordenarInformes, informeVigente, configInforme,
   etiquetaFecha, familiaMA, excluidaDelOverlay
 } from './domain/pruebas_electricas_bloques.js';
-import { completarInforme, unirTand } from './domain/pruebas_electricas_medicion.js';
+import { completarInforme, conAno, unirTand } from './domain/pruebas_electricas_medicion.js';
 import { familiaPrueba, tensionesKv, devanadoDe } from './domain/pruebas_electricas_rotulos.js';
 import { renderMatriz, estadoVigente, lineaTiempoInformes, calificarPrueba, UNIDAD_LEIDO } from './ui/pruebas/semaforo.js';
 import { ESTADOS } from './domain/pruebas_electricas_semaforo.js';
@@ -66,6 +66,8 @@ const state = {
   // Cache de bloques por informeId (carga perezosa desde Storage, ADR-006):
   // onSnapshot re-renderiza en cada cambio; el cache evita refetch del JSON.
   bloquesCache: new Map(),
+  // Informes cuyo detalle no se pudo leer (sin red): no es lo mismo que «no tiene detalle».
+  sinLeer: new Set(),
   // Cache de narrativa de tendencia (F3) por clave unidad+nº de informes:
   // on-demand, no se re-pide a la IA mientras la unidad no cambie de informes.
   narrativaCache: new Map(),
@@ -528,7 +530,7 @@ function pintarNarrativaCache(informes) {
     // en mitad de la llamada.
     const btn = $('btn-narrar');
     if (btn) btn.disabled = true;
-    cont.innerHTML = '<p class="muted small">Cargando las mediciones…</p>';
+    cont.innerHTML = state.sinLeer.size ? '<p class="muted small">No se pudieron leer las mediciones: revisa la conexión y vuelve a abrir la unidad.</p>' : '<p class="muted small">Cargando las mediciones…</p>';
   }
 }
 
@@ -955,6 +957,7 @@ function montarMultiAno() {
 // meses se califica con el mismo criterio que uno nuevo (99 §285).
 function completarDeBloques(informes) {
   for (const inf of informes || []) {
+    if (inf) inf.sin_detalle = state.sinLeer.has(inf.id);
     const d = inf && state.bloquesCache.get(inf.id);
     if (!d || !d.bloques || !d.bloques.length) continue;
     const { medido, bushing, ip_min } = completarInforme(inf, d.bloques, kvsUnidadActiva());
@@ -1042,7 +1045,7 @@ async function backfillCanonicos(unidadId, inf) {
   }
   // FP de bujes canónico: derivado de los bloques almacenados.
   if (!inf.bushing && diag.bloques && diag.bloques.length) {
-    const b = derivarBushing(diag.bloques);
+    const b = derivarBushing(conAno(diag.bloques, inf.ano));
     if (b) parche.bushing = b;
   }
   if (!Object.keys(parche).length) return;
@@ -1075,8 +1078,9 @@ async function montarBloques(unidadId, informes) {
   }
   await Promise.all(reales.map(async (inf) => {
     if (state.bloquesCache.has(inf.id)) return;
-    try { state.bloquesCache.set(inf.id, await cargarBloques(unidadId, inf.id)); }
-    catch { state.bloquesCache.set(inf.id, null); }
+    // Si falla no se guarda: así se vuelve a intentar, y la pantalla dice que falta.
+    try { const d = await cargarBloques(unidadId, inf.id); state.bloquesCache.set(inf.id, d); state.sinLeer.delete(inf.id); }
+    catch { state.sinLeer.add(inf.id); }
   }));
   // Backfill INSTANTÁNEO (sin IA) de los campos canónicos nuevos (identidad/placa
   // + FP de bujes) en informes guardados ANTES de ADR-013/014: se derivan del
@@ -1101,10 +1105,12 @@ async function montarBloques(unidadId, informes) {
     const d = state.bloquesCache.get(inf.id);
     return d && (admin || (d.bloques && d.bloques.length));
   });
-  cont.innerHTML = '';
-  if (!mostrables.length) {
+  const faltan = reales.filter((inf) => state.sinLeer.has(inf.id));
+  cont.innerHTML = faltan.length
+    ? `<p class="pe-aviso-mano">No se pudo leer el detalle de ${esc(faltan.map((i) => etiquetaFecha(i.fecha, i.ano)).join(', '))}: su calificación está incompleta. Revisa la conexión y vuelve a abrir la unidad.</p>` : '';
+  if (!mostrables.length && !faltan.length) {
     cont.innerHTML = '<p class="muted small">Esta unidad aún no tiene análisis detallado extraído por IA.</p>';
-  } else {
+  } else if (mostrables.length) {
     // Etiquetas con desambiguación estrella/delta del mismo día (ADR-028).
     const etq = etiquetasInformes(mostrables);
     let selId = informeVigente([...mostrables].reverse()).id; // el vigente por defecto
@@ -1292,7 +1298,7 @@ function renderScorecard(cont, data, inf) {
     }
     // Sin IA el lector no lo encuentra todo: que no lo leyera no prueba que no se hizo.
     const sinIA = ['extraido', 'pendiente_extraccion'].includes(inf && inf.pdf && inf.pdf.estado);
-    return { ...fila, estado: ESTADOS.NEUTRAL, texto: sinIA ? 'No realizada, o no se pudo leer del PDF: compruébalo' : 'No realizada' };
+    return { ...fila, estado: ESTADOS.NEUTRAL, texto: inf && inf.sin_detalle ? 'Falta leer el detalle del informe' : sinIA ? 'No realizada, o no se pudo leer del PDF: compruébalo' : 'No realizada' };
   });
   const cap = inf
     ? `Informe ${inf.ano || 's/a'} · cada valor medido se compara por separado con NETA e IEEE; el resultado es el más estricto. No depende de la calificación del laboratorio. Las pruebas no realizadas se listan igual.`
@@ -1360,6 +1366,7 @@ function escucharInformes(unidadId) {
 function seleccionarUnidad(u) {
   state.unidadActiva = u;
   state.bloquesCache.clear(); // cache de bloques es por unidad: invalida al cambiar
+  state.sinLeer.clear();
   montarMultiAno();           // y se limpian las gráficas de la unidad anterior
   marcarLibroActivo();
   // Sin libro seleccionado el tablero no muestra datos (solo el estado vacío).
@@ -2137,7 +2144,7 @@ async function storeReport() {
           ano: anoIA != null ? anoIA : item.ano,
           // FP de bujes canónico (la IA solo lo trae en el bloque): se deriva el
           // peor tan δ y la peor ΔC1 vs placa → discrimina bujes del transformador.
-          bushing: derivarBushing(bloquesIA),
+          bushing: derivarBushing(conAno(bloquesIA, anoIA != null ? anoIA : item.ano)),
           // Placa CONGELADA del informe (config móvil: cada despliegue su placa).
           identidad: mediciones.unidad,
           pdf: pdfMeta ? { ...pdfMeta, estado } : undefined
@@ -2457,7 +2464,7 @@ function renderEditor() {
         `<span><b>Ya comparé con el PDF lo que se leyó sin IA.</b> Los valores de este formulario son los correctos; lo que no está en su fila no es una medida.</span></label>`
       : '') +
     (corregidoSinMarca(ED.inf) && !leido
-      ? `<p class="muted small" id="ed_cargando" style="margin-top:12px">Cargando lo que se leyó del PDF: en un momento podrás confirmar estos valores.</p>`
+      ? `<p class="muted small" id="ed_cargando" style="margin-top:12px">${state.sinLeer.has(ED.inf.id) ? 'No se pudo leer lo que se sacó del PDF: revisa la conexión y vuelve a abrir la unidad para confirmar estos valores.' : 'Cargando lo que se leyó del PDF: en un momento podrás confirmar estos valores.'}</p>`
       : corregidoSinMarca(ED.inf)
       ? `<label class="chk" style="margin-top:12px"><input type="checkbox" id="ed_confirmar" ${m.confirmar ? 'checked' : ''}>` +
         `<span><b>Estos valores son los correctos.</b> Que cuenten en vez de lo que se leyó del PDF.${dejariaDeContarHtml(ED.inf)}</span></label>`
@@ -2513,6 +2520,10 @@ function loQueNoSeEntiende(m) {
     ...(m.drmOn ? [['el tiempo mínimo', m.drm_min], ['el tiempo máximo', m.drm_max]] : [])];
   const mala = casillas.find(([, v]) => String(v == null ? '' : v).trim() && nparse(v) == null);
   if (mala) return `No se entiende «${mala[1]}» en ${mala[0]}: escribe solo el número, sin la unidad.`;
+  // Un valor recién escrito junto a la marca «no medido» se descartaba, y el aviso decía «guardados».
+  const antes = modeloDesdeInforme(ED.inf).resistencia;
+  const doble = m.resistencia.find((r, i) => r.no_medido && nparse(r.delta_max_pct) != null && r.delta_max_pct !== (antes[i] || {}).delta_max_pct);
+  if (doble) return `La resistencia ${doble.devanado} tiene ${doble.delta_max_pct}% y también la marca «no medido»: quita la marca o borra el valor.`;
   const sinDevanado = m.aislamiento.find((a) => nparse(a.gohm) != null && !String(a.devanado || '').trim());
   return sinDevanado ? `Falta decir de qué devanado es el aislamiento de ${sinDevanado.gohm} GΩ.` : null;
 }

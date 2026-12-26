@@ -436,9 +436,9 @@ export function leidoSinConfirmar(inf, key) {
   return key === 'tand' ? mayor(lista(inf.tand).filter((t) => !dichas.includes('') && !dichas.includes(codigoSeccion(t.code))).map((t) => t.valor_pct)) : null;
 }
 
-/** El estado con su duda: lo leído sin IA y sin confirmar, o marcado «verificar» por el informe, no sale en verde. */
+/** El estado con su duda: lo leído sin IA y sin confirmar, lo marcado «verificar» por el informe, o un detalle que no se pudo leer, no sale en verde. */
 export function conDuda(key, inf, estado) {
-  const duda = leidoSinConfirmar(inf, key) != null || (key === 'resistencia' && lista(inf && inf.resistencia).some((r) => r.verificar));
+  const duda = !!(inf && inf.sin_detalle) || leidoSinConfirmar(inf, key) != null || (key === 'resistencia' && lista(inf && inf.resistencia).some((r) => r.verificar));
   return duda && estado && estado.nivel < ESTADOS.AMBAR.nivel ? ESTADOS.AMBAR : estado;
 }
 
@@ -531,6 +531,17 @@ export function esEquipoNuevo(inf, anoUnidad = null) {
   const hecho = num(inf && inf.identidad && inf.identidad.ano_fabricacion) ?? num(anoUnidad), ensayo = num(inf && inf.ano);
   return hecho != null && ensayo != null && ensayo - hecho >= 0 && ensayo - hecho <= 1;
 }
+// «AT–Tierra (CH)», «ICH» o «AT–T» son la sección CH que guarda el informe. La de baja es CT
+// en un equipo de tres devanados y CL en uno de dos. Una combinada («CH+CHL») no es ninguna.
+const SECCION = { AT: 'CH', MT: 'CL', BT: 'CT', 'AT/MT': 'CHL', 'AT/BT': 'CHT', 'MT/BT': 'CLT' };
+function seccionDicha(rotulo, tres) {
+  const t = String(rotulo || '');
+  if (t.includes('+')) return '';
+  const m = t.match(/(?:^|[^A-Z])I?(CHL|CLT|CHT|CH|CL|CT)(?![A-Z])/);
+  const c = m ? m[1] : SECCION[claveFila(t)] || '';
+  return m || tres ? c : c.replace('T', 'L');
+}
+
 const valoresDe = (fases) => lista(fases).map((f) => num(f.valor));
 const limpiar = (v) => (v == null ? null : +v.toFixed(6));
 
@@ -637,7 +648,8 @@ export function metricaPrueba(key, inf, base = {}) {
   switch (key) {
     case 'tand': {
       // Una sección que el informe ya trae corregida a 20 °C no vuelve a contar sin corregir.
-      const a20 = corregidoSinMarca(inf) ? [] : lista(medido.a20);
+      const tres = lista(inf.tand).some((t) => /T/.test(codigoSeccion(t.code)));
+      const a20 = corregidoSinMarca(inf) ? [] : lista(medido.a20).flatMap((c) => [c, seccionDicha(c, tres)]);
       return mayor(lista(inf.tand).filter((t) => !a20.includes(codigoSeccion(t.code))).map((t) => t.valor_pct), medido.valor);
     }
     case 'bushing':
