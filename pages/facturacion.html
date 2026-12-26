@@ -16,7 +16,7 @@
   <!-- 99 §244: el CSS va con versión en la URL. Pages lo guarda 10 minutos en la caché del navegador (F5 no lo renueva):
        sin versión, esta página nueva (pestañas, superficies) se pintaría con el CSS viejo y el texto quedaría sobre la
        foto de AQUA. Con ?v= el HTML nuevo siempre trae su CSS nuevo. Si el CSS cambia junto con la página, se sube el número. -->
-  <link rel="stylesheet" href="../assets/css/facturacion.css?v=244"/>
+  <link rel="stylesheet" href="../assets/css/facturacion.css?v=283"/>
 </head>
 <body class="aqua">
 <main class="app-main page-container">
@@ -25,8 +25,8 @@
     <div class="breadcrumb">Ejecución / Facturación</div>
     <h1 class="page-title"><em>Facturación</em></h1>
     <p class="page-subtitle">
-      Generadores de las actas de conciliación de los contratos con AFINIA, las actas de cada aliado guardadas por mes
-      y, para la UT CIDET-CDM, las actas registradas y los equipos pendientes por facturar. Solo para administradores.
+      Generadores de las actas de conciliación de los contratos con AFINIA, las actas de cada aliado guardadas por mes,
+      las ANS de cada contratista y, para la UT CIDET-CDM, las actas registradas y los equipos pendientes por facturar. Solo para administradores.
       Los datos de cada contrato (precios, transformadores, plantillas Word) se cargan desde el archivo original del
       generador y quedan guardados en la plataforma; cada carga es una versión nueva y la anterior queda archivada.
     </p>
@@ -43,6 +43,7 @@
       <button type="button" role="tab" class="tab" data-tab="generadores" id="facTabGeneradores">Generadores</button>
       <button type="button" role="tab" class="tab" data-tab="actas-cidet" id="facTabActas">Actas y pendientes · UT CIDET-CDM</button>
       <button type="button" role="tab" class="tab" data-tab="actas-mes" id="facTabActasMes">Actas por mes</button>
+      <button type="button" role="tab" class="tab" data-tab="ans" id="facTabAns">ANS</button>
     </div>
     <div role="tabpanel" data-tab-panel="generadores" id="facPanelGeneradores" class="fac-pestana-panel">
       <!-- El módulo se monta aquí: todo su marcado vive bajo el prefijo .fac- -->
@@ -53,6 +54,10 @@
     </div>
     <div role="tabpanel" data-tab-panel="actas-mes" id="facPanelActasMes" class="fac-pestana-panel" hidden>
       <div id="facActasMes" class="fac-raiz"><p class="fac-mensaje">Cargando las actas por mes…</p></div>
+    </div>
+    <!-- 99 §283: «ANS» (ui/facturacion/ans.js), el acta de nivel de servicio de cada contratista en cada mes. -->
+    <div role="tabpanel" data-tab-panel="ans" id="facPanelAns" class="fac-pestana-panel" hidden>
+      <div id="facAns" class="fac-raiz"><p class="fac-mensaje">Cargando las ANS…</p></div>
     </div>
   </div>
 
@@ -109,11 +114,32 @@
       }
     })();
   }
+  // 99 §283: «ANS». Igual que «Actas por mes»: se monta al abrirla la primera vez y vuelve a leer las siguientes.
+  const raizAns = document.getElementById('facAns');
+  let ans = null;
+  async function montarPestanaAns() {
+    if (ans) { const vista = await ans; if (vista) vista.refrescar(); return; }
+    ans = (async () => {
+      try {
+        const { montarAns } = await import('../assets/js/ui/facturacion/ans.js');
+        return await montarAns(raizAns);
+      } catch (err) {
+        console.error('[facturacion] no se pudo cargar «ANS»:', err);
+        ans = null;
+        const aviso = document.createElement('p');
+        aviso.className = 'fac-mensaje fac-mensaje--error';
+        aviso.setAttribute('role', 'alert');
+        aviso.textContent = 'No se pudo cargar «ANS». Vuelva a abrir esta pestaña en un momento.';
+        raizAns.replaceChildren(aviso);
+        return null;
+      }
+    })();
+  }
   // Sin esperarlas: «Generadores» se monta en paralelo, como antes.
   (async () => {
     try {
       const { initTabs } = await import('../assets/js/ui/tabs.js');
-      initTabs(pestanas, { defaultTab: 'generadores', onShow: (clave) => { if (clave === 'actas-cidet') montarActas(); if (clave === 'actas-mes') montarActasMes(); } });
+      initTabs(pestanas, { defaultTab: 'generadores', onShow: (clave) => { if (clave === 'actas-cidet') montarActas(); if (clave === 'actas-mes') montarActasMes(); if (clave === 'ans') montarPestanaAns(); } });
       pestanas.querySelector('[role="tablist"]').hidden = false;
     } catch (err) {
       console.error('[facturacion] no se pudieron armar las pestañas:', err);

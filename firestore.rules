@@ -1875,6 +1875,73 @@ service cloud.firestore {
     }
 
     // ══════════════════════════════════════════════════════════════
+    // Facturación · ANS por contratista y mes (99 §283, pedido del Ingeniero; bloque ADITIVO)
+    // Las actas de acuerdos de nivel de servicio (Word), una vigente por contrato y mes. Solo un administrador CON PERFIL
+    // (facAdmin). Usa facActaQuien y facActaArchivo del bloque §244 y facHex del de los generadores.
+    //   · id = SHA-256 de «contrato|periodo|huella del Word», que la regla vuelve a calcular: el mismo Word en el mismo
+    //     mes es el MISMO id y aquí solo se crea.
+    //   · reemplazaA: '' o el id de una ANS del MISMO contrato y mes que pasa a Anulada en ESTE lote.
+    //   · Nada se reescribe ni se borra: solo cambia el estado (vigente o anulada). Partes de ≤ 900 KB, como §244.
+    //   · Que no haya dos vigentes del mismo mes lo cuida la página (una regla no puede consultar).
+    // Pruebas: tests-rules/facturacion_ans.rules.test.js.
+    function facAnsRuta(id) { return /databases/$(database)/documents/facturacion_ans/$(id); }
+    function facAnsParteRuta(id, p) { return /databases/$(database)/documents/facturacion_ans/$(id)/partes/$(p); }
+    function facAnsAnuladaAqui(x, d) {
+      return x.estado == 'anulada' && x.estadoEn == request.time && x.contrato == d.contrato && x.periodo == d.periodo;
+    }
+    function facAnsMeta(id) {
+      let d = request.resource.data;
+      return d.size() == 15
+        && d.keys().hasOnly(['v', 'aliado', 'contrato', 'periodo', 'nombre', 'evaluaciones', 'trabajos', 'avisos', 'archivos',
+                             'reemplazaA', 'estado', 'estadoEn', 'estadoPor', 'cargadoEn', 'cargadoPor'])
+        && d.v == 1
+        && d.aliado + '|' + d.contrato in ['aceite-cidet-cdm|4125000086', 'applus|4124000150', 'cdm-g1|4124000154', 'tys-g2|4124000155',
+             'tys-g3|4124000156', 'moto|4125000067', 'moto|4123000105', 'pls-rco|4125000143', 'comulsa|4126000107']
+        && d.periodo.matches('^20[0-9]{2}-(0[1-9]|1[0-2])$') && d.nombre.matches('^.{1,200}$')
+        && d.evaluaciones is list && d.evaluaciones.size() <= 12
+        && d.trabajos is list && d.trabajos.size() <= 40
+        && d.avisos is list && d.avisos.size() <= 12
+        && d.archivos.size() == 1 && d.archivos.keys().hasOnly(['docx']) && facActaArchivo(d.archivos.docx)
+        && id == hashing.sha256(d.contrato + '|' + d.periodo + '|' + d.archivos.docx.huella).toHexString().lower()
+        && existsAfter(facAnsParteRuta(id, 'docx-' + string(d.archivos.docx.partes - 1)))
+        && d.estado == 'vigente' && d.estadoEn == request.time && d.cargadoEn == request.time
+        && facActaQuien(d.estadoPor) && d.cargadoPor == d.estadoPor
+        && (d.reemplazaA == '' || (facHex(d.reemplazaA) && facAnsAnuladaAqui(getAfter(facAnsRuta(d.reemplazaA)).data, d)));
+    }
+    function facAnsEstado() {
+      let d = request.resource.data;
+      return d.diff(resource.data).affectedKeys().hasOnly(['estado', 'estadoEn', 'estadoPor'])
+        && d.estado in ['vigente', 'anulada'] && d.estado != resource.data.estado
+        && d.estadoEn == request.time && facActaQuien(d.estadoPor);
+    }
+    function facAnsParte(id, p) {
+      let d = request.resource.data;
+      let k = int(p[5:6]);
+      let arch = getAfter(facAnsRuta(id)).data.archivos.docx;
+      return p.matches('^docx-[0-3]$')
+        && !exists(facAnsRuta(id))
+        && d.size() == 3 && d.keys().hasOnly(['k', 'tipo', 'datos'])
+        && d.tipo == 'docx' && d.k == k && k < arch.partes
+        && d.datos is bytes
+        && d.datos.size() == (k == arch.partes - 1 ? arch.bytes - k * 900 * 1024 : 900 * 1024)
+        && (k != 0 || d.datos.toHexString()[0:8].upper() == '504B0304')
+        && (k == 0 || existsAfter(facAnsParteRuta(id, 'docx-' + string(k - 1))));
+    }
+    match /facturacion_ans/{id} {
+      allow get: if facAdmin();
+      allow list: if facAdmin() && request.query.limit <= 200;
+      allow create: if facAdmin() && facAnsMeta(id);
+      allow update: if facAdmin() && facAnsEstado();
+      allow delete: if false;
+
+      match /partes/{p} {
+        allow get: if facAdmin();
+        allow create: if facAdmin() && facAnsParte(id, p);
+        allow list, update, delete: if false;
+      }
+    }
+
+    // ══════════════════════════════════════════════════════════════
     // Facturación · Actas por mes de los aliados (99 §245, pedido del Ingeniero del 2026-12-04; bloque ADITIVO)
     // Las actas de conciliación de APPLUS, CDM G1, TYS G2, TYS G3, Mototransportamos, PLS-RCO y COMULSA (Word y, si lo
     // hay, Excel), en el MES DEL SERVICIO. Las de la UT CIDET-CDM siguen en facturacion_actas (99 §244, sin cambios).
