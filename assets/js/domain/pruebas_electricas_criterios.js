@@ -12,7 +12,7 @@
 import { UMBRALES } from './pruebas_electricas_semaforo.js';
 import { CRITERIOS_NORMA, UMBRAL_DESBALANCE, minNetaGohm } from './pruebas_electricas_schema.js';
 import { familiaPrueba, factorGohm, tensionesKv } from './pruebas_electricas_rotulos.js';
-import { medirBloques, medirBloque, soloCollar } from './pruebas_electricas_medicion.js';
+import { medirBloques, medirBloque, soloCollar, conAno } from './pruebas_electricas_medicion.js';
 
 /** Familia del catálogo de un bloque (o de su clave), o null si no tiene criterio. */
 export function familiaCriterio(prueba, titulo = '') {
@@ -39,8 +39,7 @@ const aKvs = (kv) => (Array.isArray(kv) ? kv : typeof kv === 'number' ? [kv] : t
  * @param {{equipoNuevo?:boolean}} [opts]  recepción de un equipo nuevo (`esEquipoNuevo`)
  */
 export function conCriterios(data, kv, { equipoNuevo = false, ano = null, cambios = null } = {}) {
-  const conAno = (b) => (b && ano != null ? { ...b, informe: { ...b.informe, ano } } : b);
-  const bloques = ((data && data.bloques) || []).map(conAno);
+  const bloques = conAno(data && data.bloques, ano);
   const kvs = aKvs(kv);
   // Lo que otro bloque del MISMO informe aporta a este: el IP aparte, la placa del buje.
   const { bushing, ip_min, medido } = medirBloques(bloques);

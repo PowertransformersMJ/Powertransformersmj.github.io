@@ -8,7 +8,7 @@ import { esIP, tensionesKv } from '../assets/js/domain/pruebas_electricas_rotulo
 import { pruebasEditadas, marcaNucleo, leidoSinConfirmar } from '../assets/js/domain/pruebas_electricas_multinorma.js';
 import { conCriterios } from '../assets/js/domain/pruebas_electricas_criterios.js';
 import { informeVigente } from '../assets/js/domain/pruebas_electricas_bloques.js';
-import { analisisTendencia, anotarCambios } from '../assets/js/domain/pruebas_electricas_tendencia.js';
+import { analisisTendencia, anotarCambios, bloquesTendencia } from '../assets/js/domain/pruebas_electricas_tendencia.js';
 import { ESTADOS } from '../assets/js/domain/pruebas_electricas_semaforo.js';
 import { minNetaGohm } from '../assets/js/domain/pruebas_electricas_schema.js';
 import { extraerMediciones, medicionesDelLector } from '../assets/js/domain/pruebas_electricas_extraccion.js';
@@ -32,6 +32,10 @@ describe('tan δ: el valor de otro ensayo no corrige al de hoy', () => {
       const b = bloque('tand', titulo, '%', serie(nombre, { CH: 0.3, CHL: 0.25, CL: 0.3 }));
       da('tand', [hoy, b], ROJO, guardado, TRES, `${titulo} / ${nombre}`);
       assert.ok(unirTand([hoy, b], 2024).series.some((s) => s.nombre === 'Tan δ @ 10 kV' && s.puntos.some((p) => p.y === 1.3)), 'la lectura de hoy se dibuja');
+      const inf = { ano: 2024, label: '2024', id: 'a', kvs: TRES, minNeta: 5, bloques: [hoy, b] };
+      const panel = [...gruposDe('tand', [inf]).values()].flat().map((e) => filaDe('tand', inf, e.a, e.bloque).ev.consolidado);
+      const detalle = conCriterios({ bloques: [hoy, b] }, TRES, { ano: 2024 }).bloques.map((x) => medirBloque(x).mn.consolidado);
+      assert.ok(panel.includes(ROJO) && detalle.includes(ROJO), `${nombre}: «Valores por prueba» y el detalle también lo dicen`);
       const enUno = { ...hoy, series: [...hoy.series, ...b.series] };
       if (!/anterior|Hist/.test(titulo) && !/protocolo/.test(titulo)) da('tand', [enUno], ROJO, guardado, TRES, 'en el mismo bloque: ' + nombre);
     }
@@ -40,6 +44,27 @@ describe('tan δ: el valor de otro ensayo no corrige al de hoy', () => {
     for (const nombre of ['FP corregido a 20 °C', 'FP a 20 °C (IEEE C57.152-2013)', 'FP 2024 a 20 °C', 'FP corregido (curva del fabricante)']) {
       da('tand', [hoy, bloque('tand', 'Tan δ corregida', '%', serie(nombre, { CH: 0.4, CHL: 0.2, CL: 0.3 }))], VERDE, guardado, TRES, nombre);
     }
+  });
+});
+
+describe('tan δ: qué lectura es de hoy y de qué sección', () => {
+  const FP = 'Factor de potencia por sección';
+  test('el valor de fábrica o de otro año en una columna del mismo punto tampoco corrige', () => {
+    for (const k of ['FP de fábrica a 20 °C (%)', 'Fábrica (20 °C)', 'FP 2019 a 20 °C', 'FP previo a 20 °C']) {
+      da('tand', [bloque('tand', FP, '%', serie('Tan δ @ 10 kV', { CH: { y: 1.3, extra: { [k]: 0.3 } }, CL: 0.3 }))], ROJO, { tand: [{ code: 'CH', valor_pct: 1.3 }] }, TRES, k);
+    }
+    da('tand', [bloque('tand', FP, '%', serie('Tan δ @ 10 kV', { CH: { y: 1.3, extra: { 'FP corregido 20 °C 2024': 0.3 } }, CL: 0.3 }))], VERDE);
+  });
+  test('un título de «comparación con fábrica» no descarta la corrección de hoy', () => {
+    const caliente = bloque('tand', 'Factor de potencia medido a 45 °C', '%', serie('FP 10 kV', { CH: 0.72, CHL: 0.6, CL: 0.62 })), hoy = { CH: 0.38, CHL: 0.3, CL: 0.33 }, antes = { CH: 0.3, CHL: 0.3, CL: 0.3 };
+    for (const [titulo, ...series] of [['FP corregido a 20 °C – comparación con fábrica', serie('FP a 20 °C (2024)', hoy), serie('Fábrica a 20 °C', antes)], ['Factor de potencia a 20 °C: comparación con el ensayo anterior', serie('FP a 20 °C (2024)', hoy), serie('FP a 20 °C (2019)', antes)],
+      ['Factor de potencia corregido a 20 °C – pruebas previas a la energización', serie('FP a 20 °C', hoy)], ['FP corregido', serie('FP a 20 °C (curva de fábrica)', hoy)]]) da('tand', [caliente, bloque('tand', titulo, '%', ...series)], VERDE, {}, TRES, titulo);
+  });
+  test('un título que nombra todas las secciones no dice de cuál es cada fila', () => {
+    const b = (h, l) => [bloque('tand', FP + ' (CH, CHL, CL)', '%', serie('Tan δ @ 10 kV', { 'AT–T': h, 'AT–MT': 0.25, 'MT–T': l }))];
+    da('tand', b(1.4, 1.2), ROJO, { tand: [{ code: 'CH', valor_pct: 0.3 }, { code: 'CL', valor_pct: 0.45 }], editados: ['tand:CH'] });
+    da('tand', b(0.3, 3.1), VERDE, { tand: [{ code: 'CL', valor_pct: 0.31 }], editados: ['tand:CL'] });
+    da('tand', [bloque('tand', 'Factor de potencia CL', '%', serie('FP', { '10 kV': 3.1 }))], VERDE, { tand: [{ code: 'CL', valor_pct: 0.31 }], editados: ['tand:CL'] });
   });
 });
 
@@ -78,6 +103,12 @@ describe('corregir una fila: quita esa lectura y ninguna otra', () => {
     const ais = bloque('aislamiento', 'Aislamiento', 'GΩ', serie('1 min', { 'AT–T': 20, 'MT–T': 0.12, 'BT–T': 0.8 }));
     da('aislamiento', [ais], NARANJA, { identidad: { tensiones: '110/34.5-13.8 kV' }, aislamiento: [{ devanado: 'MT', asociado: 'Tierra', gohm: 12 }], editados: ['aislamiento:MT'] });
   });
+  test('sin tensiones de placa, MT y BT en bloques separados siguen siendo dos devanados', () => {
+    const rel = (t, d) => bloque('relacion', 'Relación de transformación ' + t, '', ...['A', 'B', 'C'].map((f) => serie('Fase ' + f, { 1: { y: 3, extra: { '%DIF': d } } })));
+    da('relacion', [rel('AT/MT', 2.5), rel('AT/BT', 1.4)], ROJO, { relacion: [{ devanado: 'AT', asociado: 'MT', desviacion_pct: 0.1 }], editados: ['relacion:AT/MT'] }, []);
+    const res = (d, c) => bloque('resistencia', 'Resistencia de devanados ' + d, 'mΩ', serie('Fase A', { 1: 100 }), serie('Fase B', { 1: 100.1 }), serie('Fase C', { 1: c }));
+    da('resistencia', [res('AT', 100.2), res('MT', 120), res('BT', 113)], ROJO, { resistencia: [{ devanado: 'MT', delta_max_pct: 0.4 }], editados: ['resistencia:MT'] }, []);
+  });
   test('en dos devanados «X», «MT» y «BT» siguen siendo el mismo', () => {
     da('resistencia', [bloque('resistencia', 'Resistencia de devanados', 'mΩ', ...fases('AT - ', { 1: 100 }, { 1: 100.1 }, { 1: 100.2 }), ...fases('X - ', ...mal('X1-X0')))], VERDE,
       { resistencia: [{ devanado: 'BT', delta_max_pct: 0.3 }], editados: ['resistencia:BT'] }, [34.5, 0.48]);
@@ -105,6 +136,7 @@ describe('corregir una fila: quita esa lectura y ninguna otra', () => {
     const inf = { aislamiento: [{ devanado: 'Núcleo', asociado: 'Tierra', gohm: 0.65 }], editados: ['nucleo'] };
     da('nucleo', [b], NARANJA, inf);
     da('nucleo', [{ ...b, series: [serie('1 min', { 'Núcleo-Tierra': 65 })] }], VERDE, inf);
+    for (const t of ['Aislamiento del núcleo y herrajes (500 V CC)', 'Resistencia de aislamiento núcleo–herrajes–tanque (500 V)']) da('nucleo', [bloque('nucleo', t, 'MΩ', serie('Aislamiento (MΩ)', { '1 min': 4 }))], VERDE, inf, TRES, t);
     da('nucleo', [b], VERDE, { aislamiento: [...inf.aislamiento, { devanado: 'Herrajes', asociado: 'Tierra', gohm: 0.7 }], editados: ['nucleo', 'nucleo:herrajes'] });
   });
 });
@@ -117,6 +149,14 @@ describe('qué marca «Editar datos»', () => {
     assert.deepEqual(pruebasEditadas({}, m(), ais('P', 'Tierra', '35')), ['aislamiento:AT']);
     assert.deepEqual(pruebasEditadas({}, m(), ais('T', 'T', '35')), ['aislamiento:BT']);
     assert.deepEqual(pruebasEditadas({}, m(), ais('AT', 'T', '35')), ['aislamiento:AT']);
+  });
+  test('el par escrito con letras es ese par, no «AT» a secas', () => {
+    for (const [d, a] of [['P', 'S'], ['H', 'X'], ['P', 'Sec.'], ['AT', 'MT']]) {
+      assert.deepEqual(pruebasEditadas({}, m(), ais(d, a, '40')), ['aislamiento:AT/MT'], `${d}–${a}`);
+      assert.deepEqual(pruebasEditadas({}, m(), rel(d, a, '0.2')), ['relacion:AT/MT'], `${d}–${a}`);
+    }
+    const pdf = [bloque('aislamiento', 'Aislamiento', 'GΩ', serie('1 min', { 'AT-MT': 30, 'AT-T': 0.4, 'MT-T': 30 }))];
+    da('aislamiento', pdf, NARANJA, { aislamiento: [{ devanado: 'P', asociado: 'S', gohm: 30 }], editados: pruebasEditadas({}, m(), ais('P', 'S', '30')) }, [110, 34.5]);
   });
   test('completar el otro devanado de una relación no marca todas las de AT', () => {
     assert.deepEqual(pruebasEditadas({}, rel('AT', '', '1.9'), rel('AT', 'MT', '0.19')), ['relacion:AT/MT']);
@@ -156,11 +196,39 @@ describe('reactancia: el cambio frente al ensayo anterior es un criterio de IEEE
     infs.shift(); anotarCambios(infs); // borraron el informe anterior
     assert.ok(reactancia(infs[0]).estado.nivel < 0);
   });
+  test('se compara con el último ensayo de la MISMA conexión, no con el inmediatamente anterior', () => {
+    const zp = (y, placa, x) => bloque('reactancia', 'Impedancia de cortocircuito', '%', serie('Impedancia', { [x]: { y, extra: { 'Placa (%)': placa } } }));
+    const movil = juntos([2023, [zp(10.52, 10.5, 'AT–MT')], { identidad: { tensiones: '110 / 34.5 / 13.8 kV' } }], [2024, [zp(11.6, 11.55, 'AT–MT')], { identidad: { tensiones: '66 / 34.5 / 13.8 kV' } }]);
+    assert.equal(reactancia(movil[1]).estado, VERDE, 'el móvil a 110 kV y a 66 kV no se comparan');
+    const infs = juntos([2020, [zp(9.75, 10, 'AT–MT')]], [2022, [zp(6, 6, 'AT–BT')]], [2024, [zp(10.25, 10, 'AT–MT')]]);
+    assert.match(reactancia(infs[2]).texto, /cambió \+5\.13% desde el ensayo anterior/);
+    const t = analisisTendencia(infs, { kvs: DOS }).find((x) => x.key === 'reactancia');
+    assert.deepEqual([t.estado, t.cambios.at(-1).delta], [NARANJA, 5.13]);
+  });
   test('el detalle del bloque usa el cambio de SUS tomas', () => {
     const otro = { ...z(8.1, 8), titulo: 'Impedancia de cortocircuito AT/MT', series: [serie('Impedancia', { 'AT-MT': { y: 8.1, extra: { 'Placa (%)': 8 } } })] };
     const infs = juntos([2022, [z(10, 10), otro]], [2024, [z(9.71, 9.7), otro]]);
     const cambios = infs[1].medido.reactancia.cambios, bs = conCriterios({ bloques: [z(9.6, 9.7), otro] }, DOS, { ano: 2024, cambios: { ...cambios, ...Object.fromEntries(Object.keys(cambios).filter((k) => /at-bt/.test(k)).map((k) => [k, -4])) } }).bloques;
     assert.deepEqual(bs.map((b) => medirBloque(b).mn.consolidado), [NARANJA, VERDE]);
+  });
+});
+
+describe('el informe vigente es el último que dice algo de la unidad', () => {
+  const viejo = [2022, [], { tand: [{ code: 'CH', valor_pct: 0.3 }] }];
+  const junta = (...pares) => { const infs = pares.map(([ano, bs, mas]) => completarInforme({ ano, ...mas }, bs, DOS)); anotarCambios(infs); return infs; };
+  const z = (y) => bloque('reactancia', 'Impedancia de cortocircuito', '%', serie('Impedancia', { 'AT-BT': y }));
+  test('aunque solo traiga el IP, la capacitancia de un buje o una reactancia que cambió', () => {
+    for (const [infs, estado] of [
+      [junta([2022, [z(10)], viejo[2]], [2024, [z(10.25)]]), AMBAR],
+      [junta(viejo, [2024, [bloque('aislamiento', 'Índice de polarización', '', serie('IP', { 'AT-T': 0.8 }))]]), ROJO],
+      [junta(viejo, [2024, [bloque('bushing', 'Capacitancia C1 de bujes', 'pF', serie('C1', { H1: { y: 448, extra: { 'C1 placa (pF)': 400 } } }))]]), NARANJA]]) {
+      assert.equal(informeVigente(infs).ano, 2024);
+      assert.equal(estadoVigente(infs, { kvs: DOS }), estado);
+      assert.ok(analisisTendencia(infs, { kvs: DOS }).some((x) => x.estado === estado), 'Tendencia también lo dice');
+    }
+    // Una reactancia que apenas cambió no tapa el tan δ malo del informe anterior.
+    const infs = junta([2022, [z(10)], { tand: [{ code: 'CH', valor_pct: 1.35 }] }], [2024, [z(10.05)]]);
+    assert.equal(estadoVigente(infs, { kvs: DOS }), ROJO);
   });
 });
 
@@ -176,6 +244,28 @@ describe('lo que se lee sin IA', () => {
     for (const t of ['Corriente de excitación AT a 10 kV. Criterio IEEE C57.152: diferencia ≤ 10 %. H1 12.1 mA H2 8.3 mA H3 19.4 mA', 'Corriente de excitación AT. H1 12.1 mA H2 8.3 mA H3 19.4 mA. Diferencia máxima permitida 10 %']) {
       const d = lee(t).excitacion; assert.ok(d && d.delta_pct > 30, `${t}: ${JSON.stringify(d)}`);
     }
+  });
+  test('el veredicto o la norma delante del número no lo convierten en límite', () => {
+    assert.deepEqual(tand('Factor de potencia del aislamiento a 10 kV. CH: Aceptable (0.32 %). CHL: Aceptable (0.30 %). CL: No aceptable (1.35 %).'), { CH: 0.32, CHL: 0.3, CL: 1.35 });
+    assert.deepEqual(tand('Factor de potencia. CH dentro de norma 0.32 % CHL dentro de norma 0.30 % CL fuera de norma 1.35 %'), { CH: 0.32, CHL: 0.3, CL: 1.35 });
+    assert.deepEqual(tand('Factor de potencia de CH según IEEE: 0.32 %, de CL según IEEE: 1.35 %'), { CH: 0.32, CL: 1.35 });
+    assert.equal(tand('Conclusiones: el factor de potencia CL supera el límite, 1.35 %, y se recomienda secado. CH 0.32 % CHL 0.30 %').CL, 1.35);
+    assert.equal(tand('Factor de potencia. CH Aceptable 0.32 % Humedad relativa 6 %').CH, 0.32);
+    const exc = (t) => lee(t).excitacion.delta_pct;
+    assert.equal(exc('Corriente de excitación AT a 10 kV. Desbalance fuera de norma 14 %.'), 14);
+    assert.equal(exc('Corriente de excitación. Diferencia máxima permitida 10 %. Diferencia medida 14 %'), 14);
+    for (const c of ['La diferencia no debe exceder 10 %.', 'Criterio: diferencia menor al 10 %.', 'Diferencia máxima 10 %.']) assert.equal(exc(`Corriente de excitación. ${c} H1 12.1 mA H2 8.3 mA H3 19.4 mA`), 37.63, c);
+  });
+  test('«máx.», «lím.», «menor a» y «normativo» son el límite, y cada sección lee la suya', () => {
+    for (const l of ['máx.', 'lím.', 'menor a', '≤']) assert.deepEqual(tand(`Factor de potencia. CH (${l} 0.5 %) 0.82 % CHL (${l} 0.5 %) 0.31 % CL (${l} 0.5 %) 1.35 %`), { CH: 0.82, CHL: 0.31, CL: 1.35 }, l);
+    assert.deepEqual(tand('Factor de potencia. Criterio: el FP de AT-Tierra, AT-BT y BT-Tierra debe ser ≤ 0.5 %. Resultados: AT-Tierra 0.32 %, AT-BT 0.30 %, BT-Tierra 1.35 %'), { CH: 0.32, CHT: 0.3, CT: 1.35 });
+    for (const [t, k, v] of [['Relación de transformación. Desviación máxima normativa 0.5 %. Desviación obtenida 0.82 %', 'relacion', 0.82], ['Resistencia de devanados. Desbalance normativo 2 %. Desbalance medido 5.6 %', 'resistencia', 5.6],
+      ['Resistencia de aislamiento. Valor normativo 5 GΩ. AT-T 15 GΩ BT-T 12 GΩ', 'aislamiento', 12], ['Relación de transformación Toma Medida Calculada % Dif Límite: -0.5 % a +0.5 % 1 3.112 3.110 0.06 2 3.055 3.053 0.07', 'relacion', 0.07],
+      ['Relación de transformación. Desviación máxima permitida: 0.5 %. Desviación medida: 0.72', 'relacion', 0.72], ['Relación de transformación. Desviación (%) (límite ± 0.5 %): 0.72', 'relacion', 0.72],
+      ['Resistencia de devanados. Desbalance (%), límite 2 %: AT 5.6 BT 1.1', 'resistencia', 5.6], ['Resistencia de devanados. El desbalance no debe exceder 2 %. Desbalance obtenido 5.6 %', 'resistencia', 5.6]]) assert.equal(suelto(t)[k], v, t);
+  });
+  test('los miles de MΩ se leen enteros y no tapan la lectura baja', () => {
+    for (const [t, v] of [['12000 MΩ', 12], ['12.000 MΩ', 12], ['12,000 MΩ', 12], ['9500 MΩ', 9.5], ['12000 MΩ BT-Tierra 350 MΩ', 0.35], ['12000 MΩ ≥ 5000 MΩ', 12], ['0.350 MΩ', 0.00035]]) assert.equal(suelto('Resistencia de aislamiento AT-Tierra ' + t).aislamiento, v, t);
   });
   test('la prueba nombrada antes en el índice no esconde su medida', () => {
     assert.equal(suelto(FP + 'Resistencia de devanados: se compara el valor máximo y el mínimo de las tres fases en cada posición. Desbalance 6.4 %').resistencia, 6.4);
@@ -196,7 +286,11 @@ describe('lo que se lee sin IA', () => {
     assert.equal(leidoSinConfirmar({ ...inf, editados: ['tand:CH'] }, 'tand'), 0.35);
     assert.equal(calificarPrueba('tand', { ...inf, editados: ['tand:CH', 'tand:CL'] }, {}).estado, VERDE);
     assert.equal(calificarPrueba('tand', { ...inf, tand: [{ code: 'CH', valor_pct: 1.4 }] }, {}).estado, ROJO, 'la duda no tapa un fuera de norma');
+    for (const x of [inf, { ano: 2024, resistencia: [{ devanado: 'AT', delta_max_pct: 1.2, verificar: true }] }]) for (const g of bloquesTendencia([x])) assert.equal(medirBloque(g).mn.consolidado, AMBAR, 'la gráfica de Tendencia: ' + g.titulo);
     assert.equal(analisisTendencia([inf], {}).find((x) => x.key === 'tand').estado, AMBAR);
+    // Lo sano de antes ya no vale si el último trae una lectura sin confirmar.
+    const nuevo = { ano: 2024, sin_confirmar: { resistencia: 6.4 }, pdf: { estado: 'extraido' } };
+    assert.equal(analisisTendencia([{ ano: 2022, resistencia: [{ devanado: 'AT', delta_max_pct: 0.4 }] }, nuevo], {}).find((x) => x.key === 'resistencia').estado, AMBAR);
     for (const k of ['tand', 'excitacion']) assert.equal(calificarPrueba(k, { ...inf, sin_confirmar: {}, pdf: { estado: 'procesado' }, editados: [] }, {}).estado, VERDE, k);
   });
 });

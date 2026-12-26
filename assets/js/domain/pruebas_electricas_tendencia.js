@@ -15,9 +15,10 @@
 // Funciones puras, sin DOM ni Firestore. Testeable con node --test.
 // ══════════════════════════════════════════════════════════════
 
-import { UMBRALES, ESTADOS } from './pruebas_electricas_semaforo.js';
-import { evaluarMultiNorma, metricaPrueba, contextoPrueba, leidoSinConfirmar } from './pruebas_electricas_multinorma.js';
+import { UMBRALES } from './pruebas_electricas_semaforo.js';
+import { evaluarMultiNorma, metricaPrueba, contextoPrueba, leidoSinConfirmar, conDuda } from './pruebas_electricas_multinorma.js';
 import { ordenarInformes, etiquetaFecha, configInforme } from './pruebas_electricas_bloques.js';
+import { tensionesKv } from './pruebas_electricas_rotulos.js';
 import { recomendarPrueba, accionPrueba } from './pruebas_electricas_recomendaciones.js';
 
 /* Escalar representativo de una prueba en UN informe: el MISMO del scorecard. */
@@ -73,13 +74,16 @@ const valoresReactancia = (inf) => (inf && inf.medido && inf.medido.reactancia &
  * Con `todos` entra también la reactancia medida sin placa ni tres fases: no tiene número
  * que graficar (y = null), pero sí se compara con el ensayo anterior. */
 function serieDe(m, docs, base, todos = false) {
-  const conValor = (inf) => todos && m.key === 'reactancia' && Object.keys(valoresReactancia(inf)).length > 0;
+  const conValor = (inf) => todos && ((m.key === 'reactancia' && Object.keys(valoresReactancia(inf)).length > 0)
+    || evaluarMultiNorma(m.key, null, contextoPrueba(m.key, inf, base)).consolidado.nivel >= 0);
   const conDato = docs.filter((inf) => escalar(m.key, inf, base) != null || conValor(inf));
   if (!conDato.length) return null;
   const x = rotulosX(conDato);
   const vigente = conDato[conDato.length - 1];
+  // Un informe más nuevo trae esta prueba leída sin IA y sin confirmar: el verde de antes ya no vale.
+  const pendiente = docs.slice(docs.indexOf(vigente) + 1).find((inf) => leidoSinConfirmar(inf, m.key) != null) || vigente;
   return {
-    conDato, vigente, ctx: contextoPrueba(m.key, vigente, base),
+    conDato, vigente, pendiente, ctx: contextoPrueba(m.key, vigente, base),
     puntos: conDato.map((inf, i) => { const y = escalar(m.key, inf, base); return { x: x[i], y: y == null ? null : +y.toFixed(4) }; })
   };
 }
@@ -87,13 +91,21 @@ function serieDe(m, docs, base, todos = false) {
 /* Reactancia: IEEE §7.2.12.5 (p. 44) compara el valor MEDIDO con el del ensayo anterior,
  * en la misma toma. Restar dos desviaciones contra la placa no es eso. Devuelve el mayor
  * cambio (%, con su signo) entre las tomas y fases que traen los dos informes, o null. */
-function cambioReactancia(antes, ahora) {
-  const c = Object.entries(cambiosReactancia(antes, ahora)).map(([k, d]) => ({ d, fase: k.split('|')[3] || null }));
+function cambioReactancia(docs, i) {
+  const c = Object.entries(cambiosReactancia(docs, i)).map(([k, o]) => ({ ...o, fase: k.split('|')[3] || null }));
   return c.length ? c.reduce((p, q) => (Math.abs(q.d) > Math.abs(p.d) ? q : p)) : null;
 }
-function cambiosReactancia(antes, ahora) {
-  const a = valoresReactancia(antes), b = valoresReactancia(ahora);
-  return Object.fromEntries(Object.keys(b).filter((k) => a[k]).map((k) => [k, +((b[k] / a[k] - 1) * 100).toFixed(2)]));
+// La impedancia en % depende de la conexión: el móvil a 110 kV no se compara con él mismo a 66.
+const kvDe = (inf) => tensionesKv(inf && inf.identidad && inf.identidad.tensiones)[0];
+const mismaConexion = (a, b) => { const p = kvDe(a), q = kvDe(b); return p == null || q == null || Math.abs(p - q) <= 0.05 * Math.max(p, q); };
+/** Cada medida del informe `i` contra el ÚLTIMO anterior que la trae en la misma conexión: {clave: {d, desde}}. */
+function cambiosReactancia(docs, i) {
+  const b = valoresReactancia(docs[i]), out = {};
+  for (const k of Object.keys(b)) {
+    const desde = docs.slice(0, i).findLastIndex((o) => valoresReactancia(o)[k] && mismaConexion(o, docs[i]));
+    if (desde >= 0) out[k] = { d: +((b[k] / valoresReactancia(docs[desde])[k] - 1) * 100).toFixed(2), desde };
+  }
+  return out;
 }
 
 /**
@@ -105,7 +117,7 @@ export function anotarCambios(informes) {
   const con = ordenarInformes(informes).filter((inf) => Object.keys(valoresReactancia(inf)).length > 0);
   con.forEach((inf, i) => {
     const { cambios: _viejos, ...resto } = inf.medido.reactancia;
-    const cambios = i ? cambiosReactancia(con[i - 1], inf) : {};
+    const cambios = Object.fromEntries(Object.entries(cambiosReactancia(con, i)).map(([k, o]) => [k, o.d]));
     inf.medido = { ...inf.medido, reactancia: { ...resto, ...(Object.keys(cambios).length ? { cambios } : {}) } };
   });
 }
@@ -134,7 +146,7 @@ export function bloquesTendencia(informes, base = {}) {
       series: [{ nombre: m.titulo, puntos }],
       // Qué se califica en esta gráfica: el informe VIGENTE, con su contexto (la
       // placa del buje, la forma del patrón…), no el peor de la historia.
-      evaluado: { inf: vigente, familia: m.key, valor: ultimo.y, rotulo: String(ultimo.x) }
+      evaluado: { inf: vigente, pendiente: s.pendiente, familia: m.key, valor: ultimo.y, rotulo: String(ultimo.x) }
     };
   });
 }
@@ -187,18 +199,19 @@ export function analisisTendencia(informes, ctx = {}) {
     const { conDato, puntos, ctx: ctxVigente } = s;
     // Cambios AÑO A AÑO (todo el historial, no solo el último) + PROYECCIÓN de la
     // tendencia (ajuste lineal → años hasta cruzar el límite al ritmo actual).
-    const reactancia = m.key === 'reactancia' ? conDato.map((inf, i) => (i ? cambioReactancia(conDato[i - 1], inf) : null)) : null;
+    const reactancia = m.key === 'reactancia' ? conDato.map((_, i) => cambioReactancia(conDato, i)) : null;
     const medidos = reactancia && reactancia.map((c) => (c ? c.d : null));
-    const cambios = medidos ? cambiosMedidos(puntos, medidos) : cambiosAnoAno(puntos, m.invertir === true);
+    const conY = puntos.filter((p) => p.y != null);
+    const cambios = medidos ? cambiosMedidos(puntos, reactancia) : cambiosAnoAno(conY, m.invertir === true);
     const vigente = puntos[puntos.length - 1].y;
-    const previo = puntos.length > 1 ? puntos[puntos.length - 2].y : null;
+    const previo = vigente != null && conY.length > 1 ? conY[conY.length - 2].y : null;
     const mn = evaluarMultiNorma(m.key, vigente, ctxVigente);
     // Igual que en la tarjeta: lo que se leyó sin IA y nadie confirmó no sale en verde.
-    const porConfirmar = leidoSinConfirmar(s.vigente, m.key) != null;
-    const estado = !mn ? null : porConfirmar && mn.consolidado === ESTADOS.VERDE ? ESTADOS.AMBAR : mn.consolidado;
+    const porConfirmar = leidoSinConfirmar(s.pendiente, m.key) != null;
+    const estado = mn ? conDuda(m.key, s.pendiente, mn.consolidado) : null;
     const { limite, guia } = limitesDe(m, ctxVigente);
     // La recta se ajusta contra el AÑO, no contra el rótulo (que puede ser una fecha).
-    const porAno = puntos.map((p, i) => ({ x: ejeX(conDato[i]), y: p.y }));
+    const porAno = puntos.map((p, i) => ({ x: ejeX(conDato[i]), y: p.y })).filter((p) => p.y != null);
     const proyeccion = medidos ? proyeccionReactancia(reactancia[reactancia.length - 1], conDato.length)
       : proyectarTendencia(porAno, limite, m.invertir === true, { estado, guia });
     const { sinCalculada } = ctxVigente;
@@ -232,9 +245,9 @@ export function analisisTendencia(informes, ctx = {}) {
 // Cambios de la reactancia medida entre informes seguidos (los que se pueden comparar).
 // Un cambio, para arriba o para abajo, es posible movimiento: nunca una mejora.
 function cambiosMedidos(puntos, medidos) {
-  return medidos.map((d, i) => (d == null ? null : {
-    de: puntos[i - 1].x, a: puntos[i].x, delta: d, deltaRel: d,
-    dir: Math.abs(d) <= UMBRALES.reactancia.sinCambio ? 'estable' : 'empeora'
+  return medidos.map((c, i) => (c == null ? null : {
+    de: puntos[c.desde].x, a: puntos[i].x, delta: c.d, deltaRel: c.d,
+    dir: Math.abs(c.d) <= UMBRALES.reactancia.sinCambio ? 'estable' : 'empeora'
   })).filter(Boolean);
 }
 function proyeccionReactancia(cambio, n) {
@@ -242,7 +255,7 @@ function proyeccionReactancia(cambio, n) {
   const d = cambio && cambio.d;
   const fase = cambio && cambio.fase ? ` (fase ${cambio.fase.toUpperCase()})` : '';
   const texto = n < 2 ? 'Un solo informe: aún no hay tendencia (solo una foto).'
-    : d == null ? 'No se puede comparar con el ensayo anterior: los dos informes no traen la misma toma y conexión.'
+    : d == null ? 'No se puede comparar con el ensayo anterior: ninguno anterior trae la misma toma y conexión.'
       : `Mayor cambio frente al ensayo anterior: ${d > 0 ? '+' : ''}${d}%${fase}. ` + (Math.abs(d) <= sinCambio ? 'No es significativo (IEEE C57.152, p. 44: hasta 2%).'
         : Math.abs(d) > limite ? 'IEEE C57.152 (p. 44) lo considera significativo: posible movimiento del devanado; confirmar con SFRA y con el mismo montaje.'
           : 'Está entre 2% y 3% (IEEE C57.152, p. 44); en la práctica conviene repetir la medición para confirmarlo.');

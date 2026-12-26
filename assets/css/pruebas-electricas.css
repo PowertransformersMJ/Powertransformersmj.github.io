@@ -540,6 +540,8 @@
 .pe-overlay .ed-row{display:grid;align-items:center;gap:8px;margin-bottom:8px;}
 .pe-overlay .ed-row-res{grid-template-columns:48px 1fr auto auto;}
 @media (max-width:520px){.pe-overlay .ed-row-res{grid-template-columns:48px 1fr 1fr;}.pe-overlay .ed-row-res .inp{grid-column:2 / -1;}.pe-overlay .ed-row-res .inp + .ed-flag{grid-column:2;}}
+.pe-overlay .ed-row-larga .ed-dev{grid-column:1 / -1;text-align:left;}
+.pe-overlay .ed-row-larga .inp{grid-column-start:2;}
 .pe-overlay .ed-dev{font-family:'IBM Plex Mono',ui-monospace,Menlo,monospace;font-weight:700;font-size:.82rem;color:#16365c;text-align:center;}
 .pe-overlay .ed-flag{display:flex;align-items:center;gap:5px;font-family:'IBM Plex Mono',ui-monospace,Menlo,monospace;font-size:.7rem;color:#5b6876;white-space:nowrap;cursor:pointer;}
 .pe-overlay .ed-flag input{accent-color:#0f8a99;cursor:pointer;}

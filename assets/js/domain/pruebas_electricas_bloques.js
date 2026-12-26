@@ -23,8 +23,8 @@
 
 import { ES_NO_ELECTRICA, familiaPrueba, llano, faseDe } from './pruebas_electricas_rotulos.js';
 import { claveDesviacion, desbalancePorToma } from './pruebas_electricas_fases.js';
-import { metricaPrueba, contextoPrueba } from './pruebas_electricas_multinorma.js';
-import { UMBRALES } from './pruebas_electricas_semaforo.js';
+import { metricaPrueba, contextoPrueba, evaluarMultiNorma } from './pruebas_electricas_multinorma.js';
+import { ESTADOS } from './pruebas_electricas_semaforo.js';
 
 // Se movieron a su propio módulo (99 §285); se exportan también desde aquí porque el
 // resto del tablero los importa de «bloques».
@@ -345,10 +345,10 @@ export function ordenInforme(repLabel, ano) {
 // Pruebas a las que alguna norma les pone número: un informe que solo trae SFRA o DRM no
 // dice si la unidad está «dentro» o «fuera».
 const CON_NUMERO = ['tand', 'bushing', 'excitacion', 'relacion', 'resistencia', 'aislamiento', 'nucleo', 'reactancia', 'collar'];
-// Una reactancia sin placa no tiene número, pero si cambió más de lo que admite IEEE frente
-// al ensayo anterior, ese informe sí dice cómo está la unidad.
-const seMovio = (k, inf) => k === 'reactancia' && contextoPrueba(k, inf).cambioPct > UMBRALES.reactancia.limite;
-const calificables = (inf) => CON_NUMERO.filter((k) => metricaPrueba(k, inf) != null || ((inf && inf.sin_confirmar) || {})[k] != null || seMovio(k, inf)).length;
+// Sin número propio (reactancia sin placa, solo el índice de polarización, solo la C1 del
+// buje), el informe sí dice cómo está la unidad si alguna norma ya manda vigilar o más.
+const yaAvisa = (k, inf) => evaluarMultiNorma(k, null, contextoPrueba(k, inf)).consolidado.nivel >= ESTADOS.AMBAR.nivel;
+const calificables = (inf) => CON_NUMERO.filter((k) => metricaPrueba(k, inf) != null || ((inf && inf.sin_confirmar) || {})[k] != null || yaAvisa(k, inf)).length;
 
 /**
  * Los informes del más viejo al más nuevo, por FECHA y no solo por año. A igual fecha,

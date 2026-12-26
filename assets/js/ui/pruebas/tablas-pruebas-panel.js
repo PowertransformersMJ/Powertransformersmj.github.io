@@ -21,7 +21,7 @@
 import {
   familiaMA, derivarTablaTAP, quitarColumnasVeredicto, etiquetaFecha, ordenInforme
 } from '../../domain/pruebas_electricas_bloques.js';
-import { medirBloque, medirBloques, seriesFp, esA20, soloAislamiento, soloCollar } from '../../domain/pruebas_electricas_medicion.js';
+import { medirBloque, medirBloques, seriesFp, esA20, soloAislamiento, soloCollar, conAno } from '../../domain/pruebas_electricas_medicion.js';
 import { ESTADOS, UMBRALES } from '../../domain/pruebas_electricas_semaforo.js';
 import { evaluarMultiNorma, segmentarPorCuerpo } from '../../domain/pruebas_electricas_multinorma.js';
 import { accionPrueba } from '../../domain/pruebas_electricas_recomendaciones.js';
@@ -342,8 +342,8 @@ export function gruposDe(familia, informes) {
   const grupos = new Map();
   informes.forEach((inf) => {
     // Lo que otro bloque del mismo informe aporta (el IP aparte, la placa del buje).
-    const { bushing, ip_min, medido } = medirBloques(inf.bloques);
-    const informe = { bushing, ip_min, a20: (medido.tand && medido.tand.a20) || [], ...(inf.kvs ? { kvs: inf.kvs } : {}), ...(inf.equipoNuevo ? { equipoNuevo: true } : {}) };
+    const { bushing, ip_min, medido } = medirBloques(conAno(inf.bloques, inf.ano));
+    const informe = { bushing, ip_min, a20: (medido.tand && medido.tand.a20) || [], ...(inf.kvs ? { kvs: inf.kvs } : {}), ...(inf.equipoNuevo ? { equipoNuevo: true } : {}), ...(inf.ano != null ? { ano: inf.ano } : {}) };
     (inf.bloques || []).forEach((b) => {
       const fam = familiaMA(b);
       if (!fam || fam.key !== familia) return;

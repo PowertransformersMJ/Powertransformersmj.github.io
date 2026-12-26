@@ -798,9 +798,9 @@ describe('F4 · la corrección manda en su fila y no tapa las demás', () => {
     const ia = [bloque('tand', '%', [serie('10 kV', { CH: 1.35 })])];
     assert.equal(tarjeta('tand', ia, viejo).estado, ROJO);
     const editados = pruebasEditadas(viejo, m, m, { confirmar: true });
-    // Lo que quedó en blanco también es una respuesta: ninguna prueba vuelve a salir del PDF.
-    assert.deepEqual(editados, ['tand', 'excitacion', 'collar', 'relacion', 'resistencia', 'aislamiento']);
-    assert.deepEqual(pruebasEditadas({ ...viejo, medido: { tand: { valor: 1.35 } } }, m, m, { confirmar: true }), ['tand']);
+    assert.deepEqual(editados, ['tand']);
+    // Lo que quedó en blanco también es una respuesta, si se sabe que el PDF lo traía.
+    assert.deepEqual(pruebasEditadas({ ...viejo, medido: { tand: { valor: 1.35 }, resistencia: { porDevanado: { AT: 7 } } } }, m, m, { confirmar: true }), ['tand', 'resistencia']);
     assert.equal(tarjeta('tand', ia, { ...viejo, editados }).estado, VERDE);
   });
 });

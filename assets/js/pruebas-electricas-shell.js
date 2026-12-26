@@ -38,7 +38,7 @@ import {
   cargarPdfJs, PDFJS_CMAP_URL, PDFJS_FONTS_URL, PDFJS_OPCIONES_SEGURAS
 } from './pdfjs-loader.js';
 import { conCriterios } from './domain/pruebas_electricas_criterios.js';
-import { evaluarMultiNorma, segmentarPorCuerpo, CUERPOS, ORDEN_CUERPOS, esEquipoNuevo, pruebasEditadas, pruebaCorregida, filasCorregidas, corregidoSinMarca, metricaPrueba, leidoSinConfirmar } from './domain/pruebas_electricas_multinorma.js';
+import { evaluarMultiNorma, segmentarPorCuerpo, CUERPOS, ORDEN_CUERPOS, esEquipoNuevo, pruebasEditadas, pruebaCorregida, filasCorregidas, corregidoSinMarca, metricaPrueba, leidoSinConfirmar, deltaResistencia } from './domain/pruebas_electricas_multinorma.js';
 import {
   derivarBushing, bloquesMultiAno, ordenInforme, ordenarInformes, informeVigente, configInforme,
   etiquetaFecha, familiaMA, excluidaDelOverlay
@@ -1088,6 +1088,8 @@ async function montarBloques(unidadId, informes) {
   if (act !== unidadId) return;
   completarDeBloques(reales);
   pintarVeredictos();
+  // El editor pudo abrirse antes de que llegaran: ahora ya se sabe qué dejaría de contar.
+  if ($('ed_cargando') && $('ov').classList.contains('on') && state.bloquesCache.has(ED.informeId)) { cosecharEditor(); renderEditor(); }
   const admin = esAdmin();
   const ordenados = ordenarInformes(reales).reverse(); // el más reciente primero
   // Informes mostrables (con diagnóstico; admin ve también los sin gráficas, para
@@ -1105,7 +1107,7 @@ async function montarBloques(unidadId, informes) {
   } else {
     // Etiquetas con desambiguación estrella/delta del mismo día (ADR-028).
     const etq = etiquetasInformes(mostrables);
-    let selId = informeVigente(mostrables).id; // el vigente por defecto
+    let selId = informeVigente([...mostrables].reverse()).id; // el vigente por defecto
     const selBar = document.createElement('div');
     selBar.className = 'pe-fase-chips';
     selBar.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:0 0 12px';
@@ -1182,7 +1184,7 @@ async function montarBloques(unidadId, informes) {
   // multi-año (columnas por año = evolución, Etapa 3) ya renderizada en
   // renderInformesUI; no se sobreescribe.
   // El mismo informe vigente del KPI y de la tendencia, aunque se haya digitado a mano.
-  const vigente = informeVigente(ordenados);
+  const vigente = informeVigente([...ordenados].reverse());
   if (vigente) {
     // Scorecard del informe VIGENTE SIEMPRE arriba (aunque haya varios informes):
     // discrimina cada prueba — incluido el FP de bujes (C1) aparte del FP del
@@ -1250,6 +1252,14 @@ const FAMILIAS_SCORE = [
 // prueba entera, «dato». Vacío si nadie la tocó.
 const loCorregido = (inf, key) => { const f = filasCorregidas(inf, key); return !f.length ? '' : f.includes('') ? 'dato' : f.join(', '); };
 
+// Lo corregido a mano manda, pero no calla lo que se leyó del PDF: si daba un resultado
+// peor, se dice al lado. Así una corrección no esconde la falla de otra fila.
+function peorEnPdf(inf, key, bloques, opts, estado) {
+  if (!bloques.length) return '';
+  const r = calificarPrueba(key, completarInforme({ ...inf, editados: [], sin_confirmar: {}, pdf: null }, bloques, opts.kvs), opts);
+  return r.estado.nivel > Math.max(estado.nivel, ESTADOS.VERDE.nivel) ? ` (del PDF se leyó ${r.texto}: ${r.estado.etiqueta})` : '';
+}
+
 const AVISO_SIN_MARCA = 'Este informe se corrigió a mano antes de que el tablero guardara qué prueba se tocó: entre el valor guardado y el que se leyó del PDF cuenta el peor. Para que cuenten los tuyos, abre «Editar datos» y marca «Estos valores son los correctos».';
 
 // Pruebas que se comparan, sin número que las apruebe ni en NETA ni en IEEE.
@@ -1264,23 +1274,25 @@ function renderScorecard(cont, data, inf) {
   // de bujes (C1) separado del FP del transformador. Una prueba sin dato medido
   // NO se oculta ni se fusiona: se marca "No realizada" (su ausencia es señal,
   // independiente de si se hizo o no ese año). (Decisión del director; no tocar.)
-  const nota = (key, texto = '') => {
+  const nota = (key, texto = '', estado = ESTADOS.NEUTRAL) => {
     const c = loCorregido(inf, key);
     // El lector local (sin IA) leyó algo que nadie ha confirmado y el texto no lo dice ya.
     const duda = leidoSinConfirmar(inf, key) != null && !texto.includes('sin IA');
-    return (c ? ` · ${c} corregido a mano` : '') + (duda ? ' · leído sin IA, verifícalo' : '');
+    return (c ? ` · ${c} corregido a mano${peorEnPdf(inf, key, bloques, opts, estado)}` : '') + (duda ? ' · leído sin IA, verifícalo' : '');
   };
   const filas = FAMILIAS_SCORE.map((fam) => {
     const r = calificarPrueba(fam.key, inf, opts);
     const fila = { ...fam, cuerpos: r.cuerpos };
-    if (r.estado.nivel >= 0) return { ...fila, estado: r.estado, texto: r.texto, nota: nota(fam.key, r.texto), medida: true };
+    if (r.estado.nivel >= 0) return { ...fila, estado: r.estado, texto: r.texto, nota: nota(fam.key, r.texto, r.estado), medida: true };
     // Sin veredicto de norma: se distingue «se hizo, y se compara» de «no se hizo».
     if (r.estado === ESTADOS.COMPARATIVO || presentes.has(fam.key)) {
       const dato = r.estado === ESTADOS.COMPARATIVO ? `${r.texto} · ` : '';
       const cierre = COMPARA_CON[fam.key] || 'el informe no trae el dato que la norma califica';
       return { ...fila, estado: ESTADOS.COMPARATIVO, texto: `Realizada · ${dato}${cierre}`, nota: nota(fam.key) };
     }
-    return { ...fila, estado: ESTADOS.NEUTRAL, texto: 'No realizada' };
+    // Sin IA el lector no lo encuentra todo: que no lo leyera no prueba que no se hizo.
+    const sinIA = ['extraido', 'pendiente_extraccion'].includes(inf && inf.pdf && inf.pdf.estado);
+    return { ...fila, estado: ESTADOS.NEUTRAL, texto: sinIA ? 'No realizada, o no se pudo leer del PDF: compruébalo' : 'No realizada' };
   });
   const cap = inf
     ? `Informe ${inf.ano || 's/a'} · cada valor medido se compara por separado con NETA e IEEE; el resultado es el más estricto. No depende de la calificación del laboratorio. Las pruebas no realizadas se listan igual.`
@@ -2231,7 +2243,7 @@ function nparse(v) {
 // devanado, dos tensiones de la misma sección): la PEOR. Corregirla cambia solo esa.
 const peorFila = (filas, valor) => filas.reduce((p, x) => (p && (valor(p) ?? -Infinity) >= (valor(x) ?? -Infinity) ? p : x), null);
 const filaTand = (inf, c) => peorFila((inf.tand || []).filter((t) => t && t.code === c), (t) => t.valor_pct);
-const filaRes = (inf, dev) => peorFila((inf.resistencia || []).filter((x) => x && devanadoDe(x.devanado) === dev), (x) => x.delta_max_pct);
+const filaRes = (inf, dev) => peorFila((inf.resistencia || []).filter((x) => x && devanadoDe(x.devanado) === dev), (x) => (x.no_medido ? null : deltaResistencia(x)));
 // Las guardadas que no caben en las casillas fijas («MT y BT», «CH+CHL») también se
 // enseñan: si no, seguirían contando sin que nadie pudiera corregirlas ni quitarlas.
 const resSueltas = (inf) => (inf.resistencia || []).filter((x) => x && !DEVANADOS_RES.includes(devanadoDe(x.devanado)));
@@ -2241,10 +2253,12 @@ const seccionesTand = (inf) => [...new Set([...CONFIGS_TAND, ...(inf.tand || [])
 function modeloDesdeInforme(inf) {
   const tand = {};
   seccionesTand(inf).forEach((c) => { tand[c] = nstr((filaTand(inf, c) || {}).valor_pct); });
-  const casillaRes = (devanado, r) => ({
-    devanado, delta_max_pct: nstr(r.delta_max_pct), verificar: !!r.verificar, no_medido: !!r.no_medido
-  });
-  const res = [...DEVANADOS_RES.map((dev) => casillaRes(dev, filaRes(inf, dev) || {})),
+  // 5: «verificar» de cualquiera de sus tomas; 3: el número que cuenta, aunque salga de sus fases.
+  const casillaRes = (devanado, r, suyas = [r]) => {
+    const v = r.no_medido ? r.delta_max_pct : deltaResistencia(r);
+    return { devanado, delta_max_pct: v == null ? '' : nstr(+v.toFixed(3)), verificar: suyas.some((x) => x && x.verificar), no_medido: !!r.no_medido };
+  };
+  const res = [...DEVANADOS_RES.map((dev) => casillaRes(dev, filaRes(inf, dev) || {}, (inf.resistencia || []).filter((x) => x && devanadoDe(x.devanado) === dev))),
     ...resSueltas(inf).map((r) => casillaRes(r.devanado || 'sin devanado', r))];
   const rel = (inf.relacion || []).map((r, i) => ({
     i, // de qué fila guardada salió
@@ -2331,7 +2345,7 @@ function cosecharEditor() {
 // El lector local (sin IA) saca un número por prueba y no sabe de qué devanado es: se
 // enseña para que la persona lo escriba en su fila.
 function leidoSinConfirmarHtml(inf) {
-  const v = Object.keys(NOMBRE_PRUEBA).filter((k) => leidoSinConfirmar(inf, k) != null).map((k) => `${NOMBRE_PRUEBA[k]} ${leidoSinConfirmar(inf, k)}${UNIDAD_LEIDO[k]}`);
+  const v = Object.keys(NOMBRE_PRUEBA).filter((k) => leidoSinConfirmar(inf, k) != null).map((k) => `${NOMBRE_PRUEBA[k]} ${+leidoSinConfirmar(inf, k).toFixed(3)}${UNIDAD_LEIDO[k]}`);
   return v.length ? `<p class="pe-aviso-mano">Leído sin IA y sin confirmar: ${esc(v.join(' · '))}. Compáralo con el PDF: si es una medida, déjala escrita en su fila; si no, déjala en blanco. Luego marca la casilla «Ya comparé con el PDF», al final.</p>` : '';
 }
 const NOMBRE_PRUEBA = { tand: 'tan δ', excitacion: 'excitación', collar: 'collar caliente', relacion: 'relación', resistencia: 'resistencia de devanados', aislamiento: 'aislamiento' };
@@ -2343,9 +2357,12 @@ function dejariaDeContarHtml(inf) {
   const d = state.bloquesCache.get(inf.id), m = modeloDesdeInforme(inf);
   if (!d || !d.bloques || !d.bloques.length) return '';
   const con = completarInforme({ ...inf, editados: pruebasEditadas(inf, m, m, { confirmar: true }) }, d.bloques, kvsUnidadActiva());
-  const num = (k, i) => { const v = metricaPrueba(k, i, { kvs: kvsUnidadActiva() }); return v == null ? null : `${+v.toFixed(3)}${UNIDAD_LEIDO[k]}`; };
-  const v = Object.keys(NOMBRE_PRUEBA).map((k) => [NOMBRE_PRUEBA[k], num(k, inf), num(k, con)]).filter(([, a, b]) => a !== b && a != null)
-    .map(([n, a, b]) => `${n} ${a} (${b == null ? 'aquí está en blanco' : `aquí dice ${b}`})`);
+  const opts = opcionesNorma(kvsUnidadActiva());
+  const num = (k, i) => { const v = metricaPrueba(k, i, { kvs: kvsUnidadActiva() }); return v == null ? null : `${+v.toFixed(3)}${UNIDAD_LEIDO[k] || ' MΩ'}`; };
+  const v = Object.entries({ ...NOMBRE_PRUEBA, nucleo: 'aislamiento del núcleo' }).map(([k, n]) => {
+    const a = num(k, inf), b = num(k, con), ra = calificarPrueba(k, inf, opts), mejora = ra.estado.nivel > 0 && ra.estado.nivel > calificarPrueba(k, con, opts).estado.nivel;
+    return mejora || (a !== b && a != null) ? `${n} ${mejora ? ra.texto : a} (${b == null ? 'aquí está en blanco' : `aquí dice ${b}`})` : '';
+  }).filter(Boolean);
   return v.length ? ` <b>Del PDF dejaría de contar:</b> ${esc(v.join(' · '))}.` : '';
 }
 
@@ -2354,6 +2371,7 @@ function renderEditor() {
   const body = $('mBody');
   const title = $('mTitle');
   if (!body || !m) return;
+  const leido = !isReady() || state.bloquesCache.has(ED.inf.id);
   if (title) title.textContent = `Editar datos · ${esc(ED.inf.ano || ED.inf.id)}`;
 
   const tandInputs = Object.keys(m.tand).map((c) =>
@@ -2363,7 +2381,7 @@ function renderEditor() {
   ).join('');
 
   const resRows = m.resistencia.map((r, i) =>
-    `<div class="ed-row ed-row-res">` +
+    `<div class="ed-row ed-row-res${String(r.devanado).length > 8 ? ' ed-row-larga' : ''}">` +
     `<span class="ed-dev">${esc(r.devanado)}</span>` +
     `<input class="inp" id="ed_res_d_${i}" type="text" inputmode="decimal" ` +
     `value="${esc(r.delta_max_pct)}" placeholder="desbalance %">` +
@@ -2438,7 +2456,9 @@ function renderEditor() {
       ? `<label class="chk" style="margin-top:12px"><input type="checkbox" id="ed_revisado" ${m.revisado ? 'checked' : ''}>` +
         `<span><b>Ya comparé con el PDF lo que se leyó sin IA.</b> Los valores de este formulario son los correctos; lo que no está en su fila no es una medida.</span></label>`
       : '') +
-    (corregidoSinMarca(ED.inf)
+    (corregidoSinMarca(ED.inf) && !leido
+      ? `<p class="muted small" id="ed_cargando" style="margin-top:12px">Cargando lo que se leyó del PDF: en un momento podrás confirmar estos valores.</p>`
+      : corregidoSinMarca(ED.inf)
       ? `<label class="chk" style="margin-top:12px"><input type="checkbox" id="ed_confirmar" ${m.confirmar ? 'checked' : ''}>` +
         `<span><b>Estos valores son los correctos.</b> Que cuenten en vez de lo que se leyó del PDF.${dejariaDeContarHtml(ED.inf)}</span></label>`
       : '') +
@@ -2538,7 +2558,8 @@ async function saveEditor() {
   const resistencia = m.resistencia.flatMap((r, i) => {
       const p = antes.resistencia[i], suelta = sueltas[i - DEVANADOS_RES.length];
       const suyas = suelta ? [suelta] : (inf.resistencia || []).filter((x) => x && devanadoDe(x.devanado) === r.devanado);
-      const vista = suelta || filaRes(inf, r.devanado), otras = suyas.filter((x) => x !== vista);
+      const vista = suelta || filaRes(inf, r.devanado);
+      const otras = r.no_medido ? [] : suyas.filter((x) => x !== vista).map((x) => (p.verificar && !r.verificar ? { ...x, verificar: false, calif: '', fases: (x.fases || []).map((f) => ({ ...f, verificar: false })) } : x));
       if (igual(r, p)) return suyas;
       // Marcar «verificar» no cambia la medida: se conserva con su marca nueva.
       if (suyas.length && r.delta_max_pct === p.delta_max_pct && r.no_medido === p.no_medido) {
@@ -2564,7 +2585,7 @@ async function saveEditor() {
   // escribe ESE número en una fila. Medir la baja no dice nada de lo que se leyó de la alta.
   const escrito = { relacion: m.relacion.map((r) => r.desviacion_pct), resistencia: m.resistencia.map((r) => r.delta_max_pct), aislamiento: m.aislamiento.map((a) => a.gohm) };
   const sinConfirmar = m.revisado ? {} : Object.fromEntries(Object.entries(inf.sin_confirmar || {})
-    .filter(([k, v]) => !(k === 'collar' ? pruebaCorregida({ editados }, k) : (escrito[k] || []).some((x) => nparse(x) === v))));
+    .filter(([k, v]) => !(k === 'collar' ? pruebaCorregida({ editados }, k) : (escrito[k] || []).some((x) => { const n = nparse(x); return n != null && (k === 'relacion' ? Math.abs(n) === Math.abs(v) : n === v); }))));
   const entrada = {
     unidadId: ED.unidadId,
     serie: inf.serie || ED.unidadId,

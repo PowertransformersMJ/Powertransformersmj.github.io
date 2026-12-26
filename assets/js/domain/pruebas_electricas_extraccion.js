@@ -80,16 +80,22 @@ function esTokenNumerico(tok) {
 // rematado por "%". Exigir el "%" evita capturar tensiones ("10 kV") o
 // fechas ("10/09/2023") como si fueran factor de potencia (regla de
 // confiabilidad: mejor vacío que un color equivocado).
+// Cualquier sección nombrada de cualquier forma («CL», «BT-Tierra», «AT-BT»…).
+const RE_SECCION = new RegExp(`(?:^|[^a-z0-9])(?:c[hlt]{1,2}|${Object.values(ALIAS_TAND).flat().map(escapeRe).join('|')})(?![a-z0-9])`);
+// Entre el límite y la medida de la MISMA fila no hay más que signos («(aceptable 0.5 %) 0.82 %»).
+const RE_SEGUIDO = /^[\s):.,;|\/-]*(?:(?:valor )?(?:medid|obtenid)[oa]\s*[:=]?\s*)?$/;
 function tandDeCodigo(texto, alias) {
   for (const a of alias) {
     const tok = escapeRe(a);
     const re = new RegExp(`(?:^|[^a-z0-9+])${tok}(?![a-z0-9+])([^\\d\\n]{0,24}?)${NUM}\\s*%`, 'gi');
     for (const m of texto.matchAll(re)) {
       let valor = m[2];
-      if (esLimite(m[1])) { // «CH (<= 0.5 %) 0.82 %»: el limite no es la medida
+      const seguro = RE_LIMITE_SEGURO.test(pegado(m[1])); // «CH (<= 0.5 %) 0.82 %»: el limite no es la medida
+      if (seguro || RE_DUDOSO.test(pegado(m[1]))) {
         const n = texto.slice(m.index + m[0].length).match(new RegExp(`^([^\\d\\n]{0,24}?)${NUM}\\s*%`, 'i'));
-        if (!n || esLimite(n[1]) || /(?:^|[^a-z])c[hlt]{1,2}(?![a-z])/.test(n[1])) continue;
-        valor = n[2];
+        const suya = n && !esLimite(n[1]) && !RE_SECCION.test(n[1]) && (seguro || RE_SEGUIDO.test(n[1]));
+        if (suya) valor = n[2];
+        else if (seguro) continue; // «CL: No aceptable (1.35 %)»: sin otro numero, ese es la medida
       }
       const v = parseNum(valor);
       if (v != null && v >= 0 && v <= 10) return { valor_pct: v, alias: a };
@@ -252,12 +258,16 @@ function extraerTand(texto) {
 // Busca `etiqueta … número unidad?` y valida el rango. Devuelve el
 // número o null. `unidad` es un patrón opcional que debe seguir. El límite de la norma
 // («desviación máxima permitida 0.5 %») no es la medida: se salta y se mira el siguiente.
-const RE_LIMITE = /permi[ts]|permisib|admisib|acepta|toleran|limite|segun|\bnorma\b|criterio|[<>≤≥±]|\+\s*\/\s*-/;
+const RE_LIMITE_SEGURO = /permi[ts]|permisib|admisib|toleran|limite|\blim\b|criterio|no (?:debe|puede) (?:exceder|superar|pasar)|no mayor|(?:menor|inferior)(?:es)? (?:a|al|que|de)\b|\bnormativ[oa]s?\b|[<>≤≥±]|\+\s*\/\s*-/;
+// Tambien pueden ser el veredicto o la cita de la propia medida: «Aceptable (0.32 %)», «segun IEEE: 1.35 %».
+const RE_DUDOSO = /acepta|segun|\bnormas?\b|\bmax(?:im[oa])?\b/;
+const RE_VEREDICTO = /\b(?:supera|excede|sobrepasa|cumple|dentro|fuera)\b(?: con)?(?: del?)?(?: el| la| los)? (?:limite|norma|criterio|tolerancia)s?\b/g;
 // Solo cuenta lo que va pegado al número: en «… según IEEE. Medido 0.08», 0.08 es la medida.
-const pegado = (previo) => previo.split(/[.;]\s|medid[oa]s?|obtenid[oa]s?|measured/).pop();
-const esLimite = (previo) => RE_LIMITE.test(pegado(previo));
+const pegado = (previo) => previo.replace(RE_VEREDICTO, ' ').split(/(?<!\b(?:max|lim))[.;]\s|medid[oa]s?|obtenid[oa]s?|measured/).pop();
+const esLimite = (previo) => RE_LIMITE_SEGURO.test(pegado(previo)) || /acepta|segun|\bnormas?\b/.test(pegado(previo));
 // En una tabla, el limite o el veredicto de la fila ANTERIOR no califica este numero.
 const suFila = (previo) => previo.split(/\d|\b(?:at|mt|bt)\b/).pop();
+const RE_TOMA = /\b(?:toma|tap|posicion|pos)\.?\s*$/;
 function tras(texto, etiquetas, { min, max } = {}) {
   for (const et of etiquetas) {
     for (const m of texto.matchAll(new RegExp(`(${et})([^\\d\\n]{0,40}?)${NUM}`, 'gi'))) {
@@ -265,12 +275,14 @@ function tras(texto, etiquetas, { min, max } = {}) {
       for (let i = 0; i < 8; i += 1) {
         const conPct = /^\s*%/.test(texto.slice(fin, fin + 4));
         const limite = esLimite(previo);
-        if (!limite && (!pct || conPct)) {
+        const suyo = /(?:desviacion|desbalance|desequilibrio|error)(?:\s+(?:maxim|medid|obtenid|calculad|encontrad)[oa])*\s*[:=]?\s*$/.test(previo);
+        if (!limite && !RE_TOMA.test(previo) && (!pct || conPct || suyo)) {
           const v = parseNum(tok);
           if (v != null && (min == null || v >= min) && (max == null || v <= max)) return { valor: v, etiqueta: et };
           break;
         }
-        if (limite && conPct) pct = true; // tras un limite en %, la medida tambien viene en %
+        // Tras un limite en %, la medida tambien viene en %; si el rotulo ya dice «(%)», no hace falta.
+        if (limite && conPct && !/%/.test(m[2])) pct = true;
         const n = texto.slice(fin).match(new RegExp(`^([^\\d\\n]{0,40}?)${NUM}`, 'i'));
         if (!n) break;
         previo = n[1]; tok = n[2]; fin += n[0].length;
@@ -292,10 +304,11 @@ function extraerExcitacion(texto) {
   let fases = null;
 
   // (a) Δ% declarado explícitamente cerca de "excitacion".
-  const reDelta = new RegExp(
-    `(?:corriente de )?excitacion[^%]{0,80}?(?:delta|diferencia|desbalance|variacion|%\\s*dif)([^\\d]{0,20}?)${NUM}\\s*%`, 'i');
-  const md = texto.match(reDelta);
-  if (md && !esLimite(md[1])) { delta = parseNum(md[2]); traza.delta = `${delta}% (declarado)`; }
+  const reDelta = new RegExp(`(?:delta|diferencia|desbalance|variacion|%\\s*dif)([^\\d]{0,24}?)${NUM}\\s*%`, 'gi');
+  const dichos = [...texto.matchAll(/excitacion(?:(?!relacion de|resistencia de|factor de potencia|collar)[\s\S]){0,200}/gi)]
+    .flatMap((t) => [...t[0].matchAll(reDelta)]).filter((d) => !RE_LIMITE_SEGURO.test(pegado(d[1])));
+  const md = dichos.find((d) => !esLimite(d[1])) || dichos[0];
+  if (md) { delta = parseNum(md[2]); traza.delta = `${delta}% (declarado)`; }
 
   // Región de datos: el título "excitación" aparece primero en el
   // índice/portada; la tabla de datos vive en la ÚLTIMA ocurrencia.
@@ -349,7 +362,8 @@ function extraerExcitacion(texto) {
 
   if (fases && fases.length === 3) {
     corriente_ma = Math.max(...fases);
-    if (delta == null) delta = Math.round((deltaExternas({ A: fases[0], C: fases[2] }) ?? 0) * 100) / 100;
+    // «Diferencia maxima 10 %» puede ser el criterio: si las corrientes dan mas, manda lo medido.
+    delta = Math.max(delta ?? 0, Math.round((deltaExternas({ A: fases[0], C: fases[2] }) ?? 0) * 100) / 100);
     traza.delta = `${delta}% (fases ${fases.join('/')} mA · ${traza.fuente || ''})`;
     traza.corriente_ma = `${corriente_ma} mA`;
   }
@@ -389,9 +403,13 @@ function extraerRelacion(texto) {
       const resto = texto.slice(m.index);
       const finObs = resto.search(/observacion|norma aplicable/i);
       const region = resto.slice(0, finObs >= 0 ? Math.min(finObs, 1500) : 1500);
+      let finLimite = -1;
       for (const x of region.matchAll(new RegExp(NUM, 'g'))) {
         const tok = x[1];
-        if (esLimite(suFila(region.slice(Math.max(0, x.index - 24), x.index)))) continue; // «± 0.5 %» es la norma
+        const otroExtremo = finLimite >= 0 && /^\s*%?\s*(?:a|y|\/|hasta)\s*\+?\s*$/.test(region.slice(finLimite, x.index)); // «-0.5 % a +0.5 %»
+        finLimite = -1;
+        if (otroExtremo) continue;
+        if (esLimite(suFila(region.slice(Math.max(0, x.index - 24), x.index)))) { finLimite = x.index + x[0].length; continue; } // «± 0.5 %» es la norma
         if (!/[.,]/.test(tok)) continue;                 // sólo decimales (excluye taps/voltajes enteros)
         const a = Math.abs(parseNum(tok));
         if (a > 0 && a < 1.5) candidatos.push(a);         // desviaciones (excluye relaciones ≥1.5)
@@ -454,9 +472,12 @@ function extraerAislamiento(texto) {
   }
   // (c) Fallback MΩ → GΩ: la menor de las lecturas rotuladas que no sean el limite.
   if (gohm == null) {
-    const vals = [...texto.matchAll(new RegExp(
-      `(?:resistencia de aislamiento|aislamiento|insulation resistance|megger)([^\\d\\n]{0,40}?)${NUM}\\s*m\\s*(?:ohm|ω)`, 'gi'))]
-      .filter((m) => !/minim/.test(pegado(m[1])) && !esLimite(m[1])).map((m) => parseNum(m[2])).filter((v) => v != null && v >= 0);
+    // Miles con punto o coma («12.000 MΩ» son doce mil), y todas las lecturas de la sección, no solo la primera.
+    const MOHM = '([1-9]\\d{0,2}(?:[.,]\\d{3})+|\\d+(?:[.,]\\d+)?)';
+    const vals = [...texto.matchAll(/(?:aislamiento|insulation resistance|megger)(?:(?!relacion de|resistencia de devan|factor de potencia|excitacion|collar)[\s\S]){0,400}/gi)]
+      .flatMap((t) => [...t[0].matchAll(new RegExp(`([^\\d\\n]{0,40}?)${MOHM}\\s*m\\s*(?:ohm|ω)`, 'gi'))])
+      .filter((m) => !/minim/.test(pegado(m[1])) && !esLimite(suFila(m[1])))
+      .map((m) => parseNum(/^[1-9]\d{0,2}(?:[.,]\d{3})+$/.test(m[2]) ? m[2].replace(/[.,]/g, '') : m[2])).filter((v) => v != null && v >= 0);
     if (vals.length) { const mohm = Math.min(...vals); gohm = mohm / 1000; traza.aislamiento = `${gohm} GΩ (de ${mohm} MΩ)`; }
   }
   return { aislamiento: { gohm }, traza };

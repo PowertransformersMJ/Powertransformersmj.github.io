@@ -11,7 +11,7 @@
 // NO se adivina: queda sin dato. Funciones puras, sin DOM ni Firestore. node --test.
 // ══════════════════════════════════════════════════════════════
 
-import { metricaPrueba, contextoPrueba, evaluarMultiNorma, codigoSeccion, claveFila, filasCorregidas, marcaNucleo } from './pruebas_electricas_multinorma.js';
+import { metricaPrueba, contextoPrueba, evaluarMultiNorma, codigoSeccion, claveFila, filasCorregidas, marcaNucleo, conDuda } from './pruebas_electricas_multinorma.js';
 import {
   llano, familiaPrueba, faseDe, devanadoDe, esNucleo, esIP, esDAR, esCapacitancia, factorGohm, minutosDe, tensionesKv
 } from './pruebas_electricas_rotulos.js';
@@ -164,11 +164,22 @@ const esFP = (rotulo) => {
 const RE_CITA = /(?:ieee|ansi|neta|ats|mts|astm|iec|ntc|c57|std)[^()·;,]*/g;
 const deOtroEnsayo = (rotulo, ano) => {
   const t = llano(rotulo);
-  if (esPrevio(rotulo) || /fabrica(?![a-z])|factory|(^|[^a-z])fat([^a-z]|$)/.test(t)) return true;
+  const u = t.replace(/previ[oa]s? a(l| (la|las|los|su))(?![a-z])|(curva|tabla)s? (de correccion )?de fabrica(?![a-z])/g, ' ');
+  if (esPrevio(u) || /fabrica(?![a-z])|factory|(^|[^a-z])fat([^a-z]|$)/.test(u)) return true;
   const anos = (t.replace(RE_CITA, ' ').match(/(?<![\d.,])(?:19|20)\d\d(?![\d.,]*\d)/g) || []).map(Number);
   return num(ano) != null && anos.length > 0 && anos.every((a) => a < num(ano));
 };
 const anoInforme = (b) => num(b && b.informe && b.informe.ano);
+// ¿Todo el bloque es de otro ensayo? Un título de «comparación con fábrica» no lo hace viejo
+// si una de sus series lleva el año del informe, o si la otra serie es la de fábrica.
+const bloqueDeOtroEnsayo = (b) => {
+  const ano = anoInforme(b), a20 = arr(b && b.series).map((s) => String((s && s.nombre) || '')).filter((n) => esA20(n));
+  if (!deOtroEnsayo(b && b.titulo, ano)) return false;
+  const hoy = a20.filter((n) => !deOtroEnsayo(n, ano));
+  return !hoy.length || (hoy.length === a20.length && !hoy.some((n) => ano != null && n.includes(String(ano))));
+};
+/** Los bloques con el año de su informe: sin él no se sabe qué rótulo es de un ensayo anterior. */
+export const conAno = (bloques, ano) => arr(bloques).map((b) => (b && ano != null ? { ...b, informe: { ...b.informe, ano } } : b));
 /** ¿El rótulo es de un factor de potencia ya corregido a 20 °C? */
 export const esA20 = (rotulo) => { const t = llano(rotulo); return /corr(?!ient)|20\s*°?\s*c(?![a-z])/.test(t) && esFP(rotulo); };
 const RE_POR_UNIDAD = /^\(?\s*(p\.?\s?u\.?|por unidad|adimensional)\s*\)?$/;
@@ -186,8 +197,10 @@ export function seriesFp(b, crudas = false) {
   if (esCapacitancia(u) || /[mµ]?[AW]$/.test(u) || RE_POR_UNIDAD.test(llano(u))) return [];
   const lecturas = arr(b && b.series).filter((s) => s && esFP(s.nombre || ''));
   const corregidas = lecturas.filter((s) => esA20(s.nombre));
-  const conCor = (p) => Object.keys((p && p.extra) || {}).some((q) => esA20(q) && num(p.extra[q]) != null);
-  const deHoy = corregidas.filter((s) => !deOtroEnsayo(s.nombre, anoInforme(b)));
+  const ano = anoInforme(b);
+  const corHoy = (p) => Object.keys((p && p.extra) || {}).find((q) => esA20(q) && !deOtroEnsayo(q, ano) && num(p.extra[q]) != null);
+  const conCor = (p) => corHoy(p) != null;
+  const deHoy = corregidas.filter((s) => !deOtroEnsayo(s.nombre, ano));
   const conValor20 = [...deHoy.flatMap((s) => arr(s.puntos).filter((p) => p && num(p.y) != null)), ...lecturas.flatMap((s) => arr(s.puntos).filter(conCor))];
   const ya = new Set([...arr(b && b.informe && b.informe.a20), ...conValor20.map((p) => codigoSeccion(p.x))]);
   const vale = (p) => (conCor(p) && !deHoy.length) || !ya.has(codigoSeccion(p.x));
@@ -198,7 +211,7 @@ export function seriesFp(b, crudas = false) {
     let a20 = false;
     const puntos = arr(s.puntos).map((p) => {
       const ex = (p && p.extra) || {};
-      const k = Object.keys(ex).find((q) => esA20(q) && num(ex[q]) != null);
+      const k = corHoy(p);
       if (k == null || p.sinCorregir) return p;
       a20 = true;
       return { ...p, y: num(ex[k]), a20: true };
@@ -223,7 +236,7 @@ export const fpMaximo = (b) => mayor(seriesFp(b).flatMap((s) => arr(s.puntos).ma
 export function unirTand(bloques, ano = null) {
   const series = [];
   const secciones = (s) => new Set(s.puntos.map((p) => String(p.x)));
-  const delInforme = conA20(arr(bloques).map((b) => (ano == null ? b : { ...b, informe: { ...(b && b.informe), ano } })));
+  const delInforme = conA20(conAno(bloques, ano));
   for (const b of delInforme) for (const s of seriesFp(b)) {
     const todo20 = !!s.a20 && esA20(s.nombre);
     const puntos = arr(s.puntos).filter(Boolean).map((p) => (todo20 ? { ...p, a20: true } : p));
@@ -255,7 +268,7 @@ const seccionesA20 = (b) => seriesFp(b).filter((s) => s.a20 && !deOtroEnsayo(s.n
 // las que ya decía `informe.a20`, si llega un bloque suelto).
 // El bloque de fábrica o de otro año no corrige al de hoy (si solo hay de esos, sí cuentan).
 function conA20(bloques) {
-  const todos = arr(bloques), hoy = todos.filter((b) => !deOtroEnsayo(b && b.titulo, anoInforme(b)));
+  const todos = arr(bloques), hoy = todos.filter((b) => !bloqueDeOtroEnsayo(b));
   const a20 = [...new Set((hoy.length ? hoy : todos).flatMap((b) => [...arr(b && b.informe && b.informe.a20), ...seccionesA20(b)]))];
   return todos.map((b) => ({ ...b, informe: { ...(b && b.informe), a20 } }));
 }
@@ -498,7 +511,7 @@ function sinCorregidos(bloques, inf, kvs) {
     // está rotulado MT–BT (13.8/0.48 kV) son los dos que hay.
     const guardados = arr(inf && inf[familia]).flatMap((r) => [r && r.devanado, r && r.asociado]);
     const conAT = [...guardados, ...arr(bloques).filter((o) => familiaPrueba(o) === familia).flatMap(rotulosDe)].some((t) => devanadoDe(t).includes('AT'));
-    const tres = kv.length > 2 || (conAT && [guardados, ...arr(bloques).map(rotulosDe)].some((ts) => nombra(ts, RE_MT) && nombra(ts, RE_BT)));
+    const tres = kv.length > 2 || (conAT && [guardados, ...arr(bloques).map(rotulosDe), arr(bloques).filter((o) => familiaPrueba(o) === familia).flatMap(rotulosDe)].some((ts) => nombra(ts, RE_MT) && nombra(ts, RE_BT)));
     const dos = !tres && conAT && kv.length !== 1;
     // El devanado también se puede decir con su tensión («13.8 kV») o con la letra (H, X, Y).
     const porTension = (t) => {
@@ -517,14 +530,24 @@ function sinCorregidos(bloques, inf, kvs) {
     const quitar = (s, p) => {
       const nombre = s.nombre || '', x = typeof p.x === 'number' ? '' : p.x;
       if (familia === 'tand') {
-        const sec = [x, nombre, b.titulo].map((t) => seccionCanonica(t) || seccionCanonica((String(t || '').match(/(?:^|[^A-Za-z])I?(C[HLTXY]{1,2})(?![A-Za-z])/) || [])[1])).find(Boolean);
+        const nombradas = (t) => [...new Set([...String(t || '').matchAll(/(?:^|[^A-Za-z])I?(C[HLTXY]{1,2})(?![A-Za-z])/g)].map((m) => seccionCanonica(m[1])).filter(Boolean))];
+        const propia = [x, nombre].map((t) => seccionCanonica(t) || nombradas(t)[0]).find(Boolean);
+        const dev = resuelve(x) || resuelve(nombre);
+        // El título solo cuenta si la lectura no dice nada y él nombra UNA sección.
+        const delTitulo = propia || dev ? [] : nombradas(b.titulo);
+        const sec = propia || (delTitulo.length === 1 ? delTitulo[0] : '');
         if (sec) return corregidas.includes(sec);
-        const dichas = (SECCION_DE[resuelve(x) || resuelve(nombre) || resuelve(b.titulo)] || []).slice(0, tres ? 1 : 2);
+        const dichas = (SECCION_DE[dev || resuelve(b.titulo)] || []).slice(0, tres ? 1 : 2);
         return !dichas.length || dichas.some((c) => corregidas.includes(c));
       }
       const rotulo = [nombre, x].filter(Boolean).join(' · ');
       // El núcleo es otra prueba, y cada pieza (núcleo, herrajes, yugo) otra lectura.
-      if (familia === 'nucleo' || (familia === 'aislamiento' && esNucleo(rotulo))) return nucleo.includes(marcaNucleo(marcaNucleo(rotulo) === 'nucleo' && !esNucleo(rotulo) ? b.titulo : rotulo));
+      if (familia === 'nucleo' || (familia === 'aislamiento' && esNucleo(rotulo))) {
+        if (esNucleo(rotulo)) return nucleo.includes(marcaNucleo(rotulo));
+        // La pieza la dice el título; si nombra varias, la lectura puede ser la de cualquiera.
+        const piezas = marcaNucleo(b.titulo).replace(/^nucleo:?/, '').split('–').filter(Boolean);
+        return nucleo.includes(marcaNucleo(b.titulo)) || (piezas.length > 1 && nucleo.some((n) => n === 'nucleo' || piezas.includes(n.slice(7))));
+      }
       if (!filas.length) return false;
       let c = clave(rotulo) || clave(b.titulo) || clave(b.prueba);
       // «H1-H3» en un bloque titulado AT/BT: el par lo dice el título.
@@ -547,8 +570,7 @@ function sinCorregidos(bloques, inf, kvs) {
  * @param {number[]} [kvs]  tensiones de la unidad, si el informe no trae su placa
  */
 export function completarInforme(inf, bloques, kvs = []) {
-  const conAno = arr(bloques).map((b) => (b && inf && inf.ano != null ? { ...b, informe: { ...b.informe, ano: inf.ano } } : b));
-  const m = medirBloques(sinCorregidos(conAno, inf, kvs));
+  const m = medirBloques(sinCorregidos(conAno(bloques, inf && inf.ano), inf, kvs));
   m.ip_min = ipMinimo(bloques); // «Editar datos» corrige los GΩ, no el índice
   const bushing = m.bushing || (inf && inf.bushing) ? { ...conDatos(inf && inf.bushing), ...conDatos(m.bushing) } : null;
   return { ...inf, medido: m.medido, ...(bushing ? { bushing } : {}), ...(m.ip_min != null ? { ip_min: m.ip_min } : {}) };
@@ -567,9 +589,11 @@ export function medirBloque(bloque, base = {}) {
   const resto = (bloque && bloque.informe) || {};
   const b = { ...(resto.kvs ? { kvs: resto.kvs } : {}), ...(resto.equipoNuevo ? { equipoNuevo: true } : {}), ...base };
   if (bloque && bloque.evaluado) { // gráfica de tendencia: se califica el informe vigente
-    const { inf, valor } = bloque.evaluado;
+    const { inf, valor, pendiente } = bloque.evaluado;
     const ctx = contextoPrueba(familia, inf, b);
-    return { familia, valor, ctx, mn: evaluarMultiNorma(familia, valor, ctx) };
+    const mn = evaluarMultiNorma(familia, valor, ctx);
+    // Lo leído sin IA y sin confirmar no sale en verde: igual que la tarjeta y el diagnóstico.
+    return { familia, valor, ctx, mn: mn && { ...mn, consolidado: conDuda(familia, pendiente || inf, mn.consolidado) } };
   }
   const m = medirBloques([bloque]);
   const mini = {

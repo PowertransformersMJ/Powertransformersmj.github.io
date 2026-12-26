@@ -436,6 +436,12 @@ export function leidoSinConfirmar(inf, key) {
   return key === 'tand' ? mayor(lista(inf.tand).filter((t) => !dichas.includes('') && !dichas.includes(codigoSeccion(t.code))).map((t) => t.valor_pct)) : null;
 }
 
+/** El estado con su duda: lo leído sin IA y sin confirmar, o marcado «verificar» por el informe, no sale en verde. */
+export function conDuda(key, inf, estado) {
+  const duda = leidoSinConfirmar(inf, key) != null || (key === 'resistencia' && lista(inf && inf.resistencia).some((r) => r.verificar));
+  return duda && estado && estado.nivel < ESTADOS.AMBAR.nivel ? ESTADOS.AMBAR : estado;
+}
+
 const PIEZAS_NUCLEO = [['núcleo', /nucle|(^|[^a-z])core/], ['herrajes', /herraje|clamp/], ['yugo', /yugo|yoke/], ['bastidor', /bastidor|frame/]];
 /** Marca de una lectura del núcleo: «nucleo» es la del núcleo a tierra; las otras piezas, «nucleo:herrajes»… */
 export function marcaNucleo(rotulo) {
@@ -448,10 +454,13 @@ export function marcaNucleo(rotulo) {
 // otra prueba. «Verificar» no cambia el valor: no cuenta como corrección.
 // Una letra sola en la casilla «Devanado» es el devanado (P/S/T o H/X/Y); en «Asociado»,
 // la «T» es tierra.
-const devFormulario = (d) => { const t = String(d == null ? '' : d).trim(); return { P: 'AT', H: 'AT', S: 'MT', X: 'MT', T: 'BT', Y: 'BT' }[t.toUpperCase()] || t; };
+const LETRA_DEV = { P: 'AT', H: 'AT', PRIM: 'AT', S: 'MT', X: 'MT', SEC: 'MT', Y: 'BT', TER: 'BT' };
+const letraDev = (d) => { const t = String(d == null ? '' : d).trim(); return LETRA_DEV[t.toUpperCase().replace(/\.$/, '')] || t; };
+const devFormulario = (d) => (/^\s*t\s*$/i.test(String(d)) ? 'BT' : letraDev(d));
+const parFormulario = (r) => claveFila([devFormulario(r.devanado), letraDev(r.asociado)].filter(Boolean).join('-'));
 function datosFormulario(m) {
   const fila = (key, f, valor, v) => {
-    const c = claveFila([devFormulario(f.devanado), f.asociado].filter(Boolean).join('-'));
+    const c = parFormulario(f);
     // Con devanado, lo que cuenta es el valor: «MT» y «MT (YNyn0)» son la misma fila.
     return { marca: c ? `${key}:${c}` : key, valor, v: c ? v : [f.devanado, f.asociado, v] };
   };
@@ -474,7 +483,7 @@ const DEL_FORMULARIO = ['tand', 'excitacion', 'collar', 'relacion', 'resistencia
 // La relación «AT» que solo ganó su otro devanado («AT/MT») sigue siendo la misma fila: se
 // compara ya con su nombre nuevo, para no marcar como corregidas todas las de AT.
 function mismasRelaciones(antes, ahora) {
-  const clave = (r) => claveFila([devFormulario(r.devanado), r.asociado].filter(Boolean).join('-'));
+  const clave = parFormulario;
   const renombradas = new Map();
   const relacion = antes.map((r) => {
     const n = r.i == null ? null : ahora.find((x) => x.i === r.i), v = clave(r), w = n ? clave(n) : '';
@@ -500,7 +509,7 @@ export function pruebasEditadas(inf, antes, ahora, { confirmar = false } = {}) {
   const sinPar = (x, y) => x.filter((d) => !y.some((e) => e.id === d.id));
   // Al confirmar, lo que está en blanco también es una respuesta: ya no se toma del PDF.
   const leidas = inf && inf.medido;
-  const enteras = !confirmar ? [] : DEL_FORMULARIO.filter((k) => !leidas || leidas[k] || b.some((d) => d.marca.split(':')[0] === k));
+  const enteras = !confirmar ? [] : DEL_FORMULARIO.filter((k) => (leidas && leidas[k]) || b.some((d) => d.marca.split(':')[0] === k));
   const nuevas = [...sinPar(a, b), ...(confirmar ? b : sinPar(b, a))].map((d) => d.marca).filter((q) => !enteras.includes(q.split(':')[0]));
   const previas = lista(inf && inf.editados).filter((e) => !(confirmar && (e === EDICION_PREVIA || enteras.includes(String(e).split(':')[0])))).map((e) => renombradas.get(e) || e);
   return [...new Set([...(corregidoSinMarca(inf) && !confirmar ? [EDICION_PREVIA] : []), ...previas, ...enteras, ...nuevas])];
@@ -538,7 +547,7 @@ function deltaExcitacion(exc) {
 }
 
 // Desbalance de una fila de resistencia: el del informe, o el de sus fases si es mayor.
-function deltaResistencia(fila) {
+export function deltaResistencia(fila) {
   const v = valoresDe(fila.fases).filter((x) => x != null);
   const prom = v.reduce((a, b) => a + b, 0) / (v.length || 1);
   return mayor(num(fila.delta_max_pct), v.length >= 2 && prom ? limpiar((Math.max(...v) - Math.min(...v)) / Math.abs(prom) * 100) : null);

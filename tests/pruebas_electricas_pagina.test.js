@@ -261,6 +261,62 @@ describe('guardar «Editar datos» no pierde ni tapa nada', () => {
     assert.deepEqual(parche.editados, ['resistencia:MT/BT']);
     assert.equal(parche.tand.length, 3);
   });
+  const VIEJO = { pdf: { estado: 'procesado', downloadURL: 'http://ejemplo.test/a.pdf' } };
+  const abre = async () => { P.doc.querySelector('[data-edit]').click(); await espera(); return (id) => $('mBody').querySelectorAll('input').find((e) => e.id === id); };
+  test('no se puede confirmar un informe viejo antes de saber qué se leyó del PDF', async () => {
+    const doc = { ...informe('g', 2024, u, { tand: [{ code: 'CH', valor_pct: 0.3 }] }), ...VIEJO };
+    const leidas = sanitizarBloques([porToma('resistencia', 'Resistencia de devanados AT', 'mΩ', [[1000, 1003, 1080]])]);
+    let llegan; P.datos.unidades([u]); await espera(); await P.abrirUnidad(0);
+    P.datos.bloques = () => new Promise((ok) => { llegan = () => ok({ ...leidas, mediciones_raw: null }); });
+    const cargando = P.llegan([doc]);
+    await espera(30); await abre();
+    assert.match(texto($('mBody')), /Cargando lo que se leyó del PDF/);
+    assert.equal($('ed_confirmar'), null);
+    llegan(); await cargando; await espera(50);
+    assert.match(texto($('mBody')), /Estos valores son los correctos\..*Del PDF dejaría de contar: resistencia de devanados 7\.785%/s);
+    globalThis.closeUpload?.();
+  });
+  test('el aviso de lo que dejaría de contar incluye el núcleo y la relación entre fases', async () => {
+    const casos = [
+      [{ relacion: [{ devanado: 'AT', asociado: 'MT', desviacion_pct: 0.3 }] }, porToma('relacion', 'Relación de transformación AT/MT', '', [[3.1976, 3.188, 3.1784]], (i, k) => ({ 'Relación teórica': 3.188, '%DIF': [0.3, 0, -0.3][k] })), /relación 0\.6\d*% entre fases \(aquí dice 0\.3%\)/],
+      [{ aislamiento: [{ devanado: 'Núcleo', asociado: 'Tierra', gohm: 0.65 }] }, bloque('aislamiento', 'Aislamiento del núcleo a 500 V CC', 'MΩ', 'Conexión', 'barra', [['1 min', [['Núcleo-Tierra', 4]]]]), /aislamiento del núcleo 4 MΩ \(aquí dice 650 MΩ\)/]];
+    for (const [mas, b, dice] of casos) {
+      await mostrar(u, [{ ...informe('g', 2024, u, mas), ...VIEJO }], { g: [b] });
+      await abre();
+      assert.match(texto($('mBody')), dice);
+      globalThis.closeUpload?.();
+    }
+  });
+  test('con varias tomas del mismo devanado, la casilla enseña la que manda y corregirla sirve', async () => {
+    const tomas = [{ devanado: 'AT', ano_tap: '1', fases: f(1000, 1002, 1003) }, { devanado: 'AT', ano_tap: '9', fases: f(980, 982, 1080) }];
+    const doc = { ...sanitizarInforme(informe('g', 2024, u, { resistencia: tomas })), id: 'g' };
+    await mostrar(u, [doc], {});
+    assert.match(fila(/Resistencia de devanados/), /fuera de norma · 9\.862%/);
+    const casilla = await abre();
+    assert.equal(casilla('ed_res_d_0').getAttribute('value'), '9.862');
+    await P.llegan([{ ...doc, ...await guarda({ ed_res_d_0: '0.6' }) }]);
+    assert.match(fila(/Resistencia de devanados/), /dentro de norma · AT corregido a mano/);
+    // «No medido» vale para todo el devanado, no solo para la fila que se ve.
+    const dos = informe('g', 2024, u, { resistencia: [{ devanado: 'AT', delta_max_pct: 6 }, { devanado: 'AT', delta_max_pct: 5.8 }] });
+    await mostrar(u, [dos], {});
+    await P.llegan([{ ...dos, ...await guarda({ ed_res_n_0: true }) }]);
+    assert.doesNotMatch(fila(/Resistencia de devanados/), /5\.8|fuera de norma/);
+  });
+  test('la marca «verificar» de cualquiera de las tomas se ve y se puede quitar', async () => {
+    const doc = informe('g', 2024, u, { resistencia: [{ devanado: 'AT', ano_tap: '1', delta_max_pct: 0.4, verificar: true }, { devanado: 'AT', ano_tap: '9', delta_max_pct: 0.9 }] });
+    await mostrar(u, [doc], {});
+    assert.equal(kpi(), 'vigilar / verificar');
+    const casilla = await abre();
+    assert.equal(casilla('ed_res_v_0').hasAttribute('checked'), true);
+    await P.llegan([{ ...doc, ...await guarda({ ed_res_v_0: false }) }]);
+    assert.equal(kpi(), 'dentro de norma');
+  });
+  test('la relación leída sin IA se confirma aunque se escriba con su signo', async () => {
+    const doc = { ...informe('g', 2024, u, { relacion: [{ devanado: 'AT', asociado: 'MT' }], sin_confirmar: { relacion: 0.32 } }), pdf: { estado: 'extraido', downloadURL: 'http://ejemplo.test/a.pdf' } };
+    await mostrar(u, [doc], {});
+    assert.deepEqual((await guarda({ ed_rel_d_0: '-0.32' })).sin_confirmar, {});
+    assert.deepEqual((await guarda({ ed_rel_d_0: '0.1' })).sin_confirmar, { relacion: 0.32 });
+  });
 });
 
 describe('lo que dice la pantalla', () => {
@@ -282,6 +338,20 @@ describe('lo que dice la pantalla', () => {
     assert.deepEqual([kpi(), color()], ['investigar', 'is-o']);
     await mostrar(u, [informe('a', 2021, u), informe('b', 2024, u)], { a: z(5), b: z(5.05) });
     assert.equal(kpi(), 'dentro de norma');
+  });
+  test('la corrección a mano manda, pero la tarjeta no calla lo peor que se leyó del PDF', async () => {
+    const doc = informe('p', 2024, u, { tand: [{ code: 'CH', valor_pct: 0.3 }], editados: ['tand:CH'] });
+    await mostrar(u, [doc], { p: [tand('Tan δ @ 10 kV', 3.1, 0.3, 0.3)] });
+    assert.match(fila(/aislamiento del transformador/), /dentro de norma · CH corregido a mano \(del PDF se leyó 3\.1%: fuera de norma\)/);
+    // Si lo del PDF no era peor, no se dice nada.
+    await mostrar(u, [doc], { p: [tand('Tan δ @ 10 kV', 0.25, 0.3, 0.3)] });
+    assert.match(fila(/aislamiento del transformador/), /CH corregido a mano(?! \()/);
+  });
+  test('un informe leído sin IA no afirma que una prueba no se hizo', async () => {
+    for (const [estado, dice] of [['extraido', /Collar.*No realizada, o no se pudo leer del PDF: compruébalo/], ['extraido_ia', /Collar.*No realizada(?!,)/]]) {
+      await mostrar(u, [{ ...informe('q', 2024, u, { tand: [{ code: 'CH', valor_pct: 0.3 }] }), pdf: { estado, downloadURL: 'http://ejemplo.test/a.pdf' } }], {});
+      assert.match(fila(/Collar/), dice);
+    }
   });
   test('N4 y T6 · bajo cada gráfica, solo la cláusula que respalda el número', async () => {
     await mostrar(u, [informe('c', 2024, u)], { c: [porToma('excitacion', 'Corriente de excitación AT', 'mA', [[10, 7, 10.2]]), porToma('resistencia', 'Resistencia de devanados AT', 'mΩ', [[100, 100.3, 100.6]])] });
