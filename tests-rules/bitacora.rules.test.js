@@ -131,3 +131,38 @@ describe('Bitácora predictiva · lectura, creación y nada se borra', () => {
     await assertFails(deleteDoc(doc(db('bit_admin'), COLP, 'bitp_existente')));
   });
 });
+
+// ── Pestaña 3 · Izaje y transporte: bitacora_izaje_cargas (mismo acceso; el listado admite hasta 20) ──
+const COLI = 'bitacora_izaje_cargas';
+const cargaI = (uid, extra = {}) => ({
+  version: 1, registros: [{ odt: '90000001', subestacion: 'FICTICIA' }], odtSinFila: [],
+  archivo: 'IZAJE FICTICIO.xlsx', cargadoPor: { uid, nombre: uid }, cargadoEn: serverTimestamp(), ...extra,
+});
+const listaI = (d, n) => getDocs(query(collection(d, COLI), orderBy('cargadoEn', 'desc'), limit(n)));
+
+describe('Bitácora izaje · lectura, creación y nada se borra', () => {
+  before(async () => {
+    await testEnv.withSecurityRulesDisabled(async (c) => {
+      await setDoc(doc(c.firestore(), COLI, 'biti_existente'), { ...cargaI('bit_admin'), cargadoEn: Timestamp.now() });
+    });
+  });
+  test('el técnico SÍ lista hasta 20; 21 o sin límite NO; visitante, inactivo y anónimo NO', async () => {
+    await assertSucceeds(listaI(db('bit_tecnico'), 20));
+    await assertFails(listaI(db('bit_tecnico'), 21));
+    await assertFails(getDocs(collection(db('bit_tecnico'), COLI)));
+    await assertFails(listaI(db('bit_visit'), 1));
+    await assertFails(listaI(db('bit_inact'), 1));
+    await assertFails(getDoc(doc(anon(), COLI, 'biti_existente')));
+  });
+  test('el admin SÍ crea; el técnico NO; ni a nombre de otro, ni vacía, ni con campos extra', async () => {
+    await assertSucceeds(setDoc(doc(db('bit_admin'), COLI, 'biti_nueva'), cargaI('bit_admin')));
+    await assertFails(setDoc(doc(db('bit_tecnico'), COLI, 'biti_t'), cargaI('bit_tecnico')));
+    await assertFails(setDoc(doc(db('bit_admin'), COLI, 'biti_otro'), cargaI('bit_tecnico')));
+    await assertFails(setDoc(doc(db('bit_admin'), COLI, 'biti_vacia'), cargaI('bit_admin', { registros: [] })));
+    await assertFails(setDoc(doc(db('bit_admin'), COLI, 'biti_extra'), cargaI('bit_admin', { correos: ['x'] })));
+  });
+  test('ni el admin actualiza ni borra', async () => {
+    await assertFails(updateDoc(doc(db('bit_admin'), COLI, 'biti_existente'), { archivo: 'otro.xlsx' }));
+    await assertFails(deleteDoc(doc(db('bit_admin'), COLI, 'biti_existente')));
+  });
+});
