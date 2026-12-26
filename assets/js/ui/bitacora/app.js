@@ -1,5 +1,5 @@
 // Bitácora de transformadores AT · pantalla. La página pages/bitacora.html la carga con import() (L-102).
-// Dos pestañas (orden del Ingeniero, 2026-12-21): «Mantenimiento especializado» (libro BITACORA TRAFOS AT, solo su
+// Tres pestañas: las dos primeras (orden del Ingeniero, 2026-12-21): «Mantenimiento especializado» (libro BITACORA TRAFOS AT, solo su
 // hoja Ejecucion_TX → `bitacora_cargas`) y «Mantenimiento predictivo» (libro BITACORA DE PREDICTIVO: pruebas eléctricas
 // y termografía → `bitacora_predictivo_cargas`). De cada colección se lee la ÚLTIMA carga; nada se borra ni se pisa.
 // Solo un administrador con perfil activo ve los paneles «Cargar Excel». Los datos viven en Firestore, nunca en este
@@ -19,6 +19,10 @@ import {
 } from './graficas.js';
 import { pintarPredictivo, activarBuscadores, buscador } from './predictivo.js';
 import { normalizarBusqueda } from '../../domain/bitacora_predictivo.js';
+import {
+  COL_CARGAS_IZAJE, MAX_CARGAS_IZAJE, leerLibroIzaje, unirCargasIzaje, resumirIzaje, avisosIzaje,
+} from '../../domain/bitacora_izaje.js';
+import { pintarIzaje } from './izaje.js';
 
 const SHEETJS_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
 let _sheetjs = null;
@@ -50,7 +54,7 @@ const fechaCorta = (ts) => {
 };
 const capital = (s) => s.charAt(0) + s.slice(1).toLowerCase();
 
-/** Las dos secciones. `id` = prefijo de sus data-bit; `col` = colección; `leer` = hojas → libro. */
+/** Las secciones. `id` = prefijo de sus data-bit; `col` = colección; `leer` = hojas → libro; `unir` = varias cargas → una. */
 const SECCIONES = [
   {
     id: 'esp', titulo: 'Mantenimiento especializado', col: COL_CARGAS,
@@ -63,6 +67,13 @@ const SECCIONES = [
     ayuda: 'Archivo <code>BITACORA DE PREDICTIVO … - TRANSFORMADORES.xlsx</code> con la hoja de pruebas eléctricas (su nombre dice «Pruebas») y la de termografía (dice «Termografia»).',
     leer: leerLibroPredictivo,
     resumenCarga: (l) => { const s = resumirPredictivo(l); return { n: s.total, texto: `<b>${s.pruebas}</b> pruebas eléctricas y <b>${s.termografias}</b> termografías, ${s.equipos} equipos, ${millones(s.valorTotal)} en pruebas · ${s.desfavorables} desfavorables · ${avisosPredictivo(l).length} avisos de calidad` }; },
+  },
+  {
+    // Cada archivo trae un periodo (un trimestre), no el año: se leen varias cargas y se unen (ADR-281).
+    id: 'izaje', titulo: 'Izaje y transporte', col: COL_CARGAS_IZAJE, cuantas: MAX_CARGAS_IZAJE, unir: unirCargasIzaje,
+    ayuda: 'Plantilla de ODT del contratista de izaje. Se leen solo la hoja de datos y la de verificación (de ahí sale el número de ODT); las listas de personas y correos de la plantilla no se leen ni se guardan. Un archivo de otro periodo se suma a lo ya cargado; el mismo periodo cargado de nuevo lo reemplaza.',
+    leer: leerLibroIzaje,
+    resumenCarga: (l) => { const s = resumirIzaje(l); return { n: s.total, texto: `<b>${s.total}</b> operaciones del ${esc(s.primera || '—')} al ${esc(s.ultima || '—')}, ${s.subestaciones} subestaciones · ${avisosIzaje(l).length} avisos de calidad` }; },
   },
 ];
 
@@ -80,7 +91,7 @@ export function marco() {
     <p class="bit-origen" data-bit="${s.id}-origen"></p>
     <div data-bit="${s.id}-cuerpo"><p class="bit-nota">Cargando…</p></div>
   </div>`).join('');
-  return `<div class="bit-pestanas" role="group" aria-label="Tipo de mantenimiento">${pestanas}</div>${paneles}`;
+  return `<div class="bit-pestanas" role="group" aria-label="Sección de la bitácora">${pestanas}</div>${paneles}`;
 }
 
 /** Tablero ESPECIALIZADO a partir del libro (lo que devolvió `leerLibro` o lo guardado en Firestore). */
@@ -148,7 +159,7 @@ export function pintarTablero(libro) {
       <div class="bit-leyenda"><span><i style="background:#1cc870"></i>SI</span><span><i style="background:#ff3b30"></i>NO</span><span><i style="background:#b5c2d8"></i>N/A</span><span><i style="background:#e3e9f3"></i>sin dato</span></div>
       <p class="bit-nota"><b>${s.pendientesDoc}</b> registros con informe o ficha en «NO»; <b>${s.sinCierre}</b> sin ningún dato de cierre.</p></section>
     <section class="bit-card"><h2>Tipo de orden y reemplazos</h2>
-      <div class="bit-mini">${s.tipos.map(([k, v]) => `<div class="bit-mk"><div class="bit-k-v">${v}</div><div class="bit-k-l2">${k === 'CON' ? 'Contrato (CON)' : k === 'ODT' ? 'Orden de trabajo (ODT)' : k === 'EME' ? 'Emergencia (EME)' : esc(k)}</div></div>`).join('')}</div>
+      <div class="bit-mini">${s.tipos.map(([k, v]) => `<div class="bit-mk"><div class="bit-k-v">${v}</div><div class="bit-k-l2">${k === 'CON' ? 'Consignación (CON)' : k === 'ODT' ? 'Orden de trabajo (ODT)' : k === 'EME' ? 'Emergencia (EME)' : esc(k)}</div></div>`).join('')}</div>
       <h3>${s.nReemplazos} reemplazos de componentes</h3>
       <ul class="bit-ul">${s.reemplazos.map(([k, v]) => `<li>${esc(k)} <b>×${v}</b></li>`).join('') || '<li>Ninguno.</li>'}</ul></section>
   </div>
@@ -241,10 +252,11 @@ export async function montarBitacora(raiz) {
   const esAdmin = sesion.role === 'admin' && sesion.profile?.activo === true;
   SECCIONES.forEach((s) => { q(`${s.id}-carga`).hidden = !esAdmin; });
 
-  const ultimo = { esp: null, pred: null };
+  const ultimo = { esp: null, pred: null, izaje: null };
   const leerUltima = async (s) => {
-    const snap = await getDocs(query(collection(db, s.col), orderBy('cargadoEn', 'desc'), limit(1)));
-    return snap.empty ? null : snap.docs[0].data();
+    const snap = await getDocs(query(collection(db, s.col), orderBy('cargadoEn', 'desc'), limit(s.cuantas || 1)));
+    if (snap.empty) return null;
+    return s.unir ? s.unir(snap.docs.map((d) => d.data())) : snap.docs[0].data();
   };
   const pintar = (s) => {
     const d = ultimo[s.id];
@@ -254,8 +266,8 @@ export async function montarBitacora(raiz) {
         <p>${esAdmin ? 'Cargue el Excel con el recuadro de arriba.' : 'Un administrador debe cargar el Excel.'}</p></section>`;
       return;
     }
-    q(`${s.id}-origen`).innerHTML = `Fuente: <b>${esc(d.archivo)}</b> · cargado el ${esc(fechaCorta(d.cargadoEn))} por ${esc(d.cargadoPor?.nombre || '—')}`;
-    q(`${s.id}-cuerpo`).innerHTML = s.id === 'esp' ? pintarTablero(d) : pintarPredictivo(d, ultimo.esp);
+    q(`${s.id}-origen`).innerHTML = (d.usadas || [d]).map((c) => `Fuente: <b>${esc(c.archivo)}</b> · cargado el ${esc(fechaCorta(c.cargadoEn))} por ${esc(c.cargadoPor?.nombre || '—')}`).join('<br>');
+    q(`${s.id}-cuerpo`).innerHTML = s.id === 'esp' ? pintarTablero(d) : s.id === 'pred' ? pintarPredictivo(d, ultimo.esp) : pintarIzaje(d);
     activarBuscadores(q(`${s.id}-cuerpo`));
   };
   const recargar = async () => {
