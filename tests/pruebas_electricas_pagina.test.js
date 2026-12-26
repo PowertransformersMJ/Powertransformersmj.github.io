@@ -376,6 +376,14 @@ describe('lo que dice la pantalla', () => {
     await mostrar(u, [informe('m', 2024, u, { resistencia: [{ devanado: 'AT', delta_max_pct: 0.4 }] })], {});
     assert.equal(kpi(), 'dentro de norma');
   });
+  test('la pantalla nombra las columnas que no tomó como medida de hoy', async () => {
+    const b = { prueba: 'tand', titulo: 'Tan δ por sección', unidad: '%', series: [['FP medido (%)', 0.3], ['FP 2015 (%)', 1.4]].map(([nombre, y]) => ({ nombre, puntos: [{ x: 'CH', y }] })) };
+    await mostrar(u, [informe('r', 2024, u, { tand: [{ code: 'CH', valor_pct: 0.3 }] })], { r: [b] });
+    assert.equal(kpi(), 'dentro de norma');
+    for (const id of ['matrix', 'bloques-cont']) assert.match(texto($(id)), /No se tomaron como medida de hoy.*Tan δ por sección: «FP 2015 \(%\)»/, id);
+    await mostrar(u, [informe('r', 2024, u, { tand: [{ code: 'CH', valor_pct: 0.3 }] })], { r: [{ ...b, series: b.series.slice(0, 1) }] });
+    assert.doesNotMatch(texto($('matrix')), /No se tomaron/);
+  });
   test('un informe leído sin IA no afirma que una prueba no se hizo', async () => {
     for (const [estado, dice] of [['extraido', /Collar.*No realizada, o no se pudo leer del PDF: compruébalo/], ['extraido_ia', /Collar.*No realizada(?!,)/]]) {
       await mostrar(u, [{ ...informe('q', 2024, u, { tand: [{ code: 'CH', valor_pct: 0.3 }] }), pdf: { estado, downloadURL: 'http://ejemplo.test/a.pdf' } }], {});

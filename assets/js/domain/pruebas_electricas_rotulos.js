@@ -184,27 +184,51 @@ const RE_FACTOR_CORR = /(?<!(power|dissipation)\s*)(fact\w*|coef\w*|(^|[^a-z])[f
 /** «Factor de corrección», «Coeficiente a 20 °C», «Corr Fctr» (Doble): multiplica a la lectura, no es una. */
 export const esFactorCorr = (rotulo) => RE_FACTOR_CORR.test(llano(rotulo));
 
-const RE_LIMITE = /limite|(^|[^a-z])lim([^a-z]|$)|criterio|admisib|permi[ts]|permisib|toleran|acepta|requerid|^(norma|neta|ieee|ansi|protocolo)([^a-z]|$)/;
+const RE_LIMITE = /limite|(^|[^a-z])lim([^a-z]|$)|criterio|admisib|permi[ts]|permisib|toleran|acepta(?!cion)|(valor|nivel|rango)(es)? (\w+ )?de aceptacion|aceptacion (neta|ieee|ansi)|requerid|^(norma|neta|ieee|ansi|protocolo)([^a-z]|$)/;
 // «Máx.» y «mín.» pueden ser el límite o la peor lectura («1 min» es un minuto).
 const RE_EXTREMO = /(^|[^a-z])max([^a-z]|$)|maxim|(?<!\d\s*)(^|[^a-z0-9])min([^a-z]|$)|minim/;
 const RE_MEDIDO = /medid|obtenid|measured/;
+// «FP a 20 °C (máx. 0.5 %)», «R 1 min (criterio ≥ 5 GΩ)»: la nota con la cifra del criterio no
+// convierte a la lectura en el límite.
+const sinNota = (t) => t.replace(/\(([^)]*)\)/g, (todo, d) => (/\d/.test(d.replace(/20\s*°?\s*c(?![a-z])|c57[\d.-]*|(19|20)\d\d/g, '')) && (RE_LIMITE.test(d) || RE_EXTREMO.test(d)) ? ' ' : todo));
 /** Es el límite que pide la norma, no una lectura. */
-export const esLimiteNorma = (rotulo) => { const t = llano(rotulo); return RE_LIMITE.test(t) && !RE_MEDIDO.test(t); };
+export const esLimiteNorma = (rotulo) => { const t = sinNota(llano(rotulo)); return RE_LIMITE.test(t) && !RE_MEDIDO.test(t); };
 /** Es un límite, o un máximo o mínimo que podría serlo. */
-export const esTope = (rotulo) => { const t = llano(rotulo); return (RE_LIMITE.test(t) || RE_EXTREMO.test(t)) && !RE_MEDIDO.test(t); };
+export const esTope = (rotulo) => { const t = sinNota(llano(rotulo)); return (RE_LIMITE.test(t) || RE_EXTREMO.test(t)) && !RE_MEDIDO.test(t); };
 
-export const esPrevio = (rotulo) => /anterior|previ[oa]|previous|historic|(^|[^a-z])inicial/.test(llano(rotulo));
+/**
+ * «Tan δ (%) – límite 0.5 %» es la lectura con su criterio escrito detrás, y «Protocolo Siemens»
+ * puede ser el informe entero: ceden ante otra lectura, pero si son la única, cuentan.
+ */
+export const valeSiEsUnica = (rotulo) => {
+  const t = llano(rotulo), m = t.match(RE_LIMITE);
+  return !!m && (/^protocolo/.test(t) || (m.index > 0 && /[-–—,;:([]\s*(\w+\.?\s*){0,2}$/.test(t.slice(0, m.index + 1))));
+};
+/** Las series sin las del límite de la norma. La lectura que cita su límite cede ante otra de hoy, no ante la de fábrica. */
+export const sinLimites = (series, ano = null) => {
+  const lim = (x) => esLimiteNorma(x && x.nombre);
+  return series.some((x) => !lim(x) && !deOtroEnsayo(x && x.nombre, ano)) ? series.filter((x) => !lim(x)) : series.filter((x) => !lim(x) || valeSiEsUnica(x && x.nombre));
+};
+
+// «TAP inicial» o «tensión inicial» es un punto de la misma prueba, no un ensayo anterior.
+const RE_PUNTO_INICIAL = /(tap|toma|posicion|pos|derivacion|tension|voltaje)\.?\s*((no?\.?|n°|#)?\s*\d+\w?)?\s*\(?\s*inicial/g;
+export const esPrevio = (rotulo) => /anterior|previ[oa]|previous|historic|(^|[^a-z])inicial/.test(llano(rotulo).replace(RE_PUNTO_INICIAL, ' '));
 // El año de una norma («C57.152-2013») no es el de un ensayo, ni «2000 V» es un año.
 const RE_CITA = /(?:ieee|ansi|neta|ats|mts|astm|iec|ntc|c57|std)[^()·;,]*/g;
-const RE_ANO = /(?<![\d.,])(?:19|20)\d\d(?![\d.,]*\d|\s*(?:k?va?|pf|ma|m?w|hz)(?![a-z]))/g;
+const RE_ANO = /(?<![\d.,])(?:19|20)\d\d(?![\d.,]*\d|\s*(?:k?va?|v(?:ac|dc|ca|cc|cd|rms|olt\w*)|pf|ma|m?w|hz)(?![a-z]))/g;
+/** Los años que nombra un rótulo. */
+export const anosDe = (rotulo) => (llano(rotulo).replace(RE_CITA, ' ').match(RE_ANO) || []).map(Number);
 /** El rótulo es de fábrica, de un ensayo anterior o de un año anterior al del informe. */
 export function deOtroEnsayo(rotulo, ano) {
   const t = llano(rotulo);
-  const u = t.replace(/previ[oa]s? a(l| (la|las|los|su))(?![a-z])|(curva|tabla)s? (de correccion )?de fabrica(?![a-z])/g, ' ');
+  const u = t.replace(/previ[oa]s? a(l| (la|las|los|su|energiz\w*|puesta))(?![a-z])|(curva|tabla)s? (de correccion )?de fabrica(?![a-z])/g, ' ');
   if (esPrevio(u) || /fabrica(?![a-z])|factory|(^|[^a-z])fat([^a-z]|$)/.test(u)) return true;
-  const anos = (t.replace(RE_CITA, ' ').match(RE_ANO) || []).map(Number);
+  const anos = anosDe(t);
   return numero(ano) != null && anos.length > 0 && anos.every((a) => a < numero(ano));
 }
+
+// «Inicial / Nominal / Final»: con una nominal o central al lado, son las tomas del cambiador.
+const sinTomas = (series) => (series.some((s) => /nominal|central/.test(llano(s && s.nombre))) ? (r) => llano(r).replace(/inicial/g, ' ') : (r) => r);
 
 /**
  * De las series medidas de un bloque, los puntos que califican al equipo de HOY: la de
@@ -215,12 +239,33 @@ export function seriesDeHoy(bloque, medidas = (bloque && bloque.series) || []) {
   const ano = numero(bloque && bloque.informe && bloque.informe.ano);
   // Eje de años: en la misma serie, cada punto es un ensayo distinto.
   const porAno = /(^|[^a-z])(anos?|fechas?|years?|date)([^a-z]|$)/.test(llano(bloque && bloque.eje_x));
-  const vieja = (s, p) => deOtroEnsayo(s && s.nombre, ano) || (porAno && deOtroEnsayo(p.x, ano));
+  const rotulo = sinTomas((bloque && bloque.series) || medidas);
+  const vieja = (s, p) => deOtroEnsayo(rotulo(s && s.nombre), ano) || (porAno && deOtroEnsayo(p.x, ano));
   const fila = (s, p) => (porAno ? llano(s && s.nombre) : llano(p.x));
   const puntos = (s) => ((s && s.puntos) || []).filter(Boolean);
   if (!medidas.some((s) => puntos(s).some((p) => vieja(s, p)))) return medidas;
   const deHoy = new Set(medidas.flatMap((s) => puntos(s).filter((p) => numero(p.y) != null && !vieja(s, p)).map((p) => fila(s, p))));
   return medidas.map((s) => ({ ...s, puntos: puntos(s).filter((p) => !vieja(s, p) || !deHoy.has(fila(s, p))) })).filter((s) => s.puntos.length);
+}
+
+/**
+ * Las columnas y series de un bloque que NO se toman como medida de hoy por lo que dice su
+ * rótulo. La tarjeta las nombra: si un rótulo raro se interpreta mal, se ve.
+ */
+export function noSonDeHoy(bloque) {
+  const ano = numero(bloque && bloque.informe && bloque.informe.ano);
+  const series = ((bloque && bloque.series) || []).filter((s) => s && s.nombre && (s.puntos || []).length);
+  // «Límite NETA» y «Factor de corrección» se explican solos; «Protocolo», «Factor a 20 °C» o
+  // «FP máx. corregido a 20 °C» se pudieron interpretar mal.
+  const buje = familiaPrueba(bloque) === 'bushing', rotulo = sinTomas(series);
+  const aparte = (r) => { const t = llano(r); return deOtroEnsayo(rotulo(r), ano) || (esLimiteNorma(r) && (t.search(RE_LIMITE) > 0 || /^protocolo/.test(t)))
+    || (esFactorCorr(r) && !/corr/.test(t)) || (esTope(r) && !esLimiteNorma(r) && (buje || /corr|20\s*°/.test(t))); };
+  const lecturas = series.map((s) => String(s.nombre)).filter((r) => !esIP(r) && !esDAR(r) && !/^limite/.test(llano(r)) && !(esFactorCorr(r) && /corr/.test(llano(r))));
+  const deSerie = lecturas.filter(aparte);
+  const columnas = series.flatMap((s) => s.puntos.flatMap((p) => Object.keys((p && p.extra) || {})))
+    .filter((k) => aparte(k) && !/dif|desv|error|delta|placa/.test(llano(k)));
+  // Si el bloque solo trae de esas, cuentan.
+  return [...new Set([...(deSerie.length < lecturas.length ? deSerie : []), ...columnas])];
 }
 
 /* ─── Unidades ────────────────────────────────────────────────── */

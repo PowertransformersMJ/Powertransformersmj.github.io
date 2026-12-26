@@ -4,7 +4,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { completarInforme, unirTand, medirBloque } from '../assets/js/domain/pruebas_electricas_medicion.js';
-import { esIP, tensionesKv } from '../assets/js/domain/pruebas_electricas_rotulos.js';
+import { esIP, tensionesKv, noSonDeHoy } from '../assets/js/domain/pruebas_electricas_rotulos.js';
 import { pruebasEditadas, marcaNucleo, leidoSinConfirmar } from '../assets/js/domain/pruebas_electricas_multinorma.js';
 import { conCriterios } from '../assets/js/domain/pruebas_electricas_criterios.js';
 import { informeVigente } from '../assets/js/domain/pruebas_electricas_bloques.js';
@@ -144,6 +144,79 @@ describe('solo califica la medida de HOY, en todas las pruebas', () => {
       for (const k of ['resistencia', 'excitacion']) assert.ok(tarjeta(k, [bloque(k, ...TIT[k], ...ns.map((n, i) => serie(n, toma([malas[k][i], malas[k][i]]))))], {}, DOS).estado.nivel >= NARANJA.nivel, `${k} ${ns[0]}`);
     }
     da('resistencia', [bloque('resistencia', ...TIT.resistencia, serie('Resistencia', { AB: 100, BC: 100.3, CA: 108 }))], ROJO, {}, DOS);
+  });
+  test('lo que NO es otro ensayo ni un límite sigue contando', () => {
+    const falla = (key, b, m, inf = {}, kvs = P20) => assert.ok(tarjeta(key, b, inf, kvs).estado.nivel >= NARANJA.nivel, `${key}: ${m}`);
+    // El punto inicial del cambiador, la prueba de aceptación, la tensión escrita «2000 Vac» y
+    // el criterio citado en el encabezado: todas son la lectura de hoy.
+    const FASES = (a, b, c) => ({ 'Fase A': a, 'Fase B': b, 'Fase C': c });
+    for (const [i, n, f] of [['TAP inicial', 'TAP nominal', 'TAP final'], ['Toma inicial (1)', 'Toma nominal (9)', 'Toma final (17)'], ['Tap 1 (inicial)', 'Tap 9 (nominal)', 'Tap 17 (final)'], ['Posición inicial', 'Posición nominal', 'Posición final'], ['Inicial', 'Nominal', 'Final']]) {
+      falla('resistencia', [bloque('resistencia', ...TIT.resistencia, serie(i, FASES(900, 903, 975)), serie(n, FASES(800, 802, 803)), serie(f, FASES(700, 702, 703)))], i);
+      falla('excitacion', [bloque('excitacion', ...TIT.excitacion, serie(i, FASES(12, 8, 20)), serie(n, FASES(12, 8, 12.1)), serie(f, FASES(12, 8, 12.1)))], i);
+    }
+    const LECTURA = { tand: ['Prueba de aceptación 2024', 'Pruebas de aceptación en sitio (%)', 'FP a 2000 Vac', 'FP a 2000 VCA', 'Tan δ 2000 voltios', 'Tan δ 10 kV (criterio ≤ 0.5 %)', 'FP % (criterio IEEE C57.152)', 'Tan δ tensión inicial 2 kV', 'FP previo a energización (%)'],
+      aislamiento: ['Prueba de aceptación 2024 (GΩ)', 'R 1 min (GΩ) (criterio ≥ 5 GΩ)', 'Aislamiento a 1 min (GΩ) – límite 5 GΩ', 'Aislamiento previo a energización (GΩ)', '2000 VDC (GΩ)'],
+      nucleo: ['Prueba de aceptación en sitio (MΩ)', 'Núcleo–Tierra (MΩ) – límite 500 MΩ'] };
+    for (const [key, p] of Object.entries(PRUEBAS)) for (const k of LECTURA[key]) {
+      const [b] = p.b(p.mala) && [p.b(p.mala)]; b.series[0].nombre = k;
+      falla(key, [b], `única serie «${k}»`);
+      if (key !== 'nucleo') continue;
+      b.series.push(serie('Fábrica (MΩ)', { 'Núcleo–Tierra': 2000 }));
+      falla(key, [b], `«${k}» junto a la de fábrica`);
+    }
+    for (const k of ['Tan δ C1 (%) – límite 0.5 %', 'Tan δ aceptación 2024 (%)', 'Tan δ (%) (criterio NETA ±50 %)']) falla('bushing', [bloque('bushing', 'Factor de potencia de bujes', '%', serie(k, { H1: { y: 0.95, extra: { 'Tan δ placa (%)': 0.3 } } }))], k, {}, DOS);
+    // Pero un límite sigue siendo un límite.
+    for (const k of ['Límite NETA', 'Criterio de aceptación', 'Valor de aceptación (%)', 'Valor aceptable', 'Límite (0.5 %)']) da('tand', [PRUEBAS.tand.b(0.3, undefined, [k, 1.6])], VERDE, {}, P20, k);
+  });
+  test('el IP y el DAR no son otra lectura de aislamiento: si solo hay la de fábrica, cuenta', () => {
+    for (const k of ['Aislamiento FAT (GΩ)', 'Aislamiento dic-2023 (GΩ)', 'Aislamiento en fábrica (GΩ)']) {
+      da('aislamiento', [bloque('aislamiento', 'Resistencia de aislamiento', 'GΩ', serie(k, { 'AT–T': 2.1, 'BT–T': 18 }), serie('DAR', { 'AT–T': 1.4, 'BT–T': 1.4 }), serie('IP', { 'AT–T': 1.6, 'BT–T': 1.6 }))], NARANJA, {}, P20, k);
+    }
+    da('collar', [bloque('collar', 'Collar caliente', 'mW', serie('Pérdidas dic-2023 (mW)', { H1: 160 }), serie('Límite NETA (mW)', { H1: 100 }))], NARANJA, {}, DOS);
+    da('relacion', [bloque('relacion', 'Desviación de la relación (%)', '%', serie('Error vs. fábrica (%)', { 1: 0.9, 2: 0.85 }), serie('Límite (%)', { 1: 0.5, 2: 0.5 }))], ROJO, {}, DOS);
+  });
+  test('el factor, la temperatura y el límite como serie aparte no son lecturas', () => {
+    const buje = (y, ...s) => [bloque('bushing', 'Factor de potencia de bujes C1', '%', serie('Tan δ medida (%)', { H1: { y, extra: { 'Tan δ placa (%)': 0.3, 'Cap. placa (pF)': 400, 'Cap. medida (pF)': 401 } } }), ...s)];
+    for (const [k, v] of [['Corr Fctr', 0.31], ['Factor de corrección', 0.92], ['Factor a 20 °C', 0.31], ['Temperatura (°C)', 30], ['Criterio NETA', 0.5]]) {
+      da('bushing', buje(0.95, serie(k, { H1: v })), ROJO, {}, DOS, 'buje malo + ' + k);
+      da('bushing', buje(0.31, serie(k, { H1: v })), VERDE, {}, DOS, 'buje sano + ' + k);
+    }
+    for (const k of ['2019', 'FAT', 'Ensayo dic-2023']) {
+      da('bushing', buje(0.31, serie(k, { H1: 1.2 })), VERDE, {}, DOS, k);
+      da('bushing', buje(0.95, serie(k, { H1: 0.3 })), ROJO, {}, DOS, k);
+      da('bushing', [bloque('bushing', 'Factor de potencia de bujes C1', '%', serie(k, { H1: { y: 0.95, extra: { 'Tan δ placa (%)': 0.3 } } }))], ROJO, {}, DOS, k + ' sola');
+    }
+    da('aislamiento', [PRUEBAS.aislamiento.b(20, undefined, ['Factor de corrección', 1.2])], VERDE, {}, P20);
+    da('nucleo', [PRUEBAS.nucleo.b(800, undefined, ['Factor de corrección', 1.2])], VERDE, {}, P20);
+    const collar = (y, k, v) => [bloque('collar', 'Collar caliente', 'mW', serie('Pérdidas (mW)', { H1: y }), serie(k, { H1: v }))];
+    da('collar', collar(40, 'Tensión (V)', 10000), VERDE, {}, DOS); da('collar', collar(160, 'Temperatura (°C)', 30), NARANJA, {}, DOS);
+    const z = (y, ...s) => [bloque('reactancia', 'Impedancia de cortocircuito', '%', serie('Tensión de cortocircuito (%)', { 'AT–BT': y }), serie('Placa (%)', { 'AT–BT': 10 }), ...s)];
+    da('reactancia', z(10.05, serie('Límite (%)', { 'AT–BT': 3 })), VERDE, {}, DOS); da('reactancia', z(10.6, serie('Tensión (V)', { 'AT–BT': 380 })), NARANJA, {}, DOS);
+    for (const k of ['FP (%) – límite 0.5 %', 'Tan δ 10 kV (límite 0.5 %)']) {
+      da('tand', [bloque('tand', 'Factor de potencia', '%', serie(k, { CH: 1.3 }))], ROJO, {}, P20, k);
+      da('tand', [bloque('tand', 'Factor de potencia', '%', serie(k, { CH: 1.3 }), serie('Fábrica (%)', { CH: 0.3 }))], ROJO, {}, P20, k);
+    }
+  });
+  test('una lectura entre dos fases no se compara con la de fase a neutro', () => {
+    for (const [ab, an] of [[['AB', 'BC', 'CA'], ['a-n', 'b-n', 'c-n']], [['AB', 'BC', 'CA'], ['Fase A', 'Fase B', 'Fase C']], [['A-B', 'B-C', 'C-A'], ['A-N', 'B-N', 'C-N']]]) {
+      const b = (x, y) => [bloque('resistencia', 'Resistencia de devanados', 'mΩ', serie('Resistencia', Object.fromEntries([...ab.map((n, i) => [n, x[i]]), ...an.map((n, i) => [n, y[i]])])))];
+      da('resistencia', b([812.4, 815.1, 813.6], [2.41, 2.42, 2.43]), VERDE, {}, DOS, ab + ' + ' + an);
+      da('resistencia', b([812.4, 815.1, 880], [2.41, 2.42, 2.43]), ROJO, {}, DOS, ab + ' mala + ' + an);
+    }
+  });
+  test('la corrección a 20 °C manda aunque su encabezado cite el límite', () => {
+    for (const k of ['FP corregido a 20 °C (máx. 0.5 %)', '% FP corregido 20°C (NETA máx 0.5%)', 'FP a 20 °C (criterio ≤ 0.5 %)']) {
+      da('tand', [PRUEBAS.tand.b(0.7, { [k]: 0.3 })], VERDE, {}, P20, k);
+      da('tand', [PRUEBAS.tand.b(0.4, { [k]: 0.8 })], NARANJA, {}, P20, k);
+    }
+  });
+  test('la tarjeta nombra lo que no tomó como medida de hoy', () => {
+    const con = (...ns) => ({ ...bloque('tand', 'FP', '%', ...ns.map((n) => serie(n, { CH: { y: 0.3, extra: { 'Temp. (°C)': 30 } } }))), informe: { ano: 2024 } });
+    assert.deepEqual(noSonDeHoy(con('FP medido (%)', 'FP 2019 (%)', 'Fábrica')), ['FP 2019 (%)', 'Fábrica']);
+    assert.deepEqual(noSonDeHoy(con('FP 2019 (%)')), [], 'si es la única, cuenta');
+    assert.deepEqual(noSonDeHoy(con('FP medido (%)', 'Límite NETA', 'Prueba de aceptación')), []);
+    assert.deepEqual(noSonDeHoy(con('FP medido (%)', 'Protocolo', 'Factor a 20 °C', 'FP máx. corregido a 20 °C (%)', 'Factor de corrección')), ['Protocolo', 'Factor a 20 °C', 'FP máx. corregido a 20 °C (%)'], 'los dudosos se nombran');
+    assert.deepEqual(noSonDeHoy(null), []);
   });
   test('tan δ: «AT–Tierra (CH)» corregida es la CH guardada en caliente', () => {
     const med = [0.62, 0.55, 0.58], cor = [0.41, 0.36, 0.38], inf = { tand: ['CH', 'CHL', 'CL'].map((code, i) => ({ code, valor_pct: med[i] })) };

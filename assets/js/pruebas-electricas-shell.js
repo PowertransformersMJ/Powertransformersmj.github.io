@@ -44,7 +44,7 @@ import {
   etiquetaFecha, familiaMA, excluidaDelOverlay
 } from './domain/pruebas_electricas_bloques.js';
 import { completarInforme, conAno, unirTand } from './domain/pruebas_electricas_medicion.js';
-import { familiaPrueba, tensionesKv, devanadoDe } from './domain/pruebas_electricas_rotulos.js';
+import { familiaPrueba, tensionesKv, devanadoDe, noSonDeHoy } from './domain/pruebas_electricas_rotulos.js';
 import { renderMatriz, estadoVigente, lineaTiempoInformes, calificarPrueba, UNIDAD_LEIDO } from './ui/pruebas/semaforo.js';
 import { ESTADOS } from './domain/pruebas_electricas_semaforo.js';
 import { celdaCuerpoHtml, criteriosPorNormaHtml, insigniaCuerpo, sinVeredicto } from './ui/pruebas/normas-html.js';
@@ -1080,7 +1080,7 @@ async function montarBloques(unidadId, informes) {
     if (state.bloquesCache.has(inf.id)) return;
     // Si falla no se guarda: así se vuelve a intentar, y la pantalla dice que falta.
     try { const d = await cargarBloques(unidadId, inf.id); state.bloquesCache.set(inf.id, d); state.sinLeer.delete(inf.id); }
-    catch { state.sinLeer.add(inf.id); }
+    catch { if (!state.bloquesCache.has(inf.id)) state.sinLeer.add(inf.id); }
   }));
   // Backfill INSTANTÁNEO (sin IA) de los campos canónicos nuevos (identidad/placa
   // + FP de bujes) en informes guardados ANTES de ADR-013/014: se derivan del
@@ -1132,6 +1132,8 @@ async function montarBloques(unidadId, informes) {
       const decir = (t) => detalle.appendChild(Object.assign(document.createElement('p'), { className: 'pe-aviso-mano', textContent: t }));
       if (mano.length) decir(`Corregido a mano en este informe: ${mano.join(' · ')}. El resultado y la tendencia usan el dato corregido; estas gráficas y tablas muestran lo que se leyó del PDF.`);
       if (corregidoSinMarca(inf)) decir(AVISO_SIN_MARCA);
+      const aparte = textoAparte((data && data.bloques) || [], inf);
+      if (aparte) detalle.appendChild(Object.assign(document.createElement('p'), { className: 'muted small', textContent: aparte }));
       const grupo = document.createElement('div');
       grupo.className = 'pe-bloque-grupo';
       grupo.setAttribute('data-bloque-ano', inf.ano != null ? String(inf.ano) : '');
@@ -1271,6 +1273,13 @@ const AVISO_SIN_MARCA = 'Este informe se corrigió a mano antes de que el tabler
 // Pruebas que se comparan, sin número que las apruebe ni en NETA ni en IEEE.
 const COMPARA_CON = { sfra: 'comparar con la huella de referencia', dfr: 'comparar con el ensayo anterior', drm: 'comparar con el ensayo anterior' };
 
+// Lo que un rótulo hizo tomar por referencia se nombra: si se interpretó mal, se ve.
+function textoAparte(bloques, inf) {
+  const partes = conAno(bloques, inf && inf.ano).map((b) => [b, noSonDeHoy(b)]).filter(([, r]) => r.length)
+    .map(([b, r]) => `${b.titulo || familiaPrueba(b) || 'Bloque'}: ${r.map((x) => `«${x}»`).join(', ')}`);
+  return partes.length ? `No se tomaron como medida de hoy, por lo que dice su rótulo (fábrica, otro ensayo, límite o factor) → ${partes.join(' · ')}. Si alguna sí es de hoy, corrige esa prueba en «Editar datos».` : '';
+}
+
 function renderScorecard(cont, data, inf) {
   if (!cont) return;
   const bloques = (data && data.bloques) || [];
@@ -1315,8 +1324,10 @@ function renderScorecard(cont, data, inf) {
       + `<td><span class="cellbox ${f.estado.clase}"><span class="dot ${f.estado.dot}"></span>${contenido}</span></td></tr>`;
   }).join('');
   const ths = ORDEN_CUERPOS.map((id) => `<th>${esc(CUERPOS[id].nombre)}<br><span class="mn-alc">${esc(CUERPOS[id].alcance)}</span></th>`).join('');
+  const aparte = textoAparte(bloques, inf);
   cont.innerHTML = `<table class="mn-score"><thead><tr><th>Prueba</th>${ths}<th>Resultado</th></tr></thead><tbody>${body}</tbody></table>` +
-    `<p class="muted small" style="margin-top:8px">${esc(cap)}</p>`;
+    `<p class="muted small" style="margin-top:8px">${esc(cap)}</p>`
+    + (aparte ? `<p class="muted small">${esc(aparte)}</p>` : '');
 }
 
 /**

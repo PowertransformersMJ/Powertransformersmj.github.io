@@ -11,7 +11,7 @@
 // ══════════════════════════════════════════════════════════════
 
 import { deltaExternas, fasesABC, formaExcitacion } from './pruebas_electricas_multinorma.js';
-import { llano, faseDe, parDe, devanadoDe, restoDe, familiaPrueba, esCapacitancia, seriesDeHoy } from './pruebas_electricas_rotulos.js';
+import { llano, faseDe, parDe, devanadoDe, restoDe, familiaPrueba, esCapacitancia, seriesDeHoy, sinLimites } from './pruebas_electricas_rotulos.js';
 
 const num = (v) => {
   if (v === '' || v == null || typeof v === 'boolean') return null;
@@ -50,7 +50,9 @@ function seriesMedidas(bloque) {
   const todas = arr(bloque && bloque.series).filter((s) => arr(s && s.puntos).length);
   const otros = todas.map((s) => llano(s.nombre));
   const lecturas = todas.filter((s) => esLectura(s.nombre, otros));
-  return seriesDeHoy(bloque, lecturas.length ? lecturas : todas);
+  // Si todo es de fábrica o del ensayo anterior, cuenta; pero no su desviación ni su límite.
+  const deOtro = lecturas.length ? lecturas : todas.filter((s) => esLectura(llano(s.nombre).replace(/fabrica|anterior/g, ' '), otros));
+  return seriesDeHoy(bloque, deOtro.length ? deOtro : todas);
 }
 
 /**
@@ -66,6 +68,8 @@ export function gruposDeFases(bloque) {
   // serie llamada «R» es la resistencia, no la fase R.
   const faseSerie = (s) => faseDe(s.nombre) || parDe(s.nombre);
   const seriesSonFases = new Set(series.map(faseSerie).filter(Boolean)).size >= 2;
+  // Entre dos fases (AB) se mide casi el doble que de fase a neutro (A): no se comparan.
+  const entre = (t) => (parDe(t) ? 'par' : '');
   const grupos = new Map();
   for (const s of series) {
     const nombre = String(s.nombre == null ? '' : s.nombre);
@@ -80,8 +84,8 @@ export function gruposDeFases(bloque) {
       let clave;
       // «MT - Fase A» con x = «MT-A»: el eje repite la fase, no es una toma distinta.
       const toma = faseS && faseX ? restoDe(x) : x;
-      if (faseS) clave = [dev, restoDe(nombre), toma];
-      else if (faseX) clave = [dev, llano(nombre), restoDe(x)];
+      if (faseS) clave = [dev, restoDe(nombre), toma, entre(nombre)];
+      else if (faseX) clave = [dev, llano(nombre), restoDe(x), entre(x)];
       else if (varias) clave = [dev, '', x];
       else continue; // una sola serie sin fases: son tomas, no se comparan entre sí
       const k = clave.join('|');
@@ -266,7 +270,7 @@ export function medirRelacion(bloque) {
   if (enPct(bloque)) { // el bloque ya grafica la desviación
     const dif = (a, b) => (a == null || b == null ? null : limpio(Math.abs(a - b)));
     return {
-      desviacion: mayor(seriesDeHoy(bloque, arr(bloque.series)).flatMap((s) => arr(s.puntos)).map((p) => { const d = num(p && p.y); return d == null ? null : Math.abs(d); })),
+      desviacion: mayor(seriesDeHoy(bloque, sinLimites(arr(bloque.series), num(bloque.informe && bloque.informe.ano))).flatMap((s) => arr(s.puntos)).map((p) => { const d = num(p && p.y); return d == null ? null : Math.abs(d); })),
       entreFases: mayor(grupos.map((g) => { const v = g.fases.map((f) => f.y); return dif(Math.max(...v), Math.min(...v)); })),
       externas: mayor(grupos.map((g) => { const f = fasesABC(g.fases.map((q) => q.nombre), g.fases.map((q) => q.y)); return dif(num(f.A), num(f.C)); }))
     };

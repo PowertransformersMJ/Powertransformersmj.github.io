@@ -21,6 +21,7 @@
 import {
   familiaMA, derivarTablaTAP, quitarColumnasVeredicto, etiquetaFecha, ordenInforme
 } from '../../domain/pruebas_electricas_bloques.js';
+import { seriesDeHoy } from '../../domain/pruebas_electricas_rotulos.js';
 import { medirBloque, medirBloques, seriesFp, esA20, soloAislamiento, soloCollar, conAno } from '../../domain/pruebas_electricas_medicion.js';
 import { ESTADOS, UMBRALES } from '../../domain/pruebas_electricas_semaforo.js';
 import { evaluarMultiNorma, segmentarPorCuerpo } from '../../domain/pruebas_electricas_multinorma.js';
@@ -87,8 +88,9 @@ function claseCeldaTand(familia, header, v, bloque) {
   // informe trae el corregido a 20 °C (en otra serie o en una columna aparte).
   const h = String(header), fp = seriesFp(bloque);
   const comoMedidas = fp.filter((s) => !s.puntos.some((p) => p && p.a20));
+  const deHoy = seriesDeHoy(bloque, comoMedidas);
   const califica = (fp.length && esA20(h))
-    || (/^valor/i.test(h) ? comoMedidas.length === (bloque.series || []).length : comoMedidas.some((s) => s.nombre === h));
+    || (/^valor/i.test(h) ? comoMedidas.length === (bloque.series || []).length : deHoy.some((s) => s.nombre === h));
   if (!califica) return '';
   const kvAT = ((bloque.informe && bloque.informe.kvs) || [])[0];
   const e = evaluarMultiNorma('tand', v, { kvAT }).consolidado;
