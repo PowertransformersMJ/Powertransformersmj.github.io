@@ -336,7 +336,7 @@ describe('99 §245 · la página: la tercera pestaña «Actas por mes» y el fil
     assert.match(html, /data-tab="generadores"[\s\S]*data-tab="actas-cidet"[\s\S]*data-tab="actas-mes"/, 'la tercera, después de las de 99 §244');
     assert.match(html, /<div role="tabpanel" data-tab-panel="actas-mes"[^>]*hidden>\s*<div id="facActasMes" class="fac-raiz">/);
     assert.match(html, /try \{\s*const \{ montarActasPorMes \} = await import\('\.\.\/assets\/js\/ui\/facturacion\/actas_por_mes\.js'\);/);
-    assert.match(html, /onShow: \(clave\) => \{ if \(clave === 'actas-cidet'\) montarActas\(\); if \(clave === 'actas-mes'\) montarActasMes\(\); \}/);
+    assert.match(html, /onShow: \(clave\) => \{ if \(clave === 'actas-cidet'\) montarActas\(\); if \(clave === 'actas-mes'\) montarActasMes\(\); if \(clave === 'ans'\) montarPestanaAns\(\); \}/);
     assert.match(html, /vista\.refrescar\(\)/, 'las siguientes veces vuelve a leer');
   });
   test('la pestaña de la UT filtra por su generador (defensa: la regla v1 ya solo admite la UT)', () => {

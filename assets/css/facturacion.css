@@ -209,6 +209,23 @@
 .fac-raiz .fac-detalles > summary { cursor: pointer; min-height: 40px; display: flex; align-items: center; font-weight: 700; color: var(--fac-tinta); }
 .fac-raiz .fac-detalles > summary:focus-visible { outline: 3px solid var(--brand, #007aff); outline-offset: 2px; }
 
+/* ── 99 §283: «ANS», el cuadro contratista × mes y la lista de archivos por guardar ── */
+.fac-raiz .fac-ans-cuadro th,
+.fac-raiz .fac-ans-cuadro td { text-align: center; vertical-align: middle; }
+.fac-raiz .fac-ans-cuadro th:first-child { text-align: left; }
+.fac-raiz .fac-ans-contrato { display: block; font-size: .75rem; font-weight: 400; color: var(--fac-tenue); }
+.fac-raiz .fac-ans-mes { min-width: 40px; min-height: 40px; border: 1px solid var(--fac-ok); border-radius: 8px; background: var(--fac-ok-fondo); color: var(--fac-ok); font: inherit; font-weight: 700; cursor: pointer; }
+.fac-raiz .fac-ans-mes:focus-visible,
+.fac-raiz .fac-acta:focus-visible { outline: 3px solid var(--brand, #007aff); outline-offset: 2px; }
+.fac-raiz .fac-ans-falta { padding: 2px 8px; border-radius: 999px; background: var(--fac-aviso-fondo); color: var(--fac-aviso); font-size: .75rem; font-weight: 700; }
+.fac-raiz .fac-ans-nada { color: var(--fac-tenue); }
+.fac-raiz .fac-acta[id^="ans-"] { scroll-margin-top: 80px; }
+.fac-raiz .fac-acta .fac-items { font-size: .84rem; line-height: 1.45; overflow-wrap: anywhere; }
+.fac-raiz .fac-acta .fac-subtitulo { margin: 6px 0 2px; }
+.fac-raiz .fac-tabla tbody th.fac-ans-archivo { white-space: normal; min-width: 12rem; overflow-wrap: anywhere; }
+.fac-raiz .fac-tabla td.fac-ans-datos .fac-select { display: block; width: 100%; min-width: 15rem; }
+.fac-raiz .fac-tabla td.fac-ans-datos .fac-select + .fac-select { margin-top: 6px; }
+
 @media (min-width: 720px) {
   .fac-raiz .fac-dl { grid-template-columns: max-content minmax(0, 1fr); align-items: baseline; }
   .fac-raiz .fac-dl dt { margin-top: 6px; }

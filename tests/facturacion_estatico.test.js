@@ -456,7 +456,13 @@ describe('pages/facturacion.html (la lista, con el marco de SGM)', () => {
       'assets/js/ui/facturacion/actas_por_mes.js': ['MESES_VENTANA', 'montarActasPorMes', 'textoSumas', 'ventanaInicial'],
       'assets/js/ui/facturacion/actas_subida.js': ['abrirSubida', 'actaGuardable', 'anularDe', 'avisosDelLote', 'centavosDeTexto', 'nombreNeutro',
         'textoDeCentavos'],
-      'assets/js/ui/facturacion/captura_actas.js': ['ErrorCaptura', 'MODO_CAPTURA', 'TEXTOS_CAPTURA', 'instalarCaptura', 'modoDeCaptura']
+      'assets/js/ui/facturacion/captura_actas.js': ['ErrorCaptura', 'MODO_CAPTURA', 'TEXTOS_CAPTURA', 'instalarCaptura', 'modoDeCaptura'],
+      // 99 §283 (A PROPÓSITO): los tres archivos NUEVOS de «ANS», que se publican juntos por primera vez. Su lista CONGELADA.
+      'assets/js/domain/facturacion_ans.js': ['COL_ANS', 'COMBINACIONES_ANS', 'CONTRATOS_ANS', 'CONTRATO_MOTO_ANTERIOR', 'ESTADOS_ANS', 'TOPES_ANS',
+        'VERSION_ANS', 'agruparAns', 'aliadoDeContrato', 'aniosDe', 'cuadroDelAnio', 'documentoAns', 'etiquetaContrato', 'idAns', 'leerAns',
+        'leerParrafosAns', 'mesesSinAns', 'parrafosDeXml', 'vigentesDe'],
+      'assets/js/data/facturacion_ans.js': ['crearRepositorioAns'],
+      'assets/js/ui/facturacion/ans.js': ['montarAns']
     };
     const carpetas = { 'assets/js/ui/facturacion': () => true, 'assets/js/domain': (f) => f.startsWith('facturacion_'), 'assets/js/data': (f) => f.startsWith('facturacion_') };
     const archivos = Object.entries(carpetas).flatMap(([d, ok]) => readdirSync(join(RAIZ, d)).filter((f) => f.endsWith('.js') && ok(f)).map((f) => `${d}/${f}`));
