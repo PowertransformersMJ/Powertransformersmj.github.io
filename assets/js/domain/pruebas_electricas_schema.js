@@ -660,8 +660,8 @@ function anoValido(y) {
   return Number.isInteger(y) && y >= ANO_MIN && y <= ANO_MAX;
 }
 
-/** Convierte una fecha compacta (YYYYMMDD o YYMMDD) en su año, o null. */
-function anoDeFechaCompacta(digits) {
+/** Convierte una fecha compacta (YYYYMMDD o YYMMDD) en {ano, fecha: 'DD/MM/AAAA'}, o null. */
+function deFechaCompacta(digits) {
   let y, m, d;
   if (digits.length === 8) {
     y = +digits.slice(0, 4); m = +digits.slice(4, 6); d = +digits.slice(6, 8);
@@ -671,7 +671,7 @@ function anoDeFechaCompacta(digits) {
     return null;
   }
   if (!anoValido(y) || m < 1 || m > 12 || d < 1 || d > 31) return null;
-  return y;
+  return { ano: y, fecha: `${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y}` };
 }
 
 /**
@@ -682,7 +682,8 @@ function anoDeFechaCompacta(digits) {
  * dd/mm/aaaa o aaaa-mm-dd, y como último recurso el año de 4 cifras
  * más reciente dentro del rango).
  * @param {{texto?:string, filename?:string}} src
- * @returns {{ano:number|null, fuente:'filename'|'texto-fecha'|'texto-ano'|null}}
+ * @returns {{ano:number|null, fecha?:string, fuente:'filename'|'texto-fecha'|'texto-ano'|null}}
+ *   `fecha` (DD/MM/AAAA) solo cuando la dice el nombre del archivo.
  */
 export function detectarAno(src) {
   const filename = str(src && src.filename);
@@ -691,8 +692,8 @@ export function detectarAno(src) {
   // 1) Fecha compacta al inicio del nombre de archivo.
   const mPref = filename.match(/^\s*(\d{6,8})/);
   if (mPref) {
-    const y = anoDeFechaCompacta(mPref[1]);
-    if (y != null) return { ano: y, fuente: 'filename' };
+    const f = deFechaCompacta(mPref[1]);
+    if (f) return { ...f, fuente: 'filename' };
   }
 
   // 2) Fecha completa en el texto (dd/mm/aaaa, dd-mm-aaaa o aaaa-mm-dd).

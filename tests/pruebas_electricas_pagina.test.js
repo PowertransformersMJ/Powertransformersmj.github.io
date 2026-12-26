@@ -172,6 +172,17 @@ describe('cada recuadro señala el número que se calificó', () => {
     await mostrar(u, [con('a', '19/01/2024', 0.3), con('b', '19/01/2024', 0.6)], {});
     assert.match(fila(/aislamiento del transformador/), /investigar · 0\.6% · 19\/01\/2024 · estrella \(2\)/);
     assert.match(texto($('matrix')), /Informes del mismo día \(19\/01\/2024 · estrella \(2\), 19\/01\/2024 · estrella\)|Informes del mismo día \(19\/01\/2024 · estrella, 19\/01\/2024 · estrella \(2\)\)/);
+    // El «(2)» nombra al mismo informe en la tabla, los botones y la tendencia, sea cual sea el peor.
+    for (const [a, b, c] of [[0.2, 0.7, 0.3], [0.7, 0.2, 0.3], [0.2, 0.3, 0.7]]) {
+      const l = [con('a', '19/01/2024', a), con('b', '19/01/2024', b), con('c', '19/01/2024', c)];
+      await mostrar(u, l, { b: [tand('Tan δ @ 10 kV', b, b, b)], c: [tand('Tan δ @ 10 kV', c, c, c)] });
+      const n = ['', ' (2)', ' (3)'][[a, b, c].indexOf(0.7)], quien = `19/01/2024 · estrella${n}`;
+      assert.ok(fila(/aislamiento del transformador/).includes(`0.7% · ${quien}`), quien);
+      assert.ok(texto($('tendencia-cont')).includes(`informe ${quien} · resultado: investigar`), quien);
+      assert.match(texto($('bloques-cont')), /estrella \(3\).*estrella \(2\)|estrella \(2\).*estrella \(3\)/);
+    }
+    await mostrar(u, [con('a', '19/01/2024', 0.3), con('b', 'Enero de 2024', 0.6)], {});
+    assert.match(texto($('matrix')), /La fecha de Enero de 2024 no trae el día, así que no se cuenta aquí/);
     await mostrar(u, [con('a', '', 0.3), con('b', '', 0.6)], {});
     assert.match(texto($('matrix')), /Informes sin el día en la fecha/);
   });

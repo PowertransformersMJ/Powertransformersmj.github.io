@@ -399,12 +399,18 @@ describe('etiquetaFecha · normaliza formatos dispares a DD/MM/YYYY', () => {
   test('las formas en que un laboratorio escribe el mismo día dan la misma fecha', () => {
     for (const f of ['19/01/2024', '19/01/24', '19-ene-2024', '19-ENE-24', '19/ENE/2024', '19 ene 2024', '2024-01-19T00:00:00', '2024-01-19 08:30', '19/01/2024 8:30 am',
       '19 / 01 / 2024', '20240119', 'Fecha: 19/01/2024', 'Jan 19, 2024', 'January 19, 2024', '01/19/2024', '18 y 19 de enero de 2024', '18-19/01/2024', '18/01/2024 al 19/01/2024',
-      'martes 19 de enero de 2024', '19 de enero']) assert.equal(etiquetaFecha(f, 2024), '19/01/2024', f);
+      'martes 19 de enero de 2024', 'vie 19 ene 2024', 'vie. 19/01/2024', '19 de enero', '2024-01-18 - 2024-01-19', '2024-01-18/2024-01-19', '19 de enero de 2024 (emitido 20/03/2024)']) assert.equal(etiquetaFecha(f, 2024), '19/01/2024', f);
   });
   test('lo que no dice el día se deja como está, y se ordena por su mes', () => {
-    for (const [f, a] of [['19/01/24', 2023], ['Marzo de 2024', 2024], ['03/2024', 2024], ['45/45/2024', 2024]]) assert.equal(etiquetaFecha(f, a), f);
+    for (const [f, a] of [['19/01/24', 2023], ['19-ene-24', 2025], ['19 de enero de 24', 2025], ['Dic-23', 2024], ['19/01/2024 (emitido 20/03/2024)', 2024], ['Emitido: 20/03/2024. Ensayo: 19/01/2024', 2024], ['Marzo de 2024', 2024], ['03/2024', 2024], ['45/45/2024', 2024]]) assert.equal(etiquetaFecha(f, a), f);
     const orden = (f) => ordenInforme(etiquetaFecha(f, 2024), 2024);
     assert.ok(orden('') < orden('Marzo de 2024') && orden('Marzo de 2024') < orden('19/03/2024') && orden('19/03/2024') < orden('08/2024') && orden('08/2024') < orden('Sep 2 de 2024'));
+  });
+  test('un martes no es marzo, y un año que no es el del informe no le presta el mes', () => {
+    assert.equal(etiquetaFecha('mar 9 ene 2024', 2024), '09/01/2024');
+    assert.equal(etiquetaFecha('mar 5 nov 2024', 2024), '05/11/2024');
+    assert.equal(ordenInforme('Dic-23', 2024), 20240000);
+    assert.equal(ordenInforme('19/01/2024 (emitido 20/03/2024)', 2024), 20240119);
   });
   test('DD/MM/YYYY se conserva (con padding)', () => {
     assert.equal(etiquetaFecha('18/01/2022'), '18/01/2022');

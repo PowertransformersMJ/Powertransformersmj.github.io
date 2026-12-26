@@ -49,13 +49,17 @@ function ejeX(inf) {
 
 /* Rótulo ÚNICO por informe: el año; si se repite, la fecha; si también se repite, la
  * conexión. Con dos ensayos del mismo año, un solo rótulo escondía uno de los dos. */
-function rotulosX(docs) {
+function rotulosX(docs, todos) {
   const repetido = (xs) => (x) => xs.filter((o) => String(o) === String(x)).length > 1;
   const anos = docs.map(ejeX), r1 = repetido(anos);
   const fechas = anos.map((x, i) => (r1(x) ? etiquetaFecha(docs[i].fecha, docs[i].ano) : x)), r2 = repetido(fechas);
-  const conf = fechas.map((x, i) => (r2(x) ? [x, configInforme(docs[i])].filter(Boolean).join(' · ') : x));
-  const vistos = {};
-  return conf.map((x) => { const k = String(x); vistos[k] = (vistos[k] || 0) + 1; return vistos[k] > 1 ? `${k} (${vistos[k]})` : x; });
+  const nombre = (inf) => [etiquetaFecha(inf.fecha, inf.ano), configInforme(inf)].filter(Boolean).join(' · ');
+  // El «(2)» se cuenta por id entre TODOS los informes, como en la tabla: así nombra al mismo.
+  return fechas.map((x, i) => {
+    if (!r2(x)) return x;
+    const k = nombre(docs[i]), v = todos.filter((o) => nombre(o) === k).map((o) => String(o.id)).sort().indexOf(String(docs[i].id));
+    return v > 0 ? `${k} (${v + 1})` : k;
+  });
 }
 
 /* Límite y guía de la métrica para ESTE informe: el aislamiento, el mínimo del devanado
@@ -84,9 +88,15 @@ function peorAlFinal(m, conDato, base) {
   };
   return dias.flatMap((dia) => (dia.length < 2 ? dia : dia.map(peso).sort((a, b) => a.nivel - b.nivel || (a.y < b.y ? -1 : a.y > b.y ? 1 : 0)).map((p) => p.inf)));
 }
-// Un punto por día (el peor): estrella y delta del mismo día no son una evolución.
-const unoPorDia = (puntos, conDato) => puntos.map((p, i) => ({ ...p, inf: conDato[i] })).filter((p) => p.y != null)
-  .filter((p, i, l) => i === l.length - 1 || !mismaJornada(p.inf, l[i + 1].inf));
+// Un punto por día, el de peor VALOR: estrella y delta del mismo día no son una evolución, y
+// uno en duda no puede tapar que el otro subió.
+const unoPorDia = (m, puntos, conDato) => puntos.map((p, i) => ({ ...p, inf: conDato[i] })).filter((p) => p.y != null)
+  .reduce((l, p) => {
+    const u = l[l.length - 1];
+    if (!u || !mismaJornada(u.inf, p.inf)) l.push(p);
+    else if (m.invertir ? p.y <= u.y : p.y >= u.y) l[l.length - 1] = p;
+    return l;
+  }, []);
 
 /* La serie de una métrica: los informes que la traen, sus puntos y el contexto vigente.
  * Con `todos` entra también la reactancia medida sin placa ni tres fases: no tiene número
@@ -96,7 +106,7 @@ function serieDe(m, docs, base, todos = false) {
     || evaluarMultiNorma(m.key, null, contextoPrueba(m.key, inf, base)).consolidado.nivel >= 0);
   const conDato = peorAlFinal(m, docs.filter((inf) => escalar(m.key, inf, base) != null || conValor(inf)), base);
   if (!conDato.length) return null;
-  const x = rotulosX(conDato);
+  const x = rotulosX(conDato, docs);
   const vigente = conDato[conDato.length - 1];
   // Otro informe del mismo día, o uno más nuevo, trae esta prueba en duda (leída sin IA y sin
   // confirmar, por verificar, o con el detalle sin leer): el verde del vigente no vale.
@@ -159,9 +169,13 @@ export function anotarCambios(informes) {
  */
 export function bloquesTendencia(informes, base = {}) {
   const docs = ordenarInformes(informes);
+  const nivel = (m, s) => conDuda(m.key, s.pendiente, evaluarMultiNorma(m.key, s.puntos[s.puntos.length - 1].y, s.ctx).consolidado).nivel;
   return METRICAS_TENDENCIA.map((m) => ({ m, s: serieDe(m, docs, base) })).filter((e) => e.s).map(({ m, s }) => {
-    const { puntos, vigente, ctx } = s;
-    const ultimo = puntos[puntos.length - 1];
+    const { puntos, ctx } = s;
+    // Un informe sin número que graficar (solo el índice de polarización, solo la C1 del buje)
+    // también califica: si es peor, el resultado es el suyo, como en la tabla.
+    const todos = serieDe(m, docs, base, true), manda = nivel(m, todos) > nivel(m, s) ? todos : s;
+    const ultimo = manda.puntos[manda.puntos.length - 1];
     return {
       prueba: m.prueba,
       titulo: `Tendencia — ${m.titulo}`,
@@ -171,10 +185,10 @@ export function bloquesTendencia(informes, base = {}) {
       ...limitesDe(m, ctx),
       invertir: m.invertir === true,
       series: [{ nombre: m.titulo, puntos }],
-      porDia: unoPorDia(puntos, s.conDato).map(({ x, y }) => ({ x, y })),
+      porDia: unoPorDia(m, puntos, s.conDato).map(({ x, y }) => ({ x, y })),
       // Qué se califica en esta gráfica: el informe VIGENTE, con su contexto (la
       // placa del buje, la forma del patrón…), no el peor de la historia.
-      evaluado: { inf: vigente, pendiente: s.pendiente, familia: m.key, valor: ultimo.y, rotulo: String(ultimo.x) }
+      evaluado: { inf: manda.vigente, pendiente: manda.pendiente, familia: m.key, valor: ultimo.y, rotulo: String(ultimo.x) }
     };
   });
 }
@@ -232,14 +246,19 @@ export function analisisTendencia(informes, ctx = {}) {
     const ultimaFecha = conDato.filter((inf) => mismaJornada(inf, conDato[conDato.length - 1]));
     // El mayor cambio de los informes del último día, no solo el del vigente.
     const cambioHoy = reactancia && reactancia.slice(-ultimaFecha.length).reduce((p, c) => (c && (!p || Math.abs(c.d) >= Math.abs(p.d)) ? c : p), null);
-    const conY = unoPorDia(puntos, conDato);
+    const conY = unoPorDia(m, puntos, conDato), hoy = conY[conY.length - 1];
     const cambios = medidos ? cambiosMedidos(puntos, reactancia) : cambiosAnoAno(conY, m.invertir === true);
     const vigente = puntos[puntos.length - 1].y;
-    const previo = vigente != null && conY.length > 1 ? conY[conY.length - 2].y : null;
+    const previo = hoy && conY.length > 1 && ultimaFecha.includes(hoy.inf) ? conY[conY.length - 2].y : null;
     const mn = evaluarMultiNorma(m.key, vigente, ctxVigente);
     // Igual que en la tarjeta: lo que se leyó sin IA y nadie confirmó no sale en verde.
-    const porConfirmar = leidoSinConfirmar(s.pendiente, m.key) != null;
     const estado = mn ? conDuda(m.key, s.pendiente, mn.consolidado) : null;
+    // Solo se dice si explica el resultado: la duda de otro informe no le quita firmeza a un valor confirmado.
+    const sinIA = (inf) => leidoSinConfirmar(inf, m.key) != null;
+    const porConfirmar = sinIA(s.vigente) || (sinIA(s.pendiente) && estado !== mn.consolidado);
+    // Cada criterio, con su peor resultado entre los informes del último día: igual que la tabla.
+    const delDia = ultimaFecha.map((inf) => evaluarMultiNorma(m.key, escalar(m.key, inf, base), contextoPrueba(m.key, inf, base)).opticas);
+    const opticas = mn ? mn.opticas.map((o, i) => delDia.map((l) => l[i]).reduce((a, b) => (b.estado.nivel > a.estado.nivel ? b : a), o)) : [];
     const { limite, guia } = limitesDe(m, ctxVigente);
     // La recta se ajusta contra el AÑO, no contra el rótulo (que puede ser una fecha).
     const porAno = conY.map((p) => ({ x: ejeX(p.inf), y: p.y }));
@@ -252,7 +271,7 @@ export function analisisTendencia(informes, ctx = {}) {
       delta = deltaRel = cambioHoy ? cambioHoy.d : null;
       if (delta != null) tendencia = Math.abs(delta) <= UMBRALES.reactancia.sinCambio ? 'estable' : 'empeora';
     } else if (previo != null) {
-      delta = +(vigente - previo).toFixed(4);
+      delta = +(hoy.y - previo).toFixed(4);
       deltaRel = previo !== 0 ? +(delta / previo * 100).toFixed(2) : null; // % relativo informe→informe
       const estable = Math.abs(delta) <= Math.abs(previo) * 0.02; // ±2% relativo
       if (estable) tendencia = 'estable';
@@ -267,7 +286,7 @@ export function analisisTendencia(informes, ctx = {}) {
     return {
       key: m.key, titulo: m.titulo, unidad: m.unidad, invertir: m.invertir === true,
       puntos, vigente, previo, delta, deltaRel, tendencia, cambios, proyeccion,
-      estado, porConfirmar, divergen: !!(mn && mn.divergen), opticas: mn ? mn.opticas : [],
+      estado, porConfirmar, divergen: !!(mn && mn.divergen), opticas,
       recomendacion, accion, relevante: accion.relevante
     };
   }).filter(Boolean);

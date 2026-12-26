@@ -9,7 +9,7 @@ import { conCriterios, familiaCriterio } from '../assets/js/domain/pruebas_elect
 import { medirBloque, completarInforme, soloAislamiento, soloCollar, unirTand } from '../assets/js/domain/pruebas_electricas_medicion.js';
 import { familiaPrueba, tensionesKv, factorGohm } from '../assets/js/domain/pruebas_electricas_rotulos.js';
 import { desbalancePorToma, desviacionPorFase } from '../assets/js/domain/pruebas_electricas_fases.js';
-import { familiaMA, derivarTablaTAP, ordenarInformes, informeVigente, informesVigentes } from '../assets/js/domain/pruebas_electricas_bloques.js';
+import { familiaMA, derivarTablaTAP, ordenarInformes, informeVigente, informesVigentes, informesSinDia } from '../assets/js/domain/pruebas_electricas_bloques.js';
 import { evaluarMultiNorma, segmentarPorCuerpo, deltaExternas, esEquipoNuevo, pruebasEditadas, claveFila, filasCorregidas } from '../assets/js/domain/pruebas_electricas_multinorma.js';
 import { ESTADOS } from '../assets/js/domain/pruebas_electricas_semaforo.js';
 import { minNetaGohm, sanitizarInforme } from '../assets/js/domain/pruebas_electricas_schema.js';
@@ -351,6 +351,47 @@ describe('varios informes el mismo día: fechas, dudas y detalle sin leer', () =
         assert.equal(tend(l, 'tand').tendencia, 'mejora');
       });
     }
+  });
+  test('dos años con el mismo texto en la fecha no son el mismo día', () => {
+    for (const f of ['No indica', 's/f', 'Mayo', '15/03']) {
+      const l = [[2018, 0.12], [2021, 0.28], [2024, 0.44]].map(([ano, v]) => ({ id: String(ano), ano, fecha: f, tand: [{ valor_pct: v }] }));
+      for (const o of [l, l.slice().reverse()]) {
+        assert.deepEqual(informesVigentes(o).map((i) => i.id), ['2024'], f);
+        assert.deepEqual([tend(o, 'tand').previo, tend(o, 'tand').tendencia], [0.28, 'empeora'], f);
+      }
+    }
+    dorden(inf('a', 's/f', { tand: [{ valor_pct: 0.3 }] }), inf('b', 's/f', { tand: [{ valor_pct: 0.6 }] }), (l) => assert.equal(estadoVigente(l), NARANJA));
+  });
+  test('el año mal escrito no separa dos informes con la misma fecha', () => {
+    const l = [inf('d', '19/01/2024', { tand: [{ valor_pct: 0.3 }] }), { ...inf('y', '19/01/2024', { tand: [{ valor_pct: 0.5128 }] }), ano: 2023 }, inf('m', '10/01/2024', { tand: [{ valor_pct: 0.2 }] })];
+    for (const o of [l, l.slice().reverse()]) { assert.equal(estadoVigente(o), NARANJA); assert.equal(tend(o, 'tand').estado, NARANJA); }
+  });
+  test('el que no trae el día no se cuenta, pero se avisa', () => {
+    const d = inf('d', '19/01/2024', { tand: [{ valor_pct: 0.3 }] });
+    for (const f of ['', 'Enero de 2024', 'No indica']) dorden(d, inf('y', f, { tand: [{ valor_pct: 0.6 }] }), (l) => assert.deepEqual(informesSinDia(l).map((i) => i.id), ['y'], f));
+    for (const y of [inf('y', 'Mayo de 2024', {}), inf('y', '10/01/2024', {}), { ...inf('y', '', {}), ano: 2023 }]) dorden(d, y, (l) => assert.deepEqual(informesSinDia(l), []));
+    assert.deepEqual(informesSinDia([inf('a', '', {}), inf('b', '', {})]), []);
+  });
+  test('la duda de un informe no baja la medición del otro, ni se le cuelga', () => {
+    const v = { id: 'v', ano: 2022, fecha: '10/05/2022', tand: [{ valor_pct: 0.3 }] };
+    const sinIA = (pct) => inf('d', '19/01/2024', { config: 'delta', tand: [{ valor_pct: pct }], pdf: { estado: 'extraido' } });
+    dorden(sinIA(0.2), inf('y', '19/01/2024', { config: 'estrella', tand: [{ valor_pct: 0.49 }] }), (l) => {
+      const m = tend([v, ...l], 'tand');
+      assert.deepEqual([m.estado, m.porConfirmar, m.tendencia, m.delta], [AMBAR, true, 'empeora', 0.19]);
+      assert.deepEqual(resumenTendenciaParaIA([v, ...l])[0].puntos.map((p) => p.y), [0.3, 0.49]);
+    });
+    dorden(sinIA(0.3), inf('y', '19/01/2024', { config: 'estrella', tand: [{ valor_pct: 0.6 }] }), (l) => assert.deepEqual([tend(l, 'tand').estado, tend(l, 'tand').porConfirmar], [NARANJA, false]));
+    dorden(sinIA(0.3), inf('y', '19/01/2024', { sin_detalle: true }), (l) => assert.deepEqual([tend(l, 'tand').estado, tend(l, 'tand').porConfirmar], [AMBAR, true]));
+  });
+  test('cada norma muestra su peor resultado del día, y la gráfica no aprueba lo que la tabla rechaza', () => {
+    // Uno falla por NETA (3 GΩ) y el otro por IEEE (IP 1.05): se ven las dos.
+    const a = inf('a', '19/01/2024', { config: 'delta', aislamiento: [{ gohm: 20 }], ip_min: 1.05 }), b = inf('b', '19/01/2024', { config: 'estrella', aislamiento: [{ gohm: 3 }], ip_min: 2.3 });
+    dorden(a, b, (l) => assert.deepEqual(segmentarPorCuerpo(tend(l, 'aislamiento')).map((c) => [c.id, c.estado]), [['NETA', NARANJA], ['IEEE', NARANJA]]));
+    dorden(inf('a', '19/01/2024', { aislamiento: [{ gohm: 20 }] }), inf('b', '19/01/2024', { ip_min: 0.92 }), (l) => {
+      const g = bloquesTendencia(l).find((x) => x.prueba === 'aislamiento');
+      assert.equal(medirBloque(g).mn.consolidado, tend(l, 'aislamiento').estado);
+      assert.equal(g.evaluado.inf.id, 'b');
+    });
   });
   test('si falta leer uno, el verde de otro no aprueba la unidad', () => {
     const sano = inf('d', '19/01/2024', { tand: [{ valor_pct: 0.3 }] });

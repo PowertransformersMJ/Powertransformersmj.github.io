@@ -40,6 +40,25 @@ describe('F1 · ningún PDF guardado se pierde', () => {
   });
 });
 
+describe('un PDF leído sin IA toma la fecha del nombre del archivo', () => {
+  const SIN_IA = () => { throw new Error('sin saldo'); };
+  const ESTRELLA = TEXTO.replace(/\d\d\/\d\d\/\d{4}/g, '');
+  test('estrella sin IA y delta con IA, el mismo día: cuentan los dos', async () => {
+    await sembrar('D1', PLACA); N.ia = respuesta({ ano: 2024, fecha: '19/01/2024', config: 'delta', tand: [{ code: 'CH', valor_pct: 0.3 }] });
+    await P.subir('D1', [{ nombre: '240119 delta.pdf', texto: TEXTO, marca: 'delta' }]);
+    N.ia = SIN_IA;
+    await P.subir('D1', [{ nombre: '240119 estrella.pdf', texto: ESTRELLA, marca: 'estrella' }], { decision: 'nuevo' });
+    assert.deepEqual(informes('D1').map((d) => [d.fecha, d.ano]), [['19/01/2024', 2024], ['19/01/2024', 2024]]);
+  });
+  test('sin fecha en el nombre no se inventa, y volver a subirlo pregunta', async () => {
+    await sembrar('D2', PLACA); N.ia = SIN_IA;
+    await P.subir('D2', [{ nombre: 'estrella 2024.pdf', texto: ESTRELLA + ' 2024', marca: 'uno' }]);
+    assert.deepEqual(informes('D2').map((d) => [d.fecha || '', d.ano]), [['', 2024]]);
+    await P.subir('D2', [{ nombre: '240119 estrella.pdf', texto: ESTRELLA, marca: 'dos' }], { decision: 'reemplazar' });
+    assert.deepEqual(informes('D2').map((d) => [d.fecha, N.archivos.get(d.pdf.storagePath)]), [['19/01/2024', 'dos']]);
+  });
+});
+
 describe('reemplazar un informe nunca deja la unidad sin ninguno', () => {
   const m = { ano: 2024, fecha: '19/01/2024', tand: [{ code: 'CH', valor_pct: 0.32 }] };
   const primera = async (s) => { await sembrar(s, PLACA); N.ia = respuesta(m); await P.subir(s, [{ nombre: 'informe.pdf', texto: TEXTO, marca: 'original' }]); };
