@@ -7,7 +7,7 @@ import { completarInforme, unirTand, medirBloque } from '../assets/js/domain/pru
 import { esIP, tensionesKv, noSonDeHoy } from '../assets/js/domain/pruebas_electricas_rotulos.js';
 import { pruebasEditadas, marcaNucleo, leidoSinConfirmar } from '../assets/js/domain/pruebas_electricas_multinorma.js';
 import { conCriterios } from '../assets/js/domain/pruebas_electricas_criterios.js';
-import { informeVigente } from '../assets/js/domain/pruebas_electricas_bloques.js';
+import { informeVigente, sanitizarBloques } from '../assets/js/domain/pruebas_electricas_bloques.js';
 import { analisisTendencia, anotarCambios, bloquesTendencia } from '../assets/js/domain/pruebas_electricas_tendencia.js';
 import { ESTADOS } from '../assets/js/domain/pruebas_electricas_semaforo.js';
 import { minNetaGohm } from '../assets/js/domain/pruebas_electricas_schema.js';
@@ -275,6 +275,79 @@ describe('solo califica la medida de HOY, en todas las pruebas', () => {
     // Dos bloques con la misma serie: el título añadido no la vuelve de fábrica.
     const u = unirTand([bloque('tand', 'FP 2 kV', '%', serie('FP (%)', { CH: 0.3 })), bloque('tand', 'FP 10 kV – comparación con fábrica', '%', serie('FP (%)', { CH: 1.3 }), serie('Fábrica (%)', { CH: 0.3 }))], 2024);
     assert.deepEqual(u.series.filter((s) => s.puntos.some((p) => p.deOtro)).map((s) => s.nombre), ['Fábrica (%)']);
+  });
+  test('tomas con letra (A, B, C, D, E): la letra del eje no es la fase', () => {
+    const T = ['A', 'B', 'C', 'D', 'E'], o = (ys, pre = '') => Object.fromEntries(T.map((x, i) => [pre + x, ys[i]]));
+    const tres = (p, u, a, b, c, pre) => [{ ...bloque(p, 'Ensayo por toma', u, serie('Fase A', o(a, pre)), serie('Fase B', o(b, pre)), serie('Fase C', o(c, pre))), eje_x: 'Posición del TAP' }];
+    for (const pre of ['', 'Tap ']) {
+      const exc = (c0) => tres('excitacion', 'mA', [17.9, 18.4, 18.9, 19.4, 20], [11.6, 12, 12.3, 12.6, 13], [c0, 18.7, 19.2, 19.7, 20.3], pre);
+      da('excitacion', exc(22.9), NARANJA, {}, P20, 'falla en la toma A'); da('excitacion', exc(18.1), VERDE, {}, P20);
+      da('relacion', tres('relacion', '', [2.625, 2.5625, 2.5, 2.4375, 2.375], [2.6258, 2.5633, 2.5008, 2.4382, 2.3757], [2.6266, 2.564, 2.5015, 2.439, 2.3764], pre), VERDE, {}, P20);
+      da('resistencia', tres('resistencia', 'Ω', [1.42, 1.38, 1.34, 1.3, 1.26], [1.424, 1.384, 1.344, 1.304, 1.264], [1.422, 1.382, 1.342, 1.302, 1.262], pre), VERDE, {}, P20);
+    }
+    const una = Object.fromEntries(T.map((x, i) => [x, { y: [63, 61.5, 60, 58.5, 57][i] + 0.02, extra: { 'Calc. ratio': [63, 61.5, 60, 58.5, 57][i] } }]));
+    da('relacion', [{ ...bloque('relacion', 'Turns ratio', '', serie('Measured ratio', una)), eje_x: 'TAP' }], VERDE, {}, P20, 'monofásico');
+  });
+  test('los bornes de baja en minúscula o pegados son fases', () => {
+    const at = { ...bloque('resistencia', 'Resistencia de devanados AT', 'Ω', serie('Fase A', { 3: 1.4 }), serie('Fase B', { 3: 1.401 }), serie('Fase C', { 3: 1.402 })), eje_x: 'TAP' };
+    for (const x of [['BT-a', 'BT-b', 'BT-c'], ['an', 'bn', 'cn'], ['ab', 'bc', 'ca']]) for (const [b, e] of [[21, ROJO], [19.31, VERDE]]) {
+      da('resistencia', [at, bloque('resistencia', 'Resistencia de devanados BT', 'mΩ', serie('R medida (mΩ)', { [x[0]]: 19.3, [x[1]]: b, [x[2]]: 19.32 }))], e, {}, P20, x[0]);
+    }
+  });
+  test('relación: el error permitido, el de otro año o el del equipo no es la desviación de hoy', () => {
+    const r = (ex, y = 8.066) => [bloque('relacion', 'Relación de transformación AT/BT', '', ...['A', 'B', 'C'].map((x) => serie('Fase ' + x, { 1: { y, extra: ex } })))];
+    for (const [k, v] of [['Error máx. permitido (%)', 0.5], ['Diferencia entre fases (%)', 0.02], ['Error de medición (%)', 0.05], ['Desviación NETA (%)', 0.5], ['%DIF 2021', 0.1]]) {
+      da('relacion', r({ 'Relación teórica': 7.97, [k]: v }), ROJO, {}, DOS, k); da('relacion', r({ [k]: v, 'Relación teórica': 7.97 }, 7.975), VERDE, {}, DOS, k);
+    }
+    da('relacion', r({ '%DIF 2021': 0.1, '%DIF 2024': 1.2 }), ROJO, {}, DOS);
+    da('relacion', r({ 'Desviación máx. (%)': 1.2 }), ROJO, {}, DOS, 'si es la única desviación, cuenta');
+    da('relacion', [bloque('relacion', 'Relación', '', serie('Fase A', { 1: 8 }), serie('Fase B', { 1: 8 }), serie('Fase C', { 1: 8 }), serie('Desviación máx. (%)', { 1: 1.2 }))], ROJO, {}, DOS);
+    for (const k of ['Relación nom.', 'Nominal TTR', 'Valor nominal', 'Nom. ratio', 'Relación ideal']) { da('relacion', r({ [k]: 7.97 }), ROJO, {}, DOS, k); da('relacion', r({ [k]: 7.97 }, 7.975), VERDE, {}, DOS, k); }
+  });
+  test('relación: la «diferencia entre fases» publicada cuenta como tal, y la teórica sola no es una lectura', () => {
+    const r = (ex, y = 7.975) => [bloque('relacion', 'Relación de transformación AT/BT', '', ...['A', 'B', 'C'].map((x) => serie('Fase ' + x, { 1: { y, extra: ex } })))];
+    da('relacion', r({ 'Relación teórica': 7.97, 'Diferencia entre fases (%)': 1.2 }), ROJO, {}, DOS); da('relacion', r({ 'Relación teórica': 7.97, 'Diferencia entre fases (%)': 0.02 }), VERDE, {}, DOS);
+    da('relacion', r({ 'Relación teórica': 7.97, 'Diferencia máx. permitida entre fases (%)': 1.2 }), VERDE, {}, DOS, 'un límite no es una lectura');
+    for (const k of ['Relación teórica', 'Nominal TTR', 'Error máx. permitido (%)']) assert.equal(tarjeta('relacion', [bloque('relacion', 'Turns ratio', '', serie(k, { A: 7.97, B: 8.1 }))], {}, DOS).estado.nivel, -1, k);
+    da('relacion', [bloque('relacion', 'Turns ratio', '', serie('Nominal TTR', { 1: { y: 7.97, extra: { '%DIF': 1.2 } } }))], ROJO, {}, DOS, 'el %DIF publicado cuenta aunque falte la medida');
+  });
+  test('el rótulo no se corta antes de leerlo, ni se pierden columnas del punto', () => {
+    // Como llegan de la IA: pasan primero por el saneador, que es quien cortaba.
+    const L = 'Factor de potencia corregido a 20 °C', da2 = (k, bs, ...r) => da(k, sanitizarBloques(bs).bloques, ...r);
+    da2('tand', [bloque('tand', 'FP', '%', serie('FP medido a 10 kV (%)', { CH: { y: 1.4, extra: { [L + ' – fábrica (%)']: 0.22 } }, CL: 0.3 }))], ROJO, {}, P20);
+    da2('tand', [bloque('tand', 'FP', '%', serie('FP medido (%)', { CH: { y: 1.5, extra: { [L + ' (%)']: 1.1, [L + ' (%) – fábrica']: 0.3 } } }))], ROJO, {}, P20);
+    da2('tand', [bloque('tand', 'FP', '%', serie('FP medido (%)', { CH: 1.3 }), serie('Factor de potencia de devanados corregido a 20 °C (%) – valor de fábrica', { CH: 0.3 }))], ROJO, {}, P20);
+    const megger = { '15 s': 5.1, '30 s': 5.9, '45 s': 6.3, '2 min': 6.6, '3 min': 6.4, '4 min': 6.1, '5 min': 5.9, '10 min': 5.2, DAR: 1.1, IP: 0.8 };
+    da2('aislamiento', [bloque('aislamiento', 'Resistencia de aislamiento a 5 kV', 'GΩ', serie('Aislamiento (GΩ)', { 'AT–BT+T': { y: 6.5, extra: megger } }))], ROJO, {}, P20, 'el IP viene en la columna 10');
+  });
+  test('lo garantizado, lo típico o la puesta en servicio no corrigen la lectura de hoy', () => {
+    for (const k of ['FP a 20 °C puesta en servicio (%)', 'Tan δ garantizada a 20 °C (%)', 'FP de referencia a 20 °C (%)', 'FP a 20 °C recepción (%)']) da('tand', [bloque('tand', 'FP', '%', serie('FP medido (%)', { CH: { y: 1.4, extra: { [k]: 0.2 } } }))], ROJO, {}, P20, k);
+    da('aislamiento', [bloque('aislamiento', 'Aislamiento', 'GΩ', serie('R 1 min (GΩ)', { 'AT–T': { y: 2.1, extra: { 'R de referencia a 20 °C (GΩ)': 30 } } }))], NARANJA, {}, P20);
+  });
+  test('tan δ: corregida solo en la tabla, sin unidad, y de otro ensayo en su propio bloque', () => {
+    const doble = (y, c) => [{ ...bloque('tand', 'Overall power factor', '%', serie('% PF Meas.', { CH: y, CL: 0.3 })), tabla: { columnas: ['Sección', '% PF Meas.', '% PF Corr.', 'Corr Fctr'], filas: [['CH', y, c, 1.2], ['CL', 0.3, 0.3, 1]] } }];
+    da('tand', doble(0.46, 0.63), NARANJA, {}, P20); da('tand', doble(0.6, 0.41), VERDE, {}, P20);
+    for (const u of ['', '-']) assert.equal(tarjeta('tand', [bloque('tand', 'Tan δ de devanados', u, serie('tan δ', { CH: 0.013, CL: 0.0029 }))], {}, P20).estado.nivel, -1, 'no se adivina si es 1.3 %');
+    const viejo = (ch, cl = 0.4) => [bloque('tand', 'Factor de potencia – ensayo 2024', '%', serie('FP 2024 (%)', { CH: ch, CL: 0.3 })), bloque('tand', 'Factor de potencia – ensayo 2019', '%', serie('FP 2019 (%)', { CH: 1.4, CL: cl }))];
+    da('tand', viejo(0.3), VERDE, {}, P20); da('tand', viejo(1.3), ROJO, {}, P20); da('tand', viejo(0.3).slice(1), ROJO, {}, P20, 'si es el único, cuenta');
+    const filas = (bs) => [...gruposDe('tand', [{ ano: 2024, label: '2024', bloques: bs, kvs: P20, minNeta: 5 }]).values()].flat().map((e) => filaDe('tand', e.inf, e.a, e.bloque));
+    assert.deepEqual(filas(viejo(0.3)).map((q) => [q.estado, q.deOtro]), [['ok', false], ['na', true]], 'la tabla dice lo mismo que la tarjeta');
+    const parcial = [bloque('tand', 'FP', '%', serie('Tan δ @ 2 kV', { CL: 0.3 })), bloque('tand', 'FP – 2019', '%', serie('2019', { CH: 0.6, CL: 1.4 }))];
+    da('tand', parcial, NARANJA, {}, P20, 'la CH de 2019 es la única'); assert.deepEqual(filas(parcial).map((q) => q.estado), ['ok', 'inv']);
+  });
+  test('bujes: varios bloques, varias capacitancias y la placa con otros nombres', () => {
+    const b = (t, u, ...s) => bloque('bushing', t, u, ...s), cap = b('Capacitancia de bujes C1', 'pF', serie('Cap. medida (pF)', { H1: 401 }), serie('Cap. placa (pF)', { H1: 400 }));
+    for (const [y, e] of [[0.95, ROJO], [0.31, VERDE]]) da('bushing', [cap, b('Factor de potencia de bujes C1', '%', serie('Tan δ medida (%)', { H1: y }), serie('Tan δ placa (%)', { H1: 0.3 }))], e, {}, DOS, 'capacitancia primero');
+    const lado = (t, c) => b(t, '%', serie('Tan δ a 20 °C (%)', { 'Fase A': { y: 0.35, extra: { 'Tan δ placa (%)': 0.35, 'Cap. placa (pF)': 400, 'Cap. medida (pF)': c } } }));
+    da('bushing', [lado('Bujes lado 110 kV (C1)', 401), lado('Bujes lado 13.8 kV (C1)', 560)], NARANJA, {}, DOS); da('bushing', [lado('Bujes lado 110 kV (C1)', 401), lado('Bujes lado 13.8 kV (C1)', 402)], VERDE, {}, DOS);
+    for (const k of ['Cap. puesta en servicio (pF)', 'Cap. recepción (pF)', 'Cap. línea base (pF)']) da('bushing', [b('Bujes AT (C1)', '%', serie('Tan δ (%)', { H1: { y: 0.35, extra: { 'Tan δ placa (%)': 0.35, 'Cap. placa (pF)': 400, [k]: 401, 'Cap. medida (pF)': 520 } } }))], NARANJA, {}, DOS, k);
+    const C = { 'Cap. placa (pF)': 400, 'Cap. medida (pF)': 401 };
+    for (const k of ['TAN Δ PLACA (%)', 'tg δ placa (%)', 'FP nom. (%)', 'Rated PF (%)']) da('bushing', [b('Bujes C1', '%', serie('Medido', { H1: { y: 0.95, extra: { [k]: 0.3, ...C } } }))], ROJO, {}, DOS, k);
+    da('bushing', [b('Bushing C1 power factor', '%', serie('Measured', { H1: 0.95 }), serie('Nameplate', { H1: 0.3 }))], ROJO, {}, DOS);
+  });
+  test('desbalance ya en %, y GΩ dicho solo en el nombre de la serie', () => {
+    for (const k of ['Criterio NETA', 'IEEE C57.152', 'Tolerancia', '2021', 'FAT', 'Máx. admisible']) da('resistencia', [bloque('resistencia', 'Desbalance de resistencia de devanados AT', '%', serie('Desbalance (%)', { 1: 7 }), serie(k, { 1: 2 }))], ROJO, {}, DOS, k);
+    for (const u of ['', 'Aislamiento (GΩ)', 'valor']) da('aislamiento', [bloque('aislamiento', 'Resistencia de aislamiento', u, serie('Aislamiento (GΩ)', { 'AT–T': 1.2 }), serie('IP', { 'AT–T': 1.8 }))], NARANJA, {}, DOS, u);
   });
   test('tan δ: «AT–Tierra (CH)» corregida es la CH guardada en caliente', () => {
     const med = [0.62, 0.55, 0.58], cor = [0.41, 0.36, 0.38], inf = { tand: ['CH', 'CHL', 'CL'].map((code, i) => ({ code, valor_pct: med[i] })) };

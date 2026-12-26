@@ -230,6 +230,9 @@ export const sinLimites = (series) => {
 
 // «TAP inicial» o «tensión inicial» es un punto de la misma prueba, no un ensayo anterior.
 const RE_PUNTO_INICIAL = /(tap|toma|posicion|pos|derivacion|tension|voltaje)\.?\s*((no?\.?|n°|#)?\s*\d+\w?)?\s*\(?\s*inicial/g;
+// Otra época u otra fuente que `deOtroEnsayo` no puede dar por vieja si va sola («prueba de
+// puesta en servicio» puede ser la de hoy), pero que no corrige la lectura que tiene al lado.
+export const deOtraFuente = (rotulo) => /(?<!temp\w*\.? (de )?)referencia|reference|baseline|linea base|garantiz|guarant|esperad|expected|diseno|tipic|promedio|average|puesta en servicio|recepcion|ultimo ensayo|rutina|routine|certificad|antes del? /.test(sinNota(llano(rotulo)));
 export const esPrevio = (rotulo) => /anterior|previ[oa]|previous|historic|(^|[^a-z])inicial/.test(llano(rotulo).replace(RE_PUNTO_INICIAL, ' '));
 // El año de una norma («C57.152-2013») no es el de un ensayo, ni «2000 V» es un año.
 const RE_CITA = /(?:ieee|ansi|neta|ats|mts|astm|iec|ntc|c57|std)[^()·;,]*/g;
@@ -297,7 +300,7 @@ export function noSonDeHoy(bloque) {
   // Un «máx.» corregido se nombra siempre: cuenta como lectura, pero no como la corregida.
   const deSerie = lecturas.filter((r) => aparte(r) && (!cuentan.has(r) || (lecturas.length > 1 && esTope(r) && !esLimiteNorma(r) && !deOtroEnsayo(rotulo(r), ano))));
   const columnas = series.flatMap((s) => s.puntos.flatMap((p) => Object.keys((p && p.extra) || {})))
-    .filter((k) => aparte(k) && !esIP(k) && !esDAR(k) && !/dif|desv|error|delta|placa|teoric|calculad/.test(llano(k)));
+    .filter((k) => (aparte(k) || (deOtraFuente(k) && /corr|20\s*°/.test(llano(k)))) && !esIP(k) && !esDAR(k) && !/dif|desv|error|delta|placa|teoric|calculad/.test(llano(k)));
   // Un bloque que solo trae la columna del límite queda sin dato: también se dice.
   const soloLimite = medibles.length || familia === 'relacion' ? [] : series.map((s) => String(s.nombre)).filter(esLimiteNorma);
   return [...new Set([...deSerie, ...soloLimite, ...columnas])];

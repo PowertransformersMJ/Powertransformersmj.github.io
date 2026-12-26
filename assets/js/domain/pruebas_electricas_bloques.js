@@ -63,7 +63,7 @@ export function sanitizarPunto(p) {
   const src = p || {};
   const xNum = num(src.x);
   const out = {
-    x: xNum != null ? xNum : str(src.x, 40), // número si se puede; si no, etiqueta
+    x: xNum != null ? xNum : str(src.x, 120), // número si se puede; si no, etiqueta
     y: num(src.y)
   };
   // "verificar": el informe marca este valor como dudoso / a confirmar → el
@@ -76,9 +76,9 @@ export function sanitizarPunto(p) {
   // tabla. Mapa {etiqueta: número}, acotado.
   if (src.extra && typeof src.extra === 'object' && !Array.isArray(src.extra)) {
     const e = {};
-    for (const k of Object.keys(src.extra).slice(0, 8)) {
+    for (const k of Object.keys(src.extra).slice(0, 24)) {
       const v = num(src.extra[k]);
-      if (v != null) e[str(k, 40)] = v;
+      if (v != null) e[str(k, 120)] = v; // el final del rótulo dice si es de fábrica o de otro año: no se corta
     }
     if (Object.keys(e).length) out.extra = e;
   }
@@ -93,7 +93,7 @@ export function sanitizarSerie(s) {
     .map(sanitizarPunto)
     .filter((pt) => pt.y != null || pt.x !== '');
   return {
-    nombre: str(src.nombre, 60),
+    nombre: str(src.nombre, 120),
     color: str(src.color, 24),  // opcional; el render asigna paleta si falta
     puntos
   };
@@ -102,7 +102,7 @@ export function sanitizarSerie(s) {
 /* ─── Tabla de detalle (genérica, acotada) ───────────────────── */
 export function sanitizarTabla(t) {
   const src = t || {};
-  const columnas = arr(src.columnas).slice(0, LIMITES.COLS).map((c) => str(c, 60));
+  const columnas = arr(src.columnas).slice(0, LIMITES.COLS).map((c) => str(c, 120));
   const filas = arr(src.filas).slice(0, LIMITES.FILAS).map((fila) =>
     arr(fila).slice(0, LIMITES.COLS).map((cell) => str(cell, 80)));
   return { columnas, filas };
@@ -182,7 +182,7 @@ export function derivarTablaTAP(bloque) {
   // Clave `extra` que YA es la desviación reportada por el informe (p.ej. "%DIF"
   // en relación = desviación vs placa). Si existe, la columna Desv. la usa en vez
   // de derivarla vs promedio (consistente con la gráfica de desviación).
-  const devKey = familiaPrueba(bloque) === 'relacion' ? claveDesviacion(series) : null;
+  const devKey = familiaPrueba(bloque) === 'relacion' ? claveDesviacion(series, bloque.informe && bloque.informe.ano) : null;
 
   // Solo se comparan FASES del mismo devanado: ni AT con MT, ni 2 kV con 10 kV.
   const entreFases = new Map(desbalancePorToma(bloque.prueba, bloque).map((d) => [String(d.x), d.y]));

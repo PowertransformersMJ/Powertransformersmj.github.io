@@ -11,7 +11,7 @@
 // ══════════════════════════════════════════════════════════════
 
 import { deltaExternas, fasesABC, formaExcitacion } from './pruebas_electricas_multinorma.js';
-import { llano, faseDe, parDe, devanadoDe, restoDe, familiaPrueba, esCapacitancia, seriesDeHoy, sinLimites, deOtroEnsayo } from './pruebas_electricas_rotulos.js';
+import { llano, faseDe, parDe, devanadoDe, restoDe, familiaPrueba, esCapacitancia, seriesDeHoy, sinLimites, deOtroEnsayo, esLimiteNorma, esTope } from './pruebas_electricas_rotulos.js';
 
 const num = (v) => {
   if (v === '' || v == null || typeof v === 'boolean') return null;
@@ -58,6 +58,13 @@ function seriesMedidas(bloque) {
   return seriesDeHoy(bloque, deOtro.length ? deOtro : todas);
 }
 
+// «BT-a», «LV r», «an», «ab»: el rótulo entero es el borne de baja, en minúscula o pegado.
+const RE_BORNE = /^(?:(?:at|mt|bt|hv|lv)\s*[-:·(]?\s*)?(?:([abcrstuvw])\s*-?\s*[n0]?|(ab|bc|ca|ac|ba|cb))\)?$/;
+const FASE_DE = { r: 'A', s: 'B', t: 'C', u: 'A', v: 'B', w: 'C' };
+const faseCorta = (t) => { const m = llano(t).match(RE_BORNE); return m ? (m[2] || FASE_DE[m[1]] || m[1]).toUpperCase() : null; };
+const faseRotulo = (t) => faseDe(t) || parDe(t) || faseCorta(t);
+const restoRotulo = (t) => (faseCorta(t) ? '' : restoDe(t));
+
 /**
  * Lecturas comparables entre sí: mismo devanado, misma toma, una por fase.
  * @param {object} bloque
@@ -69,10 +76,16 @@ export function gruposDeFases(bloque) {
   const varias = series.length > 1 && !(ns.some(cor) && !ns.every(cor)) && !ns.every((t) => /(^|[^a-z])(tap|toma|pos\w*)\.?\s*\d/.test(t));
   // El nombre de la serie dice la fase solo si las series son fases DISTINTAS: una sola
   // serie llamada «R» es la resistencia, no la fase R.
-  const faseSerie = (s) => faseDe(s.nombre) || parDe(s.nombre);
+  const faseSerie = (s) => faseRotulo(s.nombre);
   const seriesSonFases = new Set(series.map(faseSerie).filter(Boolean)).size >= 2;
   // Entre dos fases (AB) se mide casi el doble que de fase a neutro (A): no se comparan.
   const entre = (t) => (parDe(t) ? 'par' : '');
+  // Tomas con letra (A, B, C, D, E): si UNA serie de fase recorre varias «fases» en el eje, o el
+  // eje es la toma y llega a D, son tomas.
+  const enEje = (p) => (typeof (p && p.x) === 'number' ? null : faseRotulo(String((p && p.x) ?? '')));
+  const xSonTomas = seriesSonFases
+    ? series.some((s) => new Set(arr(s.puntos).map(enEje).filter(Boolean)).size > 1 && new Set(arr(s.puntos).map((p) => devanadoDe(p && p.x))).size === 1)
+    : /(^|[^a-z])(taps?|tomas?|posic\w*|deriv\w*)([^a-z]|$)/.test(llano(bloque && bloque.eje_x)) && series.some((s) => arr(s.puntos).some((p) => /^((tap|toma|pos\w*)\.?\s*)?[d-g]$/.test(llano(p && p.x))));
   const grupos = new Map();
   for (const s of series) {
     const nombre = String(s.nombre == null ? '' : s.nombre);
@@ -82,17 +95,17 @@ export function gruposDeFases(bloque) {
       const y = num(p && p.y);
       if (y == null) continue;
       const x = String(p.x == null ? '' : p.x);
-      const faseX = typeof p.x === 'number' ? null : (faseDe(x) || parDe(x));
+      const faseX = xSonTomas ? null : enEje(p);
       const dev = devanadoDe(nombre) || (typeof p.x === 'number' ? '' : devanadoDe(x));
       let clave;
       // «MT - Fase A» con x = «MT-A»: el eje repite la fase, no es una toma distinta.
-      const toma = faseS && faseX ? restoDe(x) : x;
-      if (faseS) clave = [dev, restoDe(nombre), toma, entre(nombre)];
-      else if (faseX) clave = [dev, llano(nombre), restoDe(x), entre(x)];
+      const toma = faseS && faseX ? restoRotulo(x) : x;
+      if (faseS) clave = [dev, restoRotulo(nombre), toma, entre(nombre)];
+      else if (faseX) clave = [dev, llano(nombre), restoRotulo(x), entre(x)];
       else if (varias) clave = [dev, '', x];
       else continue; // una sola serie sin fases: son tomas, no se comparan entre sí
       const k = clave.join('|');
-      const resto = restoDe(x).replace(/\bdev\d\b/g, ' ').trim(); // el borne IEC no es una toma
+      const resto = restoRotulo(x).replace(/\bdev\d\b/g, ' ').trim(); // el borne IEC no es una toma
       if (!grupos.has(k)) grupos.set(k, { dev, x: faseX ? (resto || dev || 'todas') : p.x, fases: [] });
       grupos.get(k).fases.push({ fase: faseDe(faseS ? nombre : faseX ? x : ''), nombre: faseS || !faseX ? nombre : x, y, punto: p });
     }
@@ -124,7 +137,9 @@ export function desbalanceFases(prueba, nombres, valores) {
 const enPct = (bloque) => /%/.test((bloque && bloque.unidad) || '');
 const enVatios = (bloque) => /^\s*[mk]?w(att|$|[^a-z])/i.test((bloque && bloque.unidad) || '');
 const mayorAbs = (bloque) => {
-  const v = seriesMedidas(bloque).flatMap((s) => arr(s.puntos)).map((p) => num(p && p.y)).filter((y) => y != null).map(Math.abs);
+  // «Desbalance (%)» es aquí la lectura, aunque en un bloque de ohmios sea un acompañante.
+  const dichas = sinLimites(arr(bloque && bloque.series).filter((s) => arr(s && s.puntos).length && /desb|desv|dif|%|δ|∆/.test(llano(s.nombre))));
+  const v = seriesDeHoy(bloque, [...new Set([...dichas, ...seriesMedidas(bloque)])]).flatMap((s) => arr(s.puntos)).map((p) => num(p && p.y)).filter((y) => y != null).map(Math.abs);
   return v.length ? Math.max(...v) : null;
 };
 const deltaGrupo = (familia, g) => desbalanceFases(familia, g.fases.map((f) => f.nombre), g.fases.map((f) => f.y));
@@ -189,14 +204,27 @@ export function formaBloque(bloque) {
 const RE_DESV = /(^|[^a-z])(dif|diferencia|desv|desviacion|error|err)([^a-z]|$)/;
 const RE_DESV_PCT = /[δ∆]|(^|[^a-z])(dev|deviation|variac\w*|dif\w*|desv\w*)([^a-z]|$)/;
 const RE_OTRA = /angul|minut|\(min\)|grados|\bma\b|tension|voltaje|\(k?v\)|prom|anterior|previo/;
-const sinFase = (t) => t.replace(/(fase|phase|ph)\s*[-:.]?\s*[abcrstuvw123](?![a-z0-9])/g, ' ');
+const sinFase = (t) => t.replace(/(fase|phase|ph)(?!s(?![a-z0-9]))\s*[-:.]?\s*[abcrstuvw123](?![a-z0-9])/g, ' ');
 function esDesviacion(k) {
   const t = sinFase(llano(k));
   return (RE_DESV.test(t) || (/%/.test(t) && RE_DESV_PCT.test(t))) && !/fase/.test(t) && !RE_OTRA.test(t);
 }
-const RE_TEORICA = /teor|theor|calculad|calculated|(^|[^a-z])calc([^a-z]|$)|esperad|expected|^(nominal|placa)$|(^|[^a-z])(rel|relac\w*|ratio|ttr)([^a-z].*)?[^a-z](placa|nominal|nameplate)|(nominal|nameplate|rated) ratio/;
+const RE_TEORICA = /teor|theor|calculad|calculated|(^|[^a-z])calc([^a-z]|$)|esperad|expected|^(valor )?(nom(inal)?|placa|ideal)\.?$|(^|[^a-z])(rel|relac\w*|ratio|ttr|rt)([^a-z].*)?[^a-z](placa|nom|nominal|nameplate|ideal)([^a-z]|$)|(^|[^a-z])(nom|nominal|nameplate|rated|np|ideal|theo|cal)\.? (turns )?(ratio|ttr)([^a-z]|$)/;
+// Ni el error permitido, ni el del equipo, ni el de otro año son la desviación de hoy: solo valen a falta de otra.
+const RE_ERROR_AJENO = /medicion|equipo|instrument|incertid|exactitud|accuracy|(^|[^a-z])(neta|ieee|norma)([^a-z]|$)/;
+const esDudosa = (k, ano) => esTope(k) || deOtroEnsayo(k, ano) || RE_ERROR_AJENO.test(llano(k));
+// «Diferencia entre fases (%)» no es la desviación contra la placa, pero NETA D.3 también la limita.
+const ENTRE = 'Diferencia entre fases (%)';
+const esEntreFases = (k) => /(dif|desv|desb|variac)\w*.*entre (las )?(fases|bobinas)/.test(llano(k)) && !/angul|minut|grados/.test(llano(k));
 const RE_NO_TEORICA = /volt|corriente|current|potencia|limite|minim|maxim|medid|measured/;
 const esTeorica = (k) => { const t = sinToma(llano(k).replace(/(rel\w*|ratio)\.? de (tension|voltaje)\w*/, 'relacion')).trim(); return RE_TEORICA.test(t) && !RE_OTRA.test(t) && !RE_NO_TEORICA.test(t); };
+
+// Qué es una columna o serie que acompaña a la relación medida (null = es la medida).
+function tipoRelacion(n, ano) {
+  if (esEntreFases(n)) return esLimiteNorma(n) || esDudosa(n, ano) ? 'límite' : ENTRE;
+  if (esDesviacion(n)) return esLimiteNorma(n) ? 'límite' : esDudosa(n, ano) ? 'dudosa' : '%DIF';
+  return esTeorica(n) ? 'Relación teórica' : null;
+}
 
 /**
  * La relación teórica y el %DIF a veces no vienen en el punto sino en una serie aparte o
@@ -206,7 +234,8 @@ const esTeorica = (k) => { const t = sinToma(llano(k).replace(/(rel\w*|ratio)\.?
 export function conAcompanantes(bloque) {
   const series = arr(bloque && bloque.series);
   if (enPct(bloque)) return bloque;
-  const tipo = (n) => (esDesviacion(n) ? '%DIF' : esTeorica(n) ? 'Relación teórica' : null);
+  const ano = num(bloque && bloque.informe && bloque.informe.ano);
+  const tipo = (n) => tipoRelacion(n, ano);
   const aparte = series.filter((s) => tipo(s && s.nombre)), propias = series.filter((s) => !tipo(s && s.nombre));
   const cols = arr(bloque && bloque.tabla && bloque.tabla.columnas).map((c, i) => ({ i, n: c, t: tipo(c) }));
   const filas = arr(bloque && bloque.tabla && bloque.tabla.filas).map(arr);
@@ -228,13 +257,16 @@ export function conAcompanantes(bloque) {
     series: propias.map((s) => ({
       ...s,
       puntos: arr(s.puntos).map((p) => {
-        if (!p || desviacionPunto(p) != null) return p;
-        const extra = {};
-        for (const t of ['%DIF', 'Relación teórica']) {
+        if (!p) return p;
+        // El %DIF que publica el informe manda sobre el que sale de la teórica.
+        const extra = {}, propio = Object.keys(p.extra || {}), yaTiene = desviacionPunto(p, ano) != null;
+        const sobra = { '%DIF': propio.some((k) => tipoRelacion(k, ano) === '%DIF' && num(p.extra[k]) != null), [ENTRE]: propio.some(esEntreFases) };
+        for (const t of ['%DIF', 'Relación teórica', 'dudosa', ENTRE]) {
+          if (sobra[t] ?? (yaTiene || (t === 'dudosa' && Object.keys(extra).length > 0))) continue;
           const a = aparte.filter((q) => tipo(q.nombre) === t && cabe(q.nombre, s, p))
             .map((q) => arr(q.puntos).find((r) => String(r && r.x) === String(p.x))).find((r) => r && num(r.y) != null);
           const v = a ? num(a.y) : enTabla(t, s, p);
-          if (v != null) extra[t] = v;
+          if (v != null) extra[t === 'dudosa' ? '%DIF' : t] = v;
         }
         return Object.keys(extra).length ? { ...p, extra: { ...(p.extra || {}), ...extra } } : p;
       })
@@ -244,18 +276,22 @@ export function conAcompanantes(bloque) {
 const sueltaFinal = (r) => (String(r == null ? '' : r).match(/[^A-Za-z]([ABC])\s*$/) || [])[1] || ''; // «%DIF A»
 
 /** Clave `extra` con la desviación que YA reporta el informe de relación, o null. */
-export function claveDesviacion(series) {
+export function claveDesviacion(series, ano = null) {
   for (const s of arr(series)) for (const p of arr(s.puntos)) {
-    const k = Object.keys((p && p.extra) || {}).find((x) => esDesviacion(x) && num(p.extra[x]) != null);
+    const k = claveDe((p && p.extra) || {}, ano);
     if (k) return k;
   }
   return null;
 }
+// La columna con la desviación de HOY; la dudosa, solo si tampoco hay con qué calcularla.
+function claveDe(ex, ano) {
+  const claves = Object.keys(ex).filter((x) => esDesviacion(x) && num(ex[x]) != null && !esLimiteNorma(x));
+  return claves.find((x) => !esDudosa(x, ano)) || (Object.keys(ex).some((x) => esTeorica(x) && num(ex[x])) ? null : claves[0]) || null;
+}
 
 /** Desviación % de un punto de relación contra la calculada: la del informe o la derivada. */
-export function desviacionPunto(p) {
-  const ex = (p && p.extra) || {};
-  const k = Object.keys(ex).find((x) => esDesviacion(x) && num(ex[x]) != null);
+export function desviacionPunto(p, ano = null) {
+  const ex = (p && p.extra) || {}, k = claveDe(ex, ano);
   if (k) return num(ex[k]);
   const t = Object.keys(ex).find((x) => esTeorica(x) && num(ex[x]));
   const y = num(p && p.y);
@@ -269,6 +305,15 @@ export function desviacionPunto(p) {
  */
 export function medirRelacion(bloque) {
   const mayor = (a) => { const v = a.filter((x) => x != null); return v.length ? Math.max(...v) : null; };
+  const ano = num(bloque.informe && bloque.informe.ano), conPuntos = arr(bloque.series).filter((s) => arr(s && s.puntos).length);
+  if (!enPct(bloque) && conPuntos.length && conPuntos.every((s) => tipoRelacion(s.nombre, ano))) {
+    // Solo trae el %DIF (o la teórica), sin la relación medida: se califica el %DIF; sin él, no hay dato.
+    const de = (t) => conPuntos.filter((s) => tipoRelacion(s.nombre, ano) === t);
+    const dif = [de('%DIF'), de(ENTRE), de('dudosa')].find((l) => l.length);
+    if (dif) return medirRelacion({ ...bloque, unidad: '%', series: dif });
+    const enExtra = seriesDeHoy(bloque, conPuntos).flatMap((s) => arr(s.puntos)).map((p) => { const ex = (p && p.extra) || {}, k = Object.keys(ex).find((x) => esDesviacion(x) && !esDudosa(x, ano) && num(ex[x]) != null) || claveDe(ex, ano); return k ? Math.abs(num(ex[k])) : null; });
+    return { desviacion: mayor(enExtra), entreFases: null, externas: null };
+  }
   const grupos = gruposDeFases(bloque);
   if (enPct(bloque)) { // el bloque ya grafica la desviación
     const series = sinLimites(arr(bloque.series));
@@ -279,9 +324,11 @@ export function medirRelacion(bloque) {
       externas: mayor(grupos.map((g) => { const f = fasesABC(g.fases.map((q) => q.nombre), g.fases.map((q) => q.y)); return dif(num(f.A), num(f.C)); }))
     };
   }
+  const puntos = seriesMedidas(conAcompanantes(bloque)).flatMap((s) => arr(s.puntos)).filter(Boolean);
+  const dicha = puntos.flatMap((p) => Object.keys(p.extra || {}).filter((k) => tipoRelacion(k, ano) === ENTRE).map((k) => num(p.extra[k]))).map((v) => (v == null ? null : Math.abs(v)));
   return {
-    desviacion: mayor(seriesMedidas(conAcompanantes(bloque)).flatMap((s) => arr(s.puntos)).map((p) => { const d = desviacionPunto(p); return d == null ? null : Math.abs(d); })),
-    entreFases: mayor(grupos.map((g) => deltaGrupo('relacion', g))),
+    desviacion: mayor(puntos.map((p) => { const d = desviacionPunto(p, ano); return d == null ? null : Math.abs(d); })),
+    entreFases: mayor([...grupos.map((g) => deltaGrupo('relacion', g)), ...dicha]),
     externas: mayor(grupos.map((g) => entreExternas(fasesABC(g.fases.map((f) => f.nombre), g.fases.map((f) => f.y)))))
   };
 }
@@ -300,14 +347,15 @@ export function entreExternas(f) {
 export function desviacionPorFase(bloque) {
   const conDatos = familiaPrueba(bloque) === 'relacion' ? conAcompanantes(bloque) : bloque;
   const series = arr(conDatos && conDatos.series);
+  const ano = num(bloque && bloque.informe && bloque.informe.ano);
   const punto = (p, y) => ({ x: p.x, y, ...(p.verificar ? { verificar: true } : {}) });
   if (familiaPrueba(bloque) === 'relacion') {
     const con = series.map((s) => ({
       nombre: s.nombre, color: s.color,
-      puntos: arr(s.puntos).map((p) => { const d = desviacionPunto(p); return d == null ? null : punto(p, limpio(d)); }).filter(Boolean)
+      puntos: arr(s.puntos).map((p) => { const d = desviacionPunto(p, ano); return d == null ? null : punto(p, limpio(d)); }).filter(Boolean)
     }));
     if (con.some((s) => s.puntos.length)) {
-      const clave = claveDesviacion(series);
+      const clave = claveDesviacion(series, ano);
       return { modo: clave ? 'informe' : 'teorica', clave, series: con };
     }
   }

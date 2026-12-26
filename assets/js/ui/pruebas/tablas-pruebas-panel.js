@@ -22,7 +22,7 @@ import {
   familiaMA, derivarTablaTAP, quitarColumnasVeredicto, etiquetaFecha, ordenInforme
 } from '../../domain/pruebas_electricas_bloques.js';
 import { seriesDeHoy } from '../../domain/pruebas_electricas_rotulos.js';
-import { medirBloque, medirBloques, seriesFp, esA20, soloAislamiento, soloCollar, conAno } from '../../domain/pruebas_electricas_medicion.js';
+import { medirBloque, medirBloques, seriesFp, esA20, soloAislamiento, soloCollar, conAno, tandSinOtroEnsayo } from '../../domain/pruebas_electricas_medicion.js';
 import { ESTADOS, UMBRALES } from '../../domain/pruebas_electricas_semaforo.js';
 import { evaluarMultiNorma, segmentarPorCuerpo } from '../../domain/pruebas_electricas_multinorma.js';
 import { accionPrueba } from '../../domain/pruebas_electricas_recomendaciones.js';
@@ -86,7 +86,7 @@ function claseCeldaTand(familia, header, v, bloque) {
   if (familia !== 'tand' || typeof v !== 'number') return '';
   // Se pinta lo que se califica: ni la capacitancia, ni el valor sin corregir cuando el
   // informe trae el corregido a 20 °C (en otra serie o en una columna aparte).
-  const h = String(header), fp = seriesFp(bloque);
+  const h = String(header), fp = seriesFp(bloque.soloHoy || bloque);
   const comoMedidas = fp.filter((s) => !s.puntos.some((p) => p && p.a20));
   const deHoy = seriesDeHoy(bloque, comoMedidas);
   const califica = (fp.length && esA20(h))
@@ -303,12 +303,12 @@ function bloqueDiagnostico(familia, filas) {
       const s = selloDe(c.nombre);
       html += `<tr class="pe-vp-diag-cuerpo"><td><span style="display:inline-flex;align-items:center;gap:8px">${selloSVG(s.color, s.acron)}<b>${esc(c.nombre)}</b> <span class="pe-vp-diag-nota">${esc(c.alcance)}</span></span></td><td>${diagBadge(c.estado, sinVeredicto(c))}</td></tr>`;
       c.opticas.forEach((o) => {
-        html += `<tr><td class="pe-vp-diag-crit">${esc(o.umbral)} ${citaHtml(o)}${o.nota ? ` <span class="pe-vp-diag-nota">(${esc(o.nota)})</span>` : ''}</td><td>${diagBadge(o.estado, !o.evaluable ? 'solo compara' : fila.sinCorregir ? 'sin corregir a 20 °C' : 'falta el dato')}</td></tr>`;
+        html += `<tr><td class="pe-vp-diag-crit">${esc(o.umbral)} ${citaHtml(o)}${o.nota ? ` <span class="pe-vp-diag-nota">(${esc(o.nota)})</span>` : ''}</td><td>${diagBadge(o.estado, !o.evaluable ? 'solo compara' : fila.deOtro ? 'otro ensayo' : fila.sinCorregir ? 'sin corregir a 20 °C' : 'falta el dato')}</td></tr>`;
       });
     });
     html += '</tbody></table>';
     html += `<div class="pe-vp-diag-cons">Resultado (la más estricta): ${diagBadge(ev.consolidado)}${ev.divergen ? ' <span class="pe-vp-diag-nota">· una norma acepta el valor y la otra no</span>' : ''}</div>`;
-    html += `<div class="pe-vp-diag-concl">${esc(fila.sinCorregir ? `${fila.sinCorregir} lectura(s) sin corregir a 20 °C, no se califican: el informe ya trae esas secciones corregidas a otra tensión.` : conclusionDiag(ev.consolidado))}</div>`;
+    html += `<div class="pe-vp-diag-concl">${esc(fila.deOtro ? 'Son de otro ensayo, no se califican: el informe ya trae la lectura de hoy de esas secciones.' : fila.sinCorregir ? `${fila.sinCorregir} lectura(s) sin corregir a 20 °C, no se califican: el informe ya trae esas secciones corregidas a otra tensión.` : conclusionDiag(ev.consolidado))}</div>`;
     // ── ANÁLISIS conforme a norma SEGÚN LOS RESULTADOS (capa de recomendación, ADR-012) ──
     const { tendencia, delta } = tendenciaFilas(familia, filas);
     const acc = accionPrueba(familia, { estado: ev.consolidado, divergen: ev.divergen, tendencia, delta, sinCalculada: fila.ctx && fila.ctx.sinCalculada });
@@ -346,6 +346,7 @@ export function gruposDe(familia, informes) {
     // Lo que otro bloque del mismo informe aporta (el IP aparte, la placa del buje).
     const { bushing, ip_min, medido } = medirBloques(conAno(inf.bloques, inf.ano));
     const informe = { bushing, ip_min, a20: (medido.tand && medido.tand.a20) || [], ...(inf.kvs ? { kvs: inf.kvs } : {}), ...(inf.equipoNuevo ? { equipoNuevo: true } : {}), ...(inf.ano != null ? { ano: inf.ano } : {}) };
+    const soloHoy = familia === 'tand' ? tandSinOtroEnsayo(inf.bloques, inf.ano) : new Map();
     (inf.bloques || []).forEach((b) => {
       const fam = familiaMA(b);
       if (!fam || fam.key !== familia) return;
@@ -353,7 +354,7 @@ export function gruposDe(familia, informes) {
       if (!a) return;
       const g = grupoDe(familia, b.titulo, inf.config, inf.kvs);
       if (!grupos.has(g)) grupos.set(g, []);
-      grupos.get(g).push({ inf, bloque: { ...b, informe }, a });
+      grupos.get(g).push({ inf, bloque: { ...b, informe, ...(soloHoy.has(b) ? { soloHoy: { ...soloHoy.get(b), informe } } : {}) }, a });
     });
   });
   return grupos;
@@ -369,7 +370,8 @@ export function filaDe(familia, inf, a, bloque) {
   } else {
     colLabels = a.items.map((i) => i.label); valores = a.items.map((i) => i.value); valoresRaw = a.items;
   }
-  const { valor: metrica, ctx, mn: ev } = medirBloque(bloque, { minClase: inf.minNeta ?? null });
+  // El ensayo anterior en su propio bloque se muestra, pero no se califica: la tarjeta tampoco lo cuenta.
+  const { valor: metrica, ctx, mn: ev } = medirBloque(bloque.soloHoy || bloque, { minClase: inf.minNeta ?? null });
   // La desviación que se muestra es la que se calificó (con su signo, si la tabla lo trae).
   if (crit.kind === 'desb') desvMax = a.desvMax != null && metrica != null && Math.abs(Math.abs(a.desvMax) - metrica) < 0.01 ? a.desvMax : metrica;
   // Relación: puede cumplir contra la calculada y no entre fases. El número que se señala
@@ -391,7 +393,8 @@ export function filaDe(familia, inf, a, bloque) {
   }
   const lecturasFp = familia === 'bushing' || familia === 'tand' ? seriesFp(bloque).flatMap((s) => s.puntos || []).filter((p) => p && p.y != null).length : null;
   const sinCorregir = familia === 'tand' && metrica == null ? seriesFp(bloque, true).flatMap((s) => s.puntos).filter((p) => p.sinCorregir).length : 0;
-  return { sinCorregir, lecturasFp, mode: a.mode, label: inf.label, config: inf.config, ano: inf.ano, orden: ordenDe(inf), metrica, unidad: bloque.unidad, faseNames, faseAvg, faseMin, faseMax, colLabels, valores, valoresRaw, desvMax, entreFases, sumW, ctx, ev, estado };
+  const deOtro = !!bloque.soloHoy && metrica == null;
+  return { sinCorregir, deOtro, lecturasFp, mode: a.mode, label: inf.label, config: inf.config, ano: inf.ano, orden: ordenDe(inf), metrica, unidad: bloque.unidad, faseNames, faseAvg, faseMin, faseMax, colLabels, valores, valoresRaw, desvMax, entreFases, sumW, ctx, ev, estado };
 }
 
 // Resumen "Todos los años" con VALORES REALES: rango mín–máx medido por fase
