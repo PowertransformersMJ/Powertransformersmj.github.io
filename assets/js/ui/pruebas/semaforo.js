@@ -59,6 +59,7 @@ const FILAS = [
 // norma (`segmentarPorCuerpo`).
 // Hasta 3 decimales: 0.504 no puede salir como «0.50» al lado de un «investigar».
 const cifra = (v) => String(+v.toFixed(3));
+export const UNIDAD_LEIDO = { relacion: '%', resistencia: '%', aislamiento: ' GΩ', collar: ' mW' };
 function textoBuje(m, ctx) {
   const partes = [];
   if (ctx.fpRatioPlacaMax != null) partes.push(`FP ${ctx.fpRatioPlacaMax.toFixed(2)}× la placa`);
@@ -86,7 +87,7 @@ function textoMetrica(key, m, estado, ctx) {
 
 function calificarPrueba(key, inf, opts = {}) {
   if (!inf) return { estado: ESTADOS.NEUTRAL, texto: 'n/d', cuerpos: segmentarPorCuerpo(evaluarMultiNorma(key, null)) };
-  const base = { minClase: minNetaDe(inf, opts), ...(opts.kvs ? { kvs: opts.kvs } : {}) };
+  const base = { minClase: minNetaDe(inf, opts), anoUnidad: opts.anoUnidad ?? null, ...(opts.kvs ? { kvs: opts.kvs } : {}) };
   const ctx = contextoPrueba(key, inf, base);
   const m = metricaPrueba(key, inf, base);
   const mn = evaluarMultiNorma(key, m, ctx);
@@ -112,13 +113,18 @@ function calificarPrueba(key, inf, opts = {}) {
       ? { estado, texto: `${textoMetrica(key, m, estado, ctx)} · dato por verificar`, cuerpos }
       : { estado: ESTADOS.AMBAR, texto: 'verificar', cuerpos };
   }
-  if (estado === ESTADOS.NEUTRAL) return { estado, texto: 'n/d', cuerpos };
+  if (estado === ESTADOS.NEUTRAL) {
+    // El lector local encontró un número y no sabe de qué devanado es: ni verde ni rojo.
+    const leido = (inf.sin_confirmar || {})[key];
+    if (leido != null) return { estado: ESTADOS.AMBAR, texto: `verificar: se leyó ${cifra(leido)}${UNIDAD_LEIDO[key]} sin IA, confírmalo en «Editar datos»`, cuerpos };
+    return { estado, texto: 'n/d', cuerpos };
+  }
   return { estado, texto: textoMetrica(key, m, estado, ctx), cuerpos };
 }
 
 // Criterio de una fila en una línea por norma (el principal de cada una).
-function criterioFila(key, minNeta) {
-  return segmentarPorCuerpo(evaluarMultiNorma(key, null, { minClase: minNeta }))
+function criterioFila(key, minNeta, kvs) {
+  return segmentarPorCuerpo(evaluarMultiNorma(key, null, { minClase: minNeta, kvAT: (kvs || [])[0] ?? null }))
     .map((c) => `<div class="mn-linea">${insigniaCuerpo(c.id)} ${esc(c.opticas[0].umbral)}</div>`).join('');
 }
 
@@ -144,7 +150,7 @@ export function renderMatriz(cont, informes, opts = {}) {
       const { estado, texto } = calificarPrueba(fila.key, inf, opts);
       return `<td>${cellHtml(estado, texto)}</td>`;
     }).join('');
-    return `<tr><td class="cfg">${fila.label}</td>${celdas}<td class="muted small mn-crit">${criterioFila(fila.key, minNeta)}</td></tr>`;
+    return `<tr><td class="cfg">${fila.label}</td>${celdas}<td class="muted small mn-crit">${criterioFila(fila.key, minNeta, opts && opts.kvs)}</td></tr>`;
   }).join('');
   cont.innerHTML = `<table><thead>${head}</thead><tbody>${body}</tbody></table>`;
 }

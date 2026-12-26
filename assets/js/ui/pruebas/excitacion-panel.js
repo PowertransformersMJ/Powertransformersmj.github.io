@@ -277,7 +277,7 @@ function renderAnalisis(box, datos) {
   if (rotos) { nivel = 'warn';
     frase = `${rotos} medición(es) con las fases externas a más de ${LIMITE}%: IEEE pide investigar. La excitación sola no confirma una espira en corto; hace falta que la relación (TTR) o la resistencia de devanados también salgan desviadas.`; }
   else if (atipicos) { nivel = 'warn'; frase = `${atipicos} medición(es) con un patrón distinto del típico de 3 columnas: confirmar el tipo de núcleo y la conexión del ensayo.`; }
-  else { nivel = 'ok'; frase = `Todas las mediciones cumplen NETA e IEEE: externas similares (≤ ${LIMITE}%) y central menor.`; }
+  else { nivel = 'ok'; frase = `Todas las mediciones cumplen: externas a ≤ ${LIMITE}% entre sí (IEEE) y patrón de dos corrientes similares y una menor (NETA e IEEE).`; }
   const concl = document.createElement('div'); concl.className = `pe-conclusion pe-${nivel}`;
   const l1 = document.createElement('div'); l1.className = 'pe-concl-frase'; l1.textContent = frase;
   const l2 = document.createElement('div'); l2.className = 'pe-concl-meta';

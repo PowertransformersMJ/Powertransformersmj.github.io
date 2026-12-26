@@ -47,10 +47,12 @@ const NOMBRE = {
   collar: 'Collar caliente / pérdidas en bujes'
 };
 
-// Franja de la tarjeta: el criterio principal de cada norma, con su cita. Sale del
-// catálogo multi-norma (99 §285): aquí no se escribe ningún umbral.
-const franjaHtml = (familia) => segmentarPorCuerpo(evaluarMultiNorma(familia, null))
-  .map((c) => `${insigniaCuerpo(c.id)} ${esc(c.opticas[0].umbral)} ${citaHtml(c.opticas[0])}`)
+// Franja de la tarjeta: el criterio que DECIDIÓ en cada norma (el principal, si no hay
+// veredicto), con su cita y el límite de ESE informe. Sale del catálogo multi-norma
+// (99 §285): aquí no se escribe ningún umbral.
+const queDecide = (c) => (c.estado.nivel >= 0 && c.opticas.find((o) => o.estado === c.estado)) || c.opticas[0];
+const franjaHtml = (ev) => segmentarPorCuerpo(ev).map((c) => [c, queDecide(c)])
+  .map(([c, o]) => `${insigniaCuerpo(c.id)} ${esc(o.umbral)} ${citaHtml(o)}`)
   .join(' &nbsp;·&nbsp; ');
 
 // Cómo se mide el peor caso de cada familia: 'desb' (desbalance entre fases) |
@@ -158,21 +160,25 @@ const badgeEstado = (e) => {
 // Chip de veredicto POR NORMA según el nivel del semáforo (ESTADOS):
 //   0 VERDE → ✓ cumple (is-ok) · 1-2 ÁMBAR/NARANJA → ⚠ investigar/vigilar (is-warn,
 //   NO "no cumple") · ≥3 ROJO → ✕ fuera de norma (is-bad) · <0 informativa (is-na).
-const chipNorma = (acron, nivel) => {
+const chipNorma = (acron, nivel, que = '') => {
   const c = document.createElement('span');
   const cls = nivel === 0 ? 'is-ok' : nivel >= 3 ? 'is-bad' : nivel < 0 ? 'is-na' : 'is-warn';
   const sym = nivel === 0 ? '✓' : nivel >= 3 ? '✕' : nivel < 0 ? '·' : '⚠';
   const txt = nivel === 0 ? 'cumple' : nivel >= 3 ? 'no cumple (fuera de norma)' : nivel < 0 ? 'solo compara o falta el dato' : nivel === 1 ? 'vigilar' : 'investigar';
   c.className = 'pe-fus-chip ' + cls;
   c.textContent = sym + ' ' + acron;
-  c.title = acron + ' — ' + txt;
+  c.title = acron + ' — ' + txt + que;
   return c;
 };
 // Un chip por NORMA con SU veredicto (el peor de sus criterios), nunca el consolidado
 // repetido (L-36/L-37): que NETA mande a investigar y IEEE acepte es información.
 const chipsCriterio = (fila) => {
   const w = document.createElement('div'); w.className = 'pe-fus-chips';
-  segmentarPorCuerpo(fila.ev).forEach((c) => w.appendChild(chipNorma(c.id, c.estado.nivel)));
+  segmentarPorCuerpo(fila.ev).forEach((c) => {
+    // Una norma puede aceptar solo una parte (IEEE, el índice de polarización y no los GΩ).
+    const parte = c.opticas.length > 1 && c.estado.nivel >= 0 && c.opticas.some((o) => o.estado.nivel < 0);
+    w.appendChild(chipNorma(c.id, c.estado.nivel, parte ? ` · con ${c.opticas.filter((o) => o.estado.nivel >= 0).map((o) => o.umbral).join(' · ')}` : ''));
+  });
   return w;
 };
 const tile = (v, u, l, cls) =>
@@ -303,9 +309,10 @@ function bloqueDiagnostico(familia, filas) {
     html += `<div class="pe-vp-diag-concl">${esc(conclusionDiag(ev.consolidado))}</div>`;
     // ── ANÁLISIS conforme a norma SEGÚN LOS RESULTADOS (capa de recomendación, ADR-012) ──
     const { tendencia, delta } = tendenciaFilas(familia, filas);
-    const acc = accionPrueba(familia, { estado: ev.consolidado, divergen: ev.divergen, tendencia, delta });
+    const acc = accionPrueba(familia, { estado: ev.consolidado, divergen: ev.divergen, tendencia, delta, sinCalculada: fila.ctx && fila.ctx.sinCalculada });
     const u = unidadMetrica(familia);
-    const trendTxt = tendencia === 'estable' ? 'estable' : `${tendencia} (${delta > 0 ? '+' : ''}${delta}% del 1.º al último informe)`;
+    const conMetrica = filas.filter((f) => metricaFila(familia, f) != null).length;
+    const trendTxt = conMetrica < 2 ? 'sin histórico' : tendencia === 'estable' ? 'estable' : `${tendencia} (${delta > 0 ? '+' : ''}${delta}% del 1.º al último informe)`;
     html += '<div class="pe-vp-diag-h" style="margin-top:12px">Análisis y recomendación (según resultados)</div>';
     html += `<div class="pe-vp-diag-metric">Resultados: <b>${filas.length}</b> informe(s) evaluado(s) · peor caso <b>${fmt(pc.metrica)} ${esc(u)}</b>${pc.fila ? ` en ${esc(pc.fila.label)}${pc.fila.config ? ' (' + esc(pc.fila.config) + ')' : ''}` : ''} · tendencia <b>${esc(trendTxt)}</b>.</div>`;
     html += `<div style="margin-top:6px"><span class="pe-vp-diag-badge ${ACC_CLS[acc.clase] || ''}">${esc(acc.etiqueta)}</span> <span style="font-size:12px;color:#0f172a">${esc(acc.texto)}</span></div>`;
@@ -335,8 +342,8 @@ export function gruposDe(familia, informes) {
   const grupos = new Map();
   informes.forEach((inf) => {
     // Lo que otro bloque del mismo informe aporta (el IP aparte, la placa del buje).
-    const { bushing, ip_min } = medirBloques(inf.bloques);
-    const informe = { bushing, ip_min, ...(inf.kvs ? { kvs: inf.kvs } : {}), ...(inf.equipoNuevo ? { equipoNuevo: true } : {}) };
+    const { bushing, ip_min, medido } = medirBloques(inf.bloques);
+    const informe = { bushing, ip_min, a20: (medido.tand && medido.tand.a20) || [], ...(inf.kvs ? { kvs: inf.kvs } : {}), ...(inf.equipoNuevo ? { equipoNuevo: true } : {}) };
     (inf.bloques || []).forEach((b) => {
       const fam = familiaMA(b);
       if (!fam || fam.key !== familia) return;
@@ -473,7 +480,7 @@ function cabeceraCard(familia, grupo, filas) {
   }
   card.appendChild(tiles);
   const vr = document.createElement('div'); vr.className = 'pe-fus-verdict';
-  vr.innerHTML = `<span class="pe-fus-norma">${franjaHtml(familia)}</span>`;
+  vr.innerHTML = `<span class="pe-fus-norma">${franjaHtml((peorCasoFila(familia, filas).fila || filas[0]).ev)}</span>`;
   const vb = document.createElement('span'); vb.className = 'pe-fus-vb'; vb.appendChild(badgeEstado(estadoGrupo)); vr.appendChild(vb); card.appendChild(vr);
   return card;
 }

@@ -89,6 +89,13 @@ const FORMULAS = Object.freeze({
   collar:      'Pérdida del collar caliente por buje (mW)',
   drm:         'Tiempo de transición del conmutador por paso (ms)'
 });
+/* El número que dibujan las curvas entre fases (`UMBRAL_DESBALANCE`) sale de estas cláusulas:
+ * la línea cita solo su norma, no la de todos los criterios de la prueba. */
+const CLAUSULAS_LIMITE = Object.freeze({
+  excitacion: ['§7.2.11.1.1'], relacion: ['§7.2.2.D.3', '§7.2.10.4'], resistencia: ['§7.2.2.D.8', '§7.2.7']
+});
+const citaLimite = (cuerpos, key) => cuerpos.map((c) => [c, c.opticas.find((o) => (CLAUSULAS_LIMITE[key] || []).includes(o.clausula))])
+  .filter(([, o]) => o).map(([c, o]) => `${c.nombre} ${o.clausula}, ${o.pagina}`).join(' · ');
 const criterioNorma = (key) => {
   const cuerpos = segmentarPorCuerpo(evaluarMultiNorma(key, null));
   const cita = (o) => [o.clausula, o.pagina].filter(Boolean).join(', ');
@@ -97,6 +104,7 @@ const criterioNorma = (key) => {
     umbral: cuerpos.map((c) => `${c.id}: ${c.opticas.map((o) => o.umbral).join(' · ')}`).join(' — '),
     norma: cuerpos.filter((c) => c.opticas.some((o) => o.clausula))
       .map((c) => `${c.nombre} ${[...new Set(c.opticas.map(cita).filter(Boolean))].join('; ')}`).join(' · '),
+    norma_limite: citaLimite(cuerpos, key),
     normas: cuerpos
   });
 };
@@ -503,6 +511,10 @@ function sanitizarDrm(input) {
   };
 }
 
+// Relación (%), resistencia (%), aislamiento (GΩ) y collar (mW) leídos sin IA.
+const sanitizarSinConfirmar = (s) => Object.fromEntries(['relacion', 'resistencia', 'aislamiento', 'collar']
+  .map((k) => [k, num(s[k])]).filter(([, v]) => v != null));
+
 /* ─── Informe individual (un año / una visita) ────────────────── */
 
 /**
@@ -565,8 +577,11 @@ export function sanitizarInforme(input) {
     resistencia,
     aislamiento,
     collar,
-    // Pruebas que una persona corrigió en «Editar datos»: su valor manda sobre el de la IA.
+    // Lo que una persona corrigió en «Editar datos» («collar», «resistencia:AT»…): su valor
+    // manda sobre el de la IA.
     ...(Array.isArray(src.editados) ? { editados: [...new Set(src.editados.map(str).filter(Boolean))] } : {}),
+    // Lo que leyó el lector local sin saber de qué devanado es: se muestra, no se califica.
+    ...(src.sin_confirmar ? { sin_confirmar: sanitizarSinConfirmar(src.sin_confirmar) } : {}),
     ...(bushing ? { bushing } : {}),
     ...(identidad ? { identidad } : {}), // placa CONGELADA del informe (config móvil)
     drm,

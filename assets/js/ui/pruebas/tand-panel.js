@@ -98,6 +98,16 @@ export function causaProbableDe(sec) {
   return 'verificar la configuración de medida (GST/UST/GSTg)';
 }
 
+// Punto de un informe en una sección y tensión, o null. Una sección que el informe corrigió
+// a 20 °C puede traer además la lectura sin corregir de otra tensión (`sinCorregir`): se
+// dibuja en gris, pero no se califica ni entra a ninguna cuenta.
+const puntoDe = (r, t, sec) => {
+  const s = r.bloque.series.find((x) => x.nombre === t);
+  return (s && s.puntos.find((p) => String(p.x) === sec && typeof p.y === 'number')) || null;
+};
+const lecturaDe = (r, t, sec) => { const p = puntoDe(r, t, sec); return p && !p.sinCorregir ? p : null; };
+const GRIS_SIN_CORREGIR = '#cbd5e1', TXT_SIN_CORREGIR = 'sin corregir a 20 °C, no se califica';
+
 const chip = (txt, on, onClick, color) => {
   const b = document.createElement('button'); b.type = 'button';
   b.className = 'pe-fase-chip' + (on ? ' is-on' : ''); b.textContent = txt;
@@ -124,8 +134,7 @@ function medallaNorma(color, acron) {
 export function analizarTand(repsVis, secs, tens) {
   const M = [];
   (repsVis || []).forEach((r) => (tens || []).forEach((t) => {
-    const s = r.bloque.series.find((x) => x.nombre === t); if (!s) return;
-    (secs || []).forEach((sec) => { const p = s.puntos.find((pp) => String(pp.x) === sec); if (p && typeof p.y === 'number') M.push({ rep: r, sec, tension: t, y: p.y, a20: !!p.a20, estado: estadoTand(p.y, r.kvAT) }); });
+    (secs || []).forEach((sec) => { const p = lecturaDe(r, t, sec); if (p) M.push({ rep: r, sec, tension: t, y: p.y, a20: !!p.a20, estado: estadoTand(p.y, r.kvAT) }); });
   }));
   if (!M.length) return null;
   const peor = M.reduce((a, b) => (b.y > a.y ? b : a));
@@ -138,8 +147,8 @@ export function analizarTand(repsVis, secs, tens) {
   // si la sección tiene ≥2 tensiones DISTINTAS con lectura. Clasifica plano/ioniza/tipdown.
   const tipups = [];
   (repsVis || []).forEach((r) => (secs || []).forEach((sec) => {
-    const lect = (tens || []).map((t) => { const s = r.bloque.series.find((x) => x.nombre === t); const p = s && s.puntos.find((pp) => String(pp.x) === sec); const kv = kvDe(t);
-      return (p && typeof p.y === 'number' && kv != null) ? { kv, y: p.y } : null; }).filter(Boolean);
+    const lect = (tens || []).map((t) => { const p = lecturaDe(r, t, sec), kv = kvDe(t);
+      return (p && kv != null) ? { kv, y: p.y } : null; }).filter(Boolean);
     if (lect.length < 2) return;
     const hi = lect.reduce((a, b) => (b.kv > a.kv ? b : a)), lo = lect.reduce((a, b) => (b.kv < a.kv ? b : a));
     if (hi.kv === lo.kv) return;
@@ -163,7 +172,7 @@ export function analizarTand(repsVis, secs, tens) {
     .map((m) => ({ sec: m.sec, y: m.y, rep: m.rep, donde: localizacionDe(m.sec), causa: causaProbableDe(m.sec) }));
   // #5 Pendiente por sección: peor tan δ por informe (cronológico); subida sostenida = vigilar.
   const pendPorSec = (secs || []).map((sec) => {
-    const serie = (repsVis || []).map((r) => { const ys = (tens || []).map((t) => { const s = r.bloque.series.find((x) => x.nombre === t); const p = s && s.puntos.find((pp) => String(pp.x) === sec); return p && typeof p.y === 'number' ? p.y : null; }).filter((v) => v != null);
+    const serie = (repsVis || []).map((r) => { const ys = (tens || []).map((t) => { const p = lecturaDe(r, t, sec); return p ? p.y : null; }).filter((v) => v != null);
       return ys.length ? { rep: r, y: Math.max(...ys) } : null; }).filter(Boolean);
     if (serie.length < 2) return null;
     const ini = serie[0], fin = serie[serie.length - 1];
@@ -309,7 +318,7 @@ export function montarPanelTand(cont, items) {
     const xs = repsVis, lines = [];
     secs.forEach((sec, sIdx) => { const color = PAL_SEC[sIdx % PAL_SEC.length];
       tensList.forEach((t, tIdx) => { const pts = [];
-        xs.forEach((r, i) => { const s = r.bloque.series.find((x) => x.nombre === t); const p = s && s.puntos.find((pp) => String(pp.x) === sec); if (p && typeof p.y === 'number') pts.push({ i, value: p.y }); });
+        xs.forEach((r, i) => { const p = puntoDe(r, t, sec); if (p) pts.push({ i, value: p.y, gris: p.sinCorregir }); });
         if (pts.length) lines.push({ sec, tension: t, color, dash: tIdx > 0, pts });
       }); });
     if (!lines.length) return null;
@@ -329,9 +338,9 @@ export function montarPanelTand(cont, items) {
     const nCombos = lines.length, slotW = innerW / Math.max(n, 1), bw = Math.min(slotW * 0.84 / Math.max(nCombos, 1), 16), y0 = Y(0);
     lines.forEach((l, k) => { l.pts.forEach((p) => {
       const cx = X(p.i) - (nCombos * bw) / 2 + (k + 0.5) * bw, yy = Y(p.value);
-      const rect = el('rect', { x: cx - bw / 2, y: yy, width: Math.max(bw - 0.5, 1), height: Math.max(y0 - yy, 0), fill: l.color, rx: 1 });
-      if (l.dash) rect.setAttribute('opacity', '0.5');
-      rect.appendChild(el('title', {})).textContent = `${l.sec} · ${l.tension} · ${xs[p.i].label}: ${p.value}%`;
+      const rect = el('rect', { x: cx - bw / 2, y: yy, width: Math.max(bw - 0.5, 1), height: Math.max(y0 - yy, 0), fill: p.gris ? GRIS_SIN_CORREGIR : l.color, rx: 1 });
+      if (l.dash && !p.gris) rect.setAttribute('opacity', '0.5');
+      rect.appendChild(el('title', {})).textContent = `${l.sec} · ${l.tension} · ${xs[p.i].label}: ${p.value}%${p.gris ? ` — ${TXT_SIN_CORREGIR}` : ''}`;
       svg.appendChild(rect); }); });
     let lx = L; secs.forEach((sec, sIdx) => { if (!lines.some((l) => l.sec === sec) || lx > W - 90) return; const color = PAL_SEC[sIdx % PAL_SEC.length];
       svg.appendChild(el('rect', { x: lx, y: T - 16, width: 12, height: 4, rx: 2, fill: color }));
@@ -347,13 +356,12 @@ export function montarPanelTand(cont, items) {
     // Combos (informe × tensión) que aportan al menos una barra; color SIEMPRE por informe.
     const combos = [];
     repsVis.forEach((r) => tensList.forEach((t, tIdx) => {
-      const s = r.bloque.series.find((x) => x.nombre === t);
-      if (s && secs.some((sec) => { const p = s.puntos.find((pp) => String(pp.x) === sec); return p && typeof p.y === 'number'; }))
+      if (secs.some((sec) => puntoDe(r, t, sec)))
         combos.push({ rep: r, tension: t, tenue: tIdx > 0, color: r.color });
     }));
     if (!combos.length) return null;
     const allY = [];
-    secs.forEach((sec) => combos.forEach((c) => { const s = c.rep.bloque.series.find((x) => x.nombre === c.tension); const p = s && s.puntos.find((pp) => String(pp.x) === sec); if (p && typeof p.y === 'number') allY.push(p.y); }));
+    secs.forEach((sec) => combos.forEach((c) => { const p = puntoDe(c.rep, c.tension, sec); if (p) allY.push(p.y); }));
     if (!allY.length) return null;
     const W = 920, L = 54, R = 16, B = 60;
     // Leyenda LIMPIA por informe (un swatch por informe, envuelta en filas).
@@ -385,19 +393,20 @@ export function montarPanelTand(cont, items) {
     svg.appendChild(Object.assign(el('text', { x: (L + W - R) / 2, y: H - 6, fill: '#5b6876', 'font-size': 10, 'text-anchor': 'middle' }), { textContent: 'Sección de aislamiento (devanado vs devanado) →' }));
     // Barras (agrupadas por sección) + veredicto normativo por barra.
     const slotW = innerW / Math.max(n, 1), nb = combos.length, bw = Math.min(slotW * 0.82 / Math.max(nb, 1), 18), y0 = Y(0);
-    let total = 0, sobre = 0, enGuia = 0;
+    let total = 0, sobre = 0, enGuia = 0, grises = 0;
     secs.forEach((sec, i) => { combos.forEach((c, k) => {
-      const s = c.rep.bloque.series.find((x) => x.nombre === c.tension); const p = s && s.puntos.find((pp) => String(pp.x) === sec);
-      if (!p || typeof p.y !== 'number') return;
-      total++; const e = estadoTand(p.y, c.rep.kvAT), over = e === ESTADOS.ROJO, warn = e === ESTADOS.NARANJA; if (over) sobre++; else if (warn) enGuia++;
+      const p = puntoDe(c.rep, c.tension, sec);
+      if (!p) return;
+      if (p.sinCorregir) grises++; else total++;
+      const e = p.sinCorregir ? ESTADOS.NEUTRAL : estadoTand(p.y, c.rep.kvAT), over = e === ESTADOS.ROJO, warn = e === ESTADOS.NARANJA; if (over) sobre++; else if (warn) enGuia++;
       const cx = X(i) - (nb * bw) / 2 + (k + 0.5) * bw, yy = Y(p.y);
-      const rect = el('rect', { x: cx - bw / 2, y: yy, width: Math.max(bw - 1, 1), height: Math.max(y0 - yy, 0), fill: over ? '#c0392b' : c.color, rx: 1 });
+      const rect = el('rect', { x: cx - bw / 2, y: yy, width: Math.max(bw - 1, 1), height: Math.max(y0 - yy, 0), fill: over ? '#c0392b' : p.sinCorregir ? GRIS_SIN_CORREGIR : c.color, rx: 1 });
       if (c.tenue) rect.setAttribute('opacity', '0.55');
       if (over) { rect.setAttribute('stroke', '#7f1d1d'); rect.setAttribute('stroke-width', '1'); }
-      const estado = over ? 'supera 1.0%, límite de servicio (IEEE)' : warn ? (p.y > CRIT.guia ? 'investigar: supera 0.5% (NETA e IEEE)' : 'investigar: supera 0.4% desde 230 kV (IEEE)') : 'cumple NETA e IEEE';
+      const estado = p.sinCorregir ? TXT_SIN_CORREGIR : over ? 'supera 1.0%, límite de servicio (IEEE)' : warn ? (p.y > CRIT.guia ? 'investigar: supera 0.5% (NETA e IEEE)' : 'investigar: supera 0.4% desde 230 kV (IEEE)') : 'cumple NETA e IEEE';
       rect.appendChild(el('title', {})).textContent = `${sec} · ${c.rep.label}${c.rep.config ? ' · ' + c.rep.config : ''} · ${c.tension}: ${p.y}% — ${estado}`;
       svg.appendChild(rect); }); });
-    return { svg, total, sobre, guia: enGuia };
+    return { svg, total, sobre, guia: enGuia, grises };
   }
 
   // Vista TIP-UP (barras con signo): eje X = sección, barra por informe = ΔFP (FP@alta −
@@ -458,7 +467,7 @@ export function montarPanelTand(cont, items) {
         const partes = [`${ok}/${r.total} cumplen`];
         if (r.guia) partes.push(`${r.guia} por investigar`);
         if (r.sobre) partes.push(`${r.sobre} fuera del límite de servicio (> ${CRIT.limite.toFixed(1)}%, en rojo)`);
-        cap.textContent = `Por devanado: eje X = sección de aislamiento ROTULADA (precisión de qué devanado es y contra qué); barras por informe (color por informe, ver leyenda${tens.length > 1 ? ' · 2 tensiones: llena/tenue' : ''}). ${criterioTxt(repsVis)}. Veredicto: ${partes.join(' · ')}.`;
+        cap.textContent = `Por devanado: eje X = sección de aislamiento ROTULADA (precisión de qué devanado es y contra qué); barras por informe (color por informe, ver leyenda${tens.length > 1 ? ' · 2 tensiones: llena/tenue' : ''}). ${criterioTxt(repsVis)}. Veredicto: ${partes.join(' · ')}.${r.grises ? ` En gris, ${r.grises} lectura(s) ${TXT_SIN_CORREGIR}: el informe ya trae esa sección corregida a otra tensión.` : ''}`;
       }
     }
     if (svg) chartBox.appendChild(svg);

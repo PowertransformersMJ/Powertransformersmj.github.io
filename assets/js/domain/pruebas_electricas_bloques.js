@@ -344,7 +344,7 @@ export function ordenInforme(repLabel, ano) {
 // Pruebas a las que alguna norma les pone número: un informe que solo trae SFRA o DRM no
 // dice si la unidad está «dentro» o «fuera».
 const CON_NUMERO = ['tand', 'bushing', 'excitacion', 'relacion', 'resistencia', 'aislamiento', 'nucleo', 'reactancia', 'collar'];
-const calificables = (inf) => CON_NUMERO.filter((k) => metricaPrueba(k, inf) != null).length;
+const calificables = (inf) => CON_NUMERO.filter((k) => metricaPrueba(k, inf) != null || ((inf && inf.sin_confirmar) || {})[k] != null).length;
 
 /**
  * Los informes del más viejo al más nuevo, por FECHA y no solo por año. A igual fecha,

@@ -249,17 +249,25 @@ function extraerTand(texto) {
 
 /* ─── Helper: número plausible tras una etiqueta ──────────────── */
 // Busca `etiqueta … número unidad?` y valida el rango. Devuelve el
-// número o null. `unidad` es un patrón opcional que debe seguir.
+// número o null. `unidad` es un patrón opcional que debe seguir. El límite de la norma
+// («desviación máxima permitida 0.5 %») no es la medida: se salta y se mira el siguiente.
+const RE_LIMITE = /permi[ts]|permisib|admisib|acepta|toleran|limite|segun|norma|criterio|[<>≤≥±]|\+\s*\/\s*-/;
+// Solo cuenta lo que va pegado al número: en «… según IEEE. Medido 0.08», 0.08 es la medida.
+const esLimite = (previo) => RE_LIMITE.test(previo.split(/[.;]\s|medid[oa]s?|obtenid[oa]s?|measured/).pop());
 function tras(texto, etiquetas, { min, max, unidad } = {}) {
+  const u = unidad ? `\\s*(?:${unidad})` : '';
   for (const et of etiquetas) {
-    const u = unidad ? `\\s*(?:${unidad})` : '';
-    const re = new RegExp(`${et}[^\\d\\n]{0,40}?${NUM}${u}`, 'i');
-    const m = texto.match(re);
-    if (m) {
-      const v = parseNum(m[1]);
-      if (v != null && (min == null || v >= min) && (max == null || v <= max)) {
-        return { valor: v, etiqueta: et };
+    const m = texto.match(new RegExp(et, 'i'));
+    let resto = m ? texto.slice(m.index + m[0].length) : '', antes = m ? m[0].slice(-24) : '';
+    for (let i = 0; m && i < 4; i += 1) {
+      const n = resto.match(new RegExp(`^([^\\d\\n]{0,40}?)${NUM}${u}`, 'i'));
+      if (!n) break;
+      const v = parseNum(n[2]);
+      if (!esLimite(antes + n[1])) {
+        if (v != null && (min == null || v >= min) && (max == null || v <= max)) return { valor: v, etiqueta: et };
+        break;
       }
+      resto = resto.slice(n[0].length); antes = '';
     }
   }
   return null;
@@ -376,6 +384,7 @@ function extraerRelacion(texto) {
       const region = resto.slice(0, finObs >= 0 ? Math.min(finObs, 1500) : 1500);
       for (const x of region.matchAll(new RegExp(NUM, 'g'))) {
         const tok = x[1];
+        if (esLimite(region.slice(Math.max(0, x.index - 24), x.index))) continue; // «± 0.5 %» es la norma
         if (!/[.,]/.test(tok)) continue;                 // sólo decimales (excluye taps/voltajes enteros)
         const a = Math.abs(parseNum(tok));
         if (a > 0 && a < 1.5) candidatos.push(a);         // desviaciones (excluye relaciones ≥1.5)
@@ -419,7 +428,7 @@ function extraerAislamiento(texto) {
   while ((mg = reG.exec(texto)) != null) {
     if (mg[1]) continue; // signo de comparación → es umbral
     const prev = texto.slice(Math.max(0, mg.index - 16), mg.index);
-    if (/minim|maxim/.test(prev)) continue; // "(valor minimo 1gω)"
+    if (/minim|maxim/.test(prev) || esLimite(prev)) continue; // "(valor minimo 1gω)"
     const v = parseNum(mg[2]);
     if (v != null && v >= 0 && v < 100000) valsG.push(v);
   }
@@ -439,9 +448,9 @@ function extraerAislamiento(texto) {
   // (c) Fallback MΩ → GΩ.
   if (gohm == null) {
     const m = texto.match(new RegExp(
-      `(?:resistencia de aislamiento|aislamiento|insulation resistance|megger)[^\\d\\n]{0,40}?${NUM}\\s*m\\s*(?:ohm|ω)`, 'i'));
-    if (m) {
-      const mohm = parseNum(m[1]);
+      `(?:resistencia de aislamiento|aislamiento|insulation resistance|megger)([^\\d\\n]{0,40}?)${NUM}\\s*m\\s*(?:ohm|ω)`, 'i'));
+    if (m && !/minim/.test(m[1]) && !esLimite(m[1])) {
+      const mohm = parseNum(m[2]);
       if (mohm != null && mohm >= 0) { gohm = mohm / 1000; traza.aislamiento = `${gohm} GΩ (de ${mohm} MΩ)`; }
     }
   }
@@ -485,6 +494,21 @@ function extraerCollar(texto) {
     }
   }
   return { collar: { mw }, traza };
+}
+
+/**
+ * Lo leído, en la forma en que lo guarda el informe. De relación, resistencia, aislamiento
+ * y collar este lector saca UN número sin saber de qué devanado o buje es: queda en
+ * `sin_confirmar` (la tarjeta lo muestra «por verificar») hasta que una persona lo escriba
+ * en su fila de «Editar datos». Antes se perdía y la prueba salía «No realizada».
+ * @param {object} med  salida de `extraerMediciones`
+ */
+export function medicionesDelLector(med) {
+  const { tand = [], excitacion = {}, relacion = {}, resistencia = {}, aislamiento = {}, collar = {} } = med || {};
+  const sin_confirmar = Object.fromEntries(Object.entries({
+    relacion: relacion.desviacion_pct, resistencia: resistencia.desbalance_pct, aislamiento: aislamiento.gohm, collar: collar.mw
+  }).filter(([, v]) => v != null));
+  return { tand, excitacion, ...(Object.keys(sin_confirmar).length ? { sin_confirmar } : {}) };
 }
 
 /* ─── Orquestador ─────────────────────────────────────────────── */

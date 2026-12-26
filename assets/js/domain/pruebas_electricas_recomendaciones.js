@@ -110,6 +110,13 @@ const TIPO_ACCION = Object.freeze({
   faltante:   { tipo: 'diagnostica', etiqueta: 'Diagnóstica', clase: 'b-n' }
 });
 
+// Cumple entre fases, pero el informe no trae contra qué comparar la relación.
+const TEXTO_SIN_CALCULADA = 'Las fases coinciden entre sí (±0.5%), pero falta la relación calculada: sacarla de las tensiones de placa y de la toma para saber si cumple.';
+// Solo la subió la tendencia: ninguna norma fija ese salto, así que se dice.
+const TEXTO_DESMEJORA = 'Sigue dentro de norma, pero desmejoró frente a los ensayos anteriores (aviso del tablero, no un límite de norma): repetir la medición en las mismas condiciones para confirmarlo y acortar el intervalo.';
+
+const faltaCalculada = (familia, nivel, ctx) => familia === 'relacion' && nivel === 'aprueba' && !!ctx.sinCalculada;
+
 function textoNivel(familia, nivel, divergen) {
   const set = RECOMENDACIONES[familia] || RECOMENDACIONES._generico;
   let txt = set[nivel] || RECOMENDACIONES._generico[nivel];
@@ -122,11 +129,13 @@ function textoNivel(familia, nivel, divergen) {
 /**
  * Recomendación de diagnóstico para una prueba según su veredicto consolidado.
  * @param {string} familia
- * @param {{estado:object, divergen?:boolean}} ctx  estado consolidado + si las normas divergen
+ * @param {{estado:object, divergen?:boolean, sinCalculada?:boolean}} ctx  estado consolidado + si las
+ *   normas divergen + si a la relación le falta la calculada
  * @returns {string}
  */
 export function recomendarPrueba(familia, ctx = {}) {
-  return textoNivel(familia, nivelDe(ctx.estado), ctx.divergen);
+  const nivel = nivelDe(ctx.estado);
+  return faltaCalculada(familia, nivel, ctx) ? TEXTO_SIN_CALCULADA : textoNivel(familia, nivel, ctx.divergen);
 }
 
 /**
@@ -136,7 +145,7 @@ export function recomendarPrueba(familia, ctx = {}) {
  * deriva, IEEE C57.152: la tendencia manda sobre el valor puntual). Marca
  * `relevante` los cambios que merecen resalte (fuera de norma, marginal, o deriva).
  * @param {string} familia
- * @param {{estado:object, tendencia?:string, delta?:number, divergen?:boolean}} ctx
+ * @param {{estado:object, tendencia?:string, delta?:number, divergen?:boolean, sinCalculada?:boolean}} ctx
  * @returns {{tipo:string, etiqueta:string, clase:string, relevante:boolean, texto:string}}
  */
 export function accionPrueba(familia, ctx = {}) {
@@ -145,14 +154,18 @@ export function accionPrueba(familia, ctx = {}) {
   // significativo (IEEE §7.2.12.5, p. 44).
   const cambio = Math.abs(Number(ctx.delta) || 0);
   const empeoraFuerte = ctx.tendencia === 'empeora' && (familia === 'reactancia' ? cambio > UMBRALES.reactancia.limite : cambio >= 5);
-  if (nivel === 'aprueba' && empeoraFuerte) nivel = 'investigar';
-  const t = TIPO_ACCION[nivel];
+  // Una reactancia sin placa no tiene veredicto, pero su cambio sí lo juzga IEEE.
+  const soloTendencia = empeoraFuerte && (nivel === 'aprueba' || (nivel === 'faltante' && familia === 'reactancia'));
+  const sinCalculada = !soloTendencia && faltaCalculada(familia, nivel, ctx);
+  if (soloTendencia) nivel = 'investigar';
+  const t = TIPO_ACCION[sinCalculada ? 'faltante' : nivel];
   return {
     tipo: t.tipo,
     etiqueta: t.etiqueta,
     clase: t.clase,
     relevante: nivel === 'rechaza' || nivel === 'investigar',
-    texto: textoNivel(familia, nivel, ctx.divergen)
+    texto: sinCalculada ? TEXTO_SIN_CALCULADA
+      : soloTendencia && familia !== 'reactancia' ? TEXTO_DESMEJORA : textoNivel(familia, nivel, ctx.divergen)
   };
 }
 

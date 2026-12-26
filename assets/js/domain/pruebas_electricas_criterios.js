@@ -42,8 +42,9 @@ export function conCriterios(data, kv, { equipoNuevo = false } = {}) {
   const bloques = (data && data.bloques) || [];
   const kvs = aKvs(kv);
   // Lo que otro bloque del MISMO informe aporta a este: el IP aparte, la placa del buje.
-  const { bushing, ip_min } = medirBloques(bloques);
-  const informe = { kvs, ...(equipoNuevo ? { equipoNuevo: true } : {}), ...(bushing ? { bushing } : {}), ...(ip_min != null ? { ip_min } : {}) };
+  const { bushing, ip_min, medido } = medirBloques(bloques);
+  const a20 = (medido.tand && medido.tand.a20) || [];
+  const informe = { kvs, ...(equipoNuevo ? { equipoNuevo: true } : {}), ...(bushing ? { bushing } : {}), ...(ip_min != null ? { ip_min } : {}), ...(a20.length ? { a20 } : {}) };
   return { ...data, bloques: bloques.map((b) => (b ? conCriterio({ ...b, informe }) : b)) };
 }
 

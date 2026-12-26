@@ -67,26 +67,30 @@ function limitesDe(m, ctx) {
   };
 }
 
-/* La serie de una métrica: los informes que la traen, sus puntos y el contexto vigente. */
-function serieDe(m, docs, base) {
-  const conDato = docs.filter((inf) => escalar(m.key, inf, base) != null);
+const valoresReactancia = (inf) => (inf && inf.medido && inf.medido.reactancia && inf.medido.reactancia.valores) || {};
+
+/* La serie de una métrica: los informes que la traen, sus puntos y el contexto vigente.
+ * Con `todos` entra también la reactancia medida sin placa ni tres fases: no tiene número
+ * que graficar (y = null), pero sí se compara con el ensayo anterior. */
+function serieDe(m, docs, base, todos = false) {
+  const conValor = (inf) => todos && m.key === 'reactancia' && Object.keys(valoresReactancia(inf)).length > 0;
+  const conDato = docs.filter((inf) => escalar(m.key, inf, base) != null || conValor(inf));
   if (!conDato.length) return null;
   const x = rotulosX(conDato);
   const vigente = conDato[conDato.length - 1];
   return {
     conDato, vigente, ctx: contextoPrueba(m.key, vigente, base),
-    puntos: conDato.map((inf, i) => ({ x: x[i], y: +escalar(m.key, inf, base).toFixed(4) }))
+    puntos: conDato.map((inf, i) => { const y = escalar(m.key, inf, base); return { x: x[i], y: y == null ? null : +y.toFixed(4) }; })
   };
 }
 
 /* Reactancia: IEEE §7.2.12.5 (p. 44) compara el valor MEDIDO con el del ensayo anterior,
  * en la misma toma. Restar dos desviaciones contra la placa no es eso. Devuelve el mayor
- * cambio (%, con su signo) entre las tomas que traen los dos informes, o null. */
+ * cambio (%, con su signo) entre las tomas y fases que traen los dos informes, o null. */
 function cambioReactancia(antes, ahora) {
-  const v = (inf) => (inf && inf.medido && inf.medido.reactancia && inf.medido.reactancia.valores) || {};
-  const a = v(antes), b = v(ahora);
-  const c = Object.keys(b).filter((k) => a[k]).map((k) => (b[k] / a[k] - 1) * 100);
-  return c.length ? +c.reduce((p, q) => (Math.abs(q) > Math.abs(p) ? q : p)).toFixed(2) : null;
+  const a = valoresReactancia(antes), b = valoresReactancia(ahora);
+  const c = Object.keys(b).filter((k) => a[k]).map((k) => ({ d: +((b[k] / a[k] - 1) * 100).toFixed(2), fase: k.split('|')[3] || null }));
+  return c.length ? c.reduce((p, q) => (Math.abs(q.d) > Math.abs(p.d) ? q : p)) : null;
 }
 
 /**
@@ -161,12 +165,13 @@ export function analisisTendencia(informes, ctx = {}) {
   if (!docs.length) return [];
   const base = ctx || {};
   return METRICAS_TENDENCIA.map((m) => {
-    const s = serieDe(m, docs, base);
+    const s = serieDe(m, docs, base, true);
     if (!s) return null;
     const { conDato, puntos, ctx: ctxVigente } = s;
     // Cambios AÑO A AÑO (todo el historial, no solo el último) + PROYECCIÓN de la
     // tendencia (ajuste lineal → años hasta cruzar el límite al ritmo actual).
-    const medidos = m.key === 'reactancia' ? conDato.map((inf, i) => (i ? cambioReactancia(conDato[i - 1], inf) : null)) : null;
+    const reactancia = m.key === 'reactancia' ? conDato.map((inf, i) => (i ? cambioReactancia(conDato[i - 1], inf) : null)) : null;
+    const medidos = reactancia && reactancia.map((c) => (c ? c.d : null));
     const cambios = medidos ? cambiosMedidos(puntos, medidos) : cambiosAnoAno(puntos, m.invertir === true);
     const vigente = puntos[puntos.length - 1].y;
     const previo = puntos.length > 1 ? puntos[puntos.length - 2].y : null;
@@ -175,9 +180,10 @@ export function analisisTendencia(informes, ctx = {}) {
     const { limite, guia } = limitesDe(m, ctxVigente);
     // La recta se ajusta contra el AÑO, no contra el rótulo (que puede ser una fecha).
     const porAno = puntos.map((p, i) => ({ x: ejeX(conDato[i]), y: p.y }));
-    const proyeccion = medidos ? proyeccionReactancia(medidos[medidos.length - 1], conDato.length)
+    const proyeccion = medidos ? proyeccionReactancia(reactancia[reactancia.length - 1], conDato.length)
       : proyectarTendencia(porAno, limite, m.invertir === true, { estado, guia });
-    const recomendacion = recomendarPrueba(m.key, { estado, divergen: mn && mn.divergen });
+    const { sinCalculada } = ctxVigente;
+    const recomendacion = recomendarPrueba(m.key, { estado, divergen: mn && mn.divergen, sinCalculada });
     let delta = null, deltaRel = null, tendencia = null;
     if (medidos) {
       delta = deltaRel = medidos[medidos.length - 1];
@@ -194,7 +200,7 @@ export function analisisTendencia(informes, ctx = {}) {
     }
     // Acción de mantenimiento CLASIFICADA (predictiva/preventiva/correctiva/
     // diagnóstica), sensible a la tendencia (verde que empeora fuerte → predictiva).
-    const accion = accionPrueba(m.key, { estado, tendencia, delta: deltaRel, divergen: !!(mn && mn.divergen) });
+    const accion = accionPrueba(m.key, { estado, tendencia, delta: deltaRel, divergen: !!(mn && mn.divergen), sinCalculada });
     return {
       key: m.key, titulo: m.titulo, unidad: m.unidad, invertir: m.invertir === true,
       puntos, vigente, previo, delta, deltaRel, tendencia, cambios, proyeccion,
@@ -212,13 +218,15 @@ function cambiosMedidos(puntos, medidos) {
     dir: Math.abs(d) <= UMBRALES.reactancia.sinCambio ? 'estable' : 'empeora'
   })).filter(Boolean);
 }
-function proyeccionReactancia(d, n) {
+function proyeccionReactancia(cambio, n) {
   const { limite, sinCambio } = UMBRALES.reactancia;
+  const d = cambio && cambio.d;
+  const fase = cambio && cambio.fase ? ` (fase ${cambio.fase.toUpperCase()})` : '';
   const texto = n < 2 ? 'Un solo informe: aún no hay tendencia (solo una foto).'
     : d == null ? 'No se puede comparar con el ensayo anterior: los dos informes no traen la misma toma y conexión.'
-      : `Cambio frente al ensayo anterior: ${d > 0 ? '+' : ''}${d}%. ` + (Math.abs(d) <= sinCambio ? 'No es significativo (IEEE C57.152, p. 44: hasta 2%).'
+      : `Mayor cambio frente al ensayo anterior: ${d > 0 ? '+' : ''}${d}%${fase}. ` + (Math.abs(d) <= sinCambio ? 'No es significativo (IEEE C57.152, p. 44: hasta 2%).'
         : Math.abs(d) > limite ? 'IEEE C57.152 (p. 44) lo considera significativo: posible movimiento del devanado; confirmar con SFRA y con el mismo montaje.'
-          : 'Está entre 2% y 3%: repetir la medición para confirmarlo (IEEE C57.152, p. 44).');
+          : 'Está entre 2% y 3% (IEEE C57.152, p. 44); en la práctica conviene repetir la medición para confirmarlo.');
   return { texto, pendiente: null, anosACruzar: null, yaFuera: false };
 }
 

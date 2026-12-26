@@ -10,11 +10,12 @@ import { medirBloque, completarInforme, soloAislamiento, soloCollar, unirTand } 
 import { familiaPrueba, tensionesKv, factorGohm } from '../assets/js/domain/pruebas_electricas_rotulos.js';
 import { desbalancePorToma, desviacionPorFase } from '../assets/js/domain/pruebas_electricas_fases.js';
 import { familiaMA, derivarTablaTAP, ordenarInformes, informeVigente } from '../assets/js/domain/pruebas_electricas_bloques.js';
-import { evaluarMultiNorma, segmentarPorCuerpo, deltaExternas, esEquipoNuevo, pruebasEditadas } from '../assets/js/domain/pruebas_electricas_multinorma.js';
+import { evaluarMultiNorma, segmentarPorCuerpo, deltaExternas, esEquipoNuevo, pruebasEditadas, claveFila, filasCorregidas } from '../assets/js/domain/pruebas_electricas_multinorma.js';
 import { ESTADOS } from '../assets/js/domain/pruebas_electricas_semaforo.js';
 import { minNetaGohm, sanitizarInforme } from '../assets/js/domain/pruebas_electricas_schema.js';
+import { extraerMediciones, medicionesDelLector } from '../assets/js/domain/pruebas_electricas_extraccion.js';
 import { analisisTendencia, bloquesTendencia, resumenTendenciaParaIA } from '../assets/js/domain/pruebas_electricas_tendencia.js';
-import { recomendarPrueba } from '../assets/js/domain/pruebas_electricas_recomendaciones.js';
+import { recomendarPrueba, accionPrueba } from '../assets/js/domain/pruebas_electricas_recomendaciones.js';
 import { calificarPrueba, estadoInforme, estadoVigente, lineaTiempoInformes } from '../assets/js/ui/pruebas/semaforo.js';
 import { sinVeredicto } from '../assets/js/ui/pruebas/normas-html.js';
 import { gruposDe, filaDe, peorCasoFila } from '../assets/js/ui/pruebas/tablas-pruebas-panel.js';
@@ -27,7 +28,7 @@ const serie = (nombre, o) => ({ nombre, puntos: pts(o) });
 const bloque = (prueba, unidad, series, mas = {}) => ({ prueba, titulo: mas.titulo || prueba, unidad, series, ...mas });
 
 const KVS = [110, 34.5, 13.8];
-const tarjeta = (key, bloques, inf = {}, kvs = KVS) => calificarPrueba(key, completarInforme(inf, bloques), { minNeta: minNetaGohm(kvs[0]), kvs });
+const tarjeta = (key, bloques, inf = {}, kvs = KVS) => calificarPrueba(key, completarInforme(inf, bloques, kvs), { minNeta: minNetaGohm(kvs[0]), kvs });
 const detalle = (bloques, i = 0, kvs = KVS) => medirBloque(conCriterios({ bloques }, kvs).bloques[i]).mn;
 const panel = (key, bloques, kvs = KVS) => {
   const inf = { ano: 2024, label: '2024', id: 'a', kvs, minNeta: minNetaGohm(kvs[0]), bloques };
@@ -597,8 +598,8 @@ describe('lo que una persona corrige en «Editar datos» manda', () => {
   const form = (m = {}) => ({ tand: { CH: '1.35' }, excitacion_delta: '', relacion: [], resistencia: [], aislamiento: [{ devanado: 'AT', asociado: 'Tierra', gohm: '20' }, { devanado: 'Núcleo', asociado: 'Tierra', gohm: '0.8' }], collar_mw: '', drmOn: false, drm_min: '', drm_max: '', ...m });
   test('se marca solo la prueba que cambió', () => {
     assert.deepEqual(pruebasEditadas({}, form(), form()), []);
-    assert.deepEqual(pruebasEditadas({}, form(), form({ tand: { CH: '0.35' } })), ['tand']);
-    assert.deepEqual(pruebasEditadas({ editados: ['collar'] }, form(), form({ aislamiento: [{ devanado: 'AT', asociado: 'Tierra', gohm: '12' }, form().aislamiento[1]] })), ['collar', 'aislamiento']);
+    assert.deepEqual(pruebasEditadas({}, form(), form({ tand: { CH: '0.35' } })), ['tand:CH']);
+    assert.deepEqual(pruebasEditadas({ editados: ['collar'] }, form(), form({ aislamiento: [{ devanado: 'AT', asociado: 'Tierra', gohm: '12' }, form().aislamiento[1]] })), ['collar', 'aislamiento:AT']);
     assert.deepEqual(pruebasEditadas({}, form(), form({ aislamiento: [form().aislamiento[0], { devanado: 'Núcleo', asociado: 'Tierra', gohm: '0.6' }] })), ['nucleo']);
   });
   const ia = [bloque('tand', '%', [serie('10 kV', { CH: 1.35 })]), bloque('resistencia', 'Ω', fases(['Fase A', 'Fase B', 'Fase C'], 1, 1, 1.2), { titulo: 'Resistencia AT' })];
@@ -616,4 +617,211 @@ describe('lo que una persona corrige en «Editar datos» manda', () => {
     assert.equal(tarjeta('tand', [bloque('tand', '%', [serie('10 kV', { CH: 0.3 })])], luego).estado, NARANJA);
   });
   test('un informe sin correcciones no guarda la marca', () => assert.equal('editados' in sanitizarInforme({ ano: 2024 }), false));
+});
+
+/* ─── Tercera revisión independiente: una prueba por hallazgo ─── */
+
+describe('lectura de rótulos del laboratorio', () => {
+  const buje = (extra, y) => [bloque('bushing', '%', [serie('Tan δ medida (%)', { H2: { y, extra } })])];
+  test('L1 · el ensayo anterior del buje no se toma como la medida de hoy', () => {
+    const cap = { 'Tan δ placa (%)': 0.3, 'Cap. placa (pF)': 187, 'Cap. anterior (pF)': 187.4, 'Cap. medida (pF)': 200.1 };
+    lasTres('bushing', buje(cap, 0.3), NARANJA); // +7 % contra la placa
+    lasTres('bushing', buje({ 'Tan δ anterior (%)': 0.9, 'Tan δ placa (%)': 0.28, 'Cap. placa (pF)': 187, 'Cap. medida (pF)': 187.4 }, 0.3), VERDE);
+  });
+  test('L2 · «corrected to 20 °C» es el valor corregido, no el factor de corrección', () => {
+    for (const cor of ['Power Factor Corrected to 20 °C (%)', 'Power factor corr. (%)', 'Dissipation factor corrected 20 °C (%)', 'Factor corregido (%)']) {
+      const en = (m, c) => [bloque('tand', '%', [serie('Power Factor Measured (%)', { CH: m }), serie(cor, { CH: c })])];
+      lasTres('tand', en(0.48, 0.55), NARANJA);
+      lasTres('tand', en(0.62, 0.45), VERDE);
+      lasTres('tand', [bloque('tand', '%', [serie('Power Factor Measured (%)', { CH: { y: 0.62, extra: { [cor]: 0.45 } } })])], VERDE);
+    }
+    // El factor de corrección sigue sin ser un factor de potencia.
+    lasTres('tand', [bloque('tand', '%', [serie('Tan δ (%)', { CH: { y: 0.3, extra: { 'Factor de corrección': 0.9 } } })])], VERDE);
+  });
+  test('L3 · la relación calculada se reconoce con cualquiera de sus nombres', () => {
+    for (const n of ['Relación de transformación nominal', 'Relación de transformación de placa', 'Calculated ratio', 'Relación de tensiones nominal', 'Relación según placa', 'Theoretical ratio', 'Calc. Ratio', 'Nameplate ratio', 'Relación teórica']) {
+      const b = [bloque('relacion', '', ['A', 'B', 'C'].map((f) => serie('Fase ' + f, { 1: { y: 3.61, extra: { [n]: 3.5 } } })), { titulo: 'Relación AT/MT' })];
+      const t = tarjeta('relacion', b);
+      assert.deepEqual([t.estado, /3\.14/.test(t.texto)], [ROJO, true], n);
+    }
+  });
+  // La reactancia no va en «Valores por prueba»: tarjeta y detalle.
+  const lasDos = (b, estado) => { assert.equal(tarjeta('reactancia', b).estado, estado, 'tarjeta'); assert.equal(detalle(b).consolidado, estado, 'detalle'); };
+  test('L4 · «a 75 °C» no es la fase C ni «toma nominal» la placa', () => {
+    for (const [n, x] of [['Impedancia a 75 °C (%)', 'AT-BT'], ['Impedancia medida (toma nominal)', 'AT-BT'], ['Uk a 75 °C (%)', 'AT-BT'], ['Z medida @ TAP nominal', 'AT-BT'], ['Impedancia medida (%)', 'AT-BT 75 °C'], ['Impedancia medida (%)', 'AT-BT']]) {
+      lasDos([bloque('reactancia', '%', [serie(n, { [x]: { y: 11, extra: { 'Placa (%)': 10 } } })])], NARANJA);
+    }
+  });
+  test('L5 · series que no son fases no se comparan entre sí', () => {
+    const con = (y, placa) => ({ 'AT-BT': placa ? { y, extra: { 'Placa (%)': placa } } : y });
+    lasDos([bloque('reactancia', '%', [serie('Z (%)', con(10.05, 10)), serie('X (%)', con(10.03)), serie('R (%)', con(0.42))])], VERDE);
+    lasDos([bloque('reactancia', '%', [serie('TAP 1', con(10.9, 10.85)), serie('TAP 9', con(10.2, 10.15)), serie('TAP 17', con(9.8, 9.78))])], VERDE);
+    const r = ['A', 'B', 'C'].map((f, i) => bloque('resistencia', 'mΩ', [serie('R medida', { 1: 100 + i * 0.1 }), serie('R corregida a 75 °C', { 1: 116 + i * 0.1 })], { titulo: `Resistencia AT fase ${f}` }));
+    const t = tarjeta('resistencia', r, { resistencia: [{ devanado: 'AT', delta_max_pct: 0.4 }] });
+    assert.equal(t.estado, VERDE);
+  });
+  test('L6 · manda el valor corregido a 20 °C, también entre bloques y en el aislamiento', () => {
+    const kv10 = serie('Tan δ @ 10 kV', { CH: { y: 0.62, extra: { 'Tan δ corregida a 20 °C (%)': 0.45 } } }), kv2 = serie('Tan δ @ 2 kV', { CH: 0.61 });
+    lasTres('tand', [bloque('tand', '%', [kv10, kv2])], VERDE);
+    lasTres('tand', [bloque('tand', '%', [kv10]), bloque('tand', '%', [kv2])], VERDE);
+    // La lectura sin corregir se dibuja marcada y no entra al análisis.
+    const u = unirTand([bloque('tand', '%', [kv10, kv2])]);
+    assert.deepEqual(u.series.map((s) => [s.nombre, s.puntos[0].y, !!s.puntos[0].sinCorregir]), [['Tan δ @ 10 kV', 0.45, false], ['Tan δ @ 2 kV', 0.61, true]]);
+    const a = analizarTand([{ label: '2024', ord: 1, bloque: u, kvAT: 110 }], ['CH'], u.series.map((s) => s.nombre));
+    assert.deepEqual(a.M.map((m) => m.y), [0.45]);
+    const ais = (y, corregido, un = 'GΩ') => [bloque('aislamiento', 'GΩ', [serie('Aislamiento (GΩ)', { 'AT-T': { y, extra: { [`Corregido a 20 °C (${un})`]: corregido } } })])];
+    const fila = (gohm, mas) => ({ inf: { aislamiento: [{ devanado: 'AT', asociado: 'Tierra', gohm }], ...mas } });
+    lasTres('aislamiento', ais(6, 3), NARANJA, fila(6));
+    lasTres('aislamiento', ais(3.2, 11.2), VERDE, fila(3.2)); // la fila guardada en caliente cede
+    lasTres('aislamiento', ais(3.2, 11200, 'MΩ'), VERDE, fila(3.2));
+    assert.match(JSON.stringify(tarjeta('aislamiento', ais(6, 3), fila(6).inf).cuerpos), /corregida a 20 °C por el informe/);
+    // Si una persona corrigió la fila, manda la suya.
+    assert.equal(tarjeta('aislamiento', ais(3.2, 11.2), fila(4, { editados: ['aislamiento:AT'] }).inf).estado, NARANJA);
+    assert.deepEqual(soloAislamiento(ais(3.2, 11.2)[0]).series[0].puntos.map((p) => p.y), [11.2]);
+  });
+  test('rótulos en inglés que se confundían', () => {
+    assert.deepEqual(tensionesKv('H1: 110 kV / X1: 13.8 kV'), [110, 13.8]);
+    assert.equal(familiaPrueba({ prueba: 'insulation_resistance', series: [] }), 'aislamiento');
+    lasTres('collar', [bloque('collar', 'mWatts', [serie('Pérdidas', { X1: 45 })])], VERDE);
+  });
+});
+
+describe('lo que dice cada norma', () => {
+  const PLACA = { 'Placa (%)': 10.2 };
+  const porFase = (a, b, c, extra) => [bloque('reactancia', '%', ['A', 'B', 'C'].map((f, i) => serie('Fase ' + f, { 'AT-BT': extra ? { y: [a, b, c][i], extra } : [a, b, c][i] })))];
+  const tendencia = (key, ...infs) => analisisTendencia(infs, { kvs: [110, 13.8] }).find((m) => m.key === key);
+  test('N1 · la reactancia se compara fase por fase, no por el promedio', () => {
+    const m = tendencia('reactancia', completarInforme({ ano: 2021 }, porFase(10.15, 10.10, 10.17, PLACA)), completarInforme({ ano: 2024 }, porFase(10.15, 10.53, 10.17, PLACA)));
+    assert.equal(m.delta, 4.26);
+    assert.match(m.proyeccion.texto, /fase B.*significativo/);
+    assert.equal(m.relevante, true);
+  });
+  test('N2 · el cambio entre ensayos no necesita la placa', () => {
+    const eq = (ano, y, placa) => completarInforme({ ano }, [bloque('reactancia', '%', [serie('Impedancia', { 'AT-BT': placa ? { y, extra: { 'Placa (%)': placa } } : y })])]);
+    const caso = (a, b) => { const m = tendencia('reactancia', a, b); return [m.delta, m.tendencia, m.accion.etiqueta]; };
+    assert.deepEqual(caso(eq(2021, 5), eq(2024, 5.4)), [8, 'empeora', 'Predictiva']);
+    assert.deepEqual(caso(eq(2021, 5.1, 5.2), eq(2024, 5.5)), [7.84, 'empeora', 'Predictiva']);
+  });
+  test('N3 · el año de la ficha dice que es nuevo si el informe no trae su placa', () => {
+    const inf = completarInforme({ ano: 2024, identidad: { tensiones: '110/13.8 kV' } }, [bloque('aislamiento', 'GΩ', [serie('1 min', { 'AT-T': 22, 'BT-T': 18 }), serie('IP', { 'AT-T': 1.08, 'BT-T': 1.3 })])]);
+    const con = (anoUnidad) => calificarPrueba('aislamiento', inf, { minNeta: 5, kvs: [110, 13.8], anoUnidad });
+    assert.equal(con(2024).estado, VERDE);
+    assert.match(JSON.stringify(con(2024).cuerpos), /equipo nuevo: IEEE no usa este índice/);
+    assert.ok(con(1998).estado.nivel > 0);
+  });
+  test('N4 · repetir la medición es costumbre del tablero: la página 44 de IEEE no lo pide', () => {
+    const m = tendencia('reactancia', completarInforme({ ano: 2021 }, porFase(10.05, 10.05, 10.05, PLACA)), completarInforme({ ano: 2024 }, porFase(10.29, 10.29, 10.29, PLACA)));
+    assert.match(m.proyeccion.texto, /en la práctica conviene repetir/);
+  });
+  test('N5 y T4 · una medida que cumple y sube no dice que pasó un límite', () => {
+    const collar = (ano, mw) => ({ ano, collar: { max_mw: mw } });
+    const m = tendencia('collar', collar(2021, 38), collar(2024, 45));
+    assert.equal(m.estado, VERDE);
+    assert.match(m.accion.texto, /Sigue dentro de norma, pero desmejoró/);
+    assert.doesNotMatch(m.accion.texto, /> ?100|supera/i);
+    for (const f of ['collar', 'bushing', 'tand', 'excitacion', 'resistencia', 'relacion']) {
+      assert.match(accionPrueba(f, { estado: VERDE, tendencia: 'empeora', delta: 18 }).texto, /Sigue dentro de norma/, f);
+    }
+    const solo = tendencia('tand', { ano: 2024, tand: [{ code: 'CH', valor_pct: 0.3 }] });
+    assert.match(solo.proyeccion.texto, /Un solo informe/);
+  });
+  test('N6 y T3 · desde 230 kV el límite escrito es el 0.4 % con el que se califica', () => {
+    const b = [bloque('tand', '%', [serie('10 kV', { CH: 0.45, CHL: 0.31, CL: 0.33 })])];
+    lasTres('tand', b, NARANJA, { kvs: [230, 34.5] });
+    lasTres('tand', b, VERDE, { kvs: [110, 34.5] });
+    assert.match(JSON.stringify(tarjeta('tand', b, {}, [230, 34.5]).cuerpos.find((c) => c.id === 'IEEE')), /0\.4\s?%/);
+  });
+  test('T2 · IEEE no acepta los GΩ: aprobó el índice de polarización, que es otra magnitud', () => {
+    const b = [bloque('aislamiento', 'GΩ', [serie('1 min', { 'AT-T': 2, 'MT-T': 3, 'AT-MT': 4 }), serie('IP', { 'AT-T': 2.1, 'MT-T': 2.2, 'AT-MT': 2.3 })])];
+    const mn = detalle(b, 0, [34.5, 13.8]);
+    assert.deepEqual([mn.consolidado, mn.divergen], [NARANJA, false]);
+  });
+  test('T3 · sin la relación calculada no se dice que cumple contra ella', () => {
+    const b = [bloque('relacion', '', fases(['Fase A', 'Fase B', 'Fase C'], 4.683, 4.683, 4.683), { titulo: 'Relación AT/BT' })];
+    const m = tendencia('relacion', completarInforme({ ano: 2024 }, b));
+    assert.equal(m.accion.etiqueta, 'Diagnóstica');
+    assert.match(m.recomendacion, /coinciden entre sí.*falta la relación calculada/);
+    assert.doesNotMatch(m.recomendacion, /cumple ±/i);
+  });
+});
+
+describe('F4 · la corrección manda en su fila y no tapa las demás', () => {
+  const editado = (mas) => ({ pdf: { estado: 'procesado' }, ...mas });
+  const tomas = (dev, filas) => bloque('resistencia', 'mΩ', ['A', 'B', 'C'].map((f, k) => serie('Fase ' + f, Object.fromEntries(filas.map((r, i) => [i + 1, r[k]])))), { titulo: `Resistencia de devanados ${dev}` });
+  const MT = tomas('MT', [[40, 40.1, 40.2], [39, 39.1, 39.2], [38, 38.1, 40.7]]);
+  test('resistencia: corregir AT deja ver la toma mala de MT', () => {
+    for (const at of ['AT', 'HV', 'Alta tensión']) {
+      const t = tarjeta('resistencia', [tomas(at, [[1000, 1003, 1060]]), MT], editado({ resistencia: [{ devanado: 'AT', delta_max_pct: 0.6 }], editados: ['resistencia:AT'] }));
+      assert.deepEqual([t.estado, t.texto], [ROJO, '6.935%'], at);
+    }
+    // Una lectura que no dice de qué devanado es podría ser justo la corregida.
+    assert.equal(tarjeta('resistencia', [bloque('resistencia', 'mΩ', fases(['Fase A', 'Fase B', 'Fase C'], 1, 1, 1.06))], editado({ resistencia: [{ devanado: 'AT', delta_max_pct: 0.6 }], editados: ['resistencia:AT'] })).estado, VERDE);
+  });
+  test('relación: corregir AT/MT deja ver la toma mala de AT/BT', () => {
+    const rel = (par, teo, v) => bloque('relacion', '', ['A', 'B', 'C'].map((f, k) => serie('Fase ' + f, { 1: { y: v[k], extra: { 'Relación teórica': teo } } })), { titulo: `Relación de transformación ${par}` });
+    const inf = editado({ relacion: [{ devanado: 'AT', asociado: 'MT', desviacion_pct: 0.06 }], editados: ['relacion:AT/MT'] });
+    const mal = rel('MT/AT', 3.171, [3.19, 3.19, 3.19]);
+    assert.equal(tarjeta('relacion', [mal], inf).estado, VERDE);
+    const t = tarjeta('relacion', [mal, rel('AT/BT', 7.97, [8.08, 8.081, 8.08])], inf);
+    assert.deepEqual([t.estado, /1\.39/.test(t.texto)], [ROJO, true]);
+  });
+  test('aislamiento y tan δ: lo que nadie tocó se sigue calificando', () => {
+    const a = tarjeta('aislamiento', [bloque('aislamiento', 'GΩ', [serie('1 min', { 'AT-T': 2, 'BT-T': 0.4 })])], editado({ aislamiento: [{ devanado: 'AT', asociado: 'Tierra', gohm: 20 }], editados: ['aislamiento:AT'] }));
+    assert.deepEqual([a.estado, a.texto], [NARANJA, '0.4GΩ']);
+    const t = tarjeta('tand', [bloque('tand', '%', [serie('10 kV', { CH: 3.2, CHL: 0.3, CL: 1.6 })])], editado({ tand: [{ code: 'CH', valor_pct: 0.32 }], editados: ['tand:CH'] }));
+    assert.deepEqual([t.estado, t.texto], [ROJO, '1.6%']);
+  });
+  test('en 34.5/0.48 kV «MT» y «BT» son el mismo devanado; en 13.8/0.48 rotulado MT–BT, dos', () => {
+    const b = [bloque('aislamiento', 'GΩ', [serie('1 min', { 'AT-T': 20, 'X-T': 0.05 })])];
+    const inf = editado({ aislamiento: [{ devanado: 'BT', asociado: 'Tierra', gohm: 5 }], editados: ['aislamiento:BT'] });
+    assert.equal(tarjeta('aislamiento', b, inf, [34.5, 0.48]).estado, VERDE);
+    const dos = [bloque('aislamiento', 'GΩ', [serie('1 min', { 'MT-T': 0.6, 'BT-T': 0.05 })])];
+    assert.equal(tarjeta('aislamiento', dos, inf, [13.8, 0.48]).texto, '0.6GΩ');
+  });
+  test('el núcleo no se quita al corregir el aislamiento, ni al revés', () => {
+    const b = [bloque('aislamiento', 'GΩ', [serie('1 min', { 'AT-T': 2, 'Núcleo-T': 0.006 })])];
+    const inf = editado({ aislamiento: [{ devanado: 'AT', asociado: 'Tierra', gohm: 20 }], editados: ['aislamiento:AT'] });
+    assert.equal(tarjeta('aislamiento', b, inf).estado, VERDE);
+    assert.ok(tarjeta('nucleo', b, inf).estado.nivel > 0);
+  });
+  test('la marca no depende del orden, y «verificar» no es corregir el valor', () => {
+    assert.deepEqual(['MT-AT', 'AT/MT', 'BT–AT', ''].map(claveFila), ['AT/MT', 'AT/MT', 'AT/BT', '']);
+    assert.deepEqual([filasCorregidas({ editados: ['tand:CH', 'collar'] }, 'tand'), filasCorregidas({ editados: ['collar'] }, 'collar'), filasCorregidas({}, 'tand')], [['CH'], [''], []]);
+    const m = (mas) => ({ tand: { CH: '', CL: '1.6' }, excitacion_delta: '', relacion: [], resistencia: [{ devanado: 'AT', delta_max_pct: '6', verificar: false, no_medido: false, ...mas }], aislamiento: [], collar_mw: '', drmOn: false, drm_min: '', drm_max: '' });
+    assert.deepEqual(pruebasEditadas({}, m(), m({ verificar: true })), []);
+    assert.deepEqual(pruebasEditadas({}, m(), m({ delta_max_pct: '0.6' })), ['resistencia:AT']);
+    assert.deepEqual(pruebasEditadas({}, m(), m({ delta_max_pct: '' })), ['resistencia:AT']); // borrar también es corregir
+  });
+  test('un informe viejo deja de estar en duda cuando la persona confirma lo escrito', () => {
+    const viejo = { ano: 2024, tand: [{ code: 'CH', valor_pct: 0.3 }], pdf: { estado: 'procesado' } };
+    const m = { tand: { CH: '0.3' }, excitacion_delta: '', relacion: [], resistencia: [], aislamiento: [], collar_mw: '', drmOn: false, drm_min: '', drm_max: '' };
+    const ia = [bloque('tand', '%', [serie('10 kV', { CH: 1.35 })])];
+    assert.equal(tarjeta('tand', ia, viejo).estado, ROJO);
+    const editados = pruebasEditadas(viejo, m, m, { confirmar: true });
+    assert.deepEqual(editados, ['tand:CH']);
+    assert.equal(tarjeta('tand', ia, { ...viejo, editados }).estado, VERDE);
+  });
+});
+
+describe('F6 · lo que lee el lector local no se pierde ni se da por bueno', () => {
+  const lee = (t) => sanitizarInforme({ ano: 2024, ...medicionesDelLector(extraerMediciones(t)) });
+  test('las cuatro pruebas quedan «por verificar», nunca «No realizada» ni verdes', () => {
+    const inf = lee('Tangente delta: CH 0.32 % CHL 0.30 % CL 0.35 %. Relación de transformación: error máximo 1.40 %. Resistencia de devanados: desbalance máximo 6.90 %. Resistencia de aislamiento AT-Tierra 0.80 GΩ. Collar caliente: H1 310 mW');
+    assert.deepEqual(inf.sin_confirmar, { relacion: 1.4, resistencia: 6.9, aislamiento: 0.8, collar: 310 });
+    for (const [k, v] of [['relacion', '1.4%'], ['resistencia', '6.9%'], ['aislamiento', '0.8 GΩ'], ['collar', '310 mW']]) {
+      const t = calificarPrueba(k, inf, { minNeta: 5, kvs: [110, 13.8] });
+      assert.equal(t.estado, AMBAR, k);
+      assert.ok(t.texto.includes(v) && /sin IA/.test(t.texto), t.texto);
+    }
+    assert.notEqual(estadoInforme(inf, { minNeta: 5, kvs: [110, 13.8] }), VERDE);
+  });
+  test('el límite escrito en el informe no es la medida', () => {
+    const inf = lee('Relación de transformación. Desviación máxima permitida 0.5 % según IEEE. Medido 0.08 %. Resistencia de devanados: desbalance máximo permitido 2 %. Medido 0.4 %.');
+    assert.deepEqual(inf.sin_confirmar, { relacion: 0.08, resistencia: 0.4 });
+  });
+  test('escrita en su fila, se califica como cualquier otra', () => {
+    const inf = sanitizarInforme({ ano: 2024, sin_confirmar: { collar: 310 }, resistencia: [{ devanado: 'AT', delta_max_pct: 6.9 }] });
+    assert.equal(calificarPrueba('resistencia', inf, {}).estado, ROJO);
+    assert.equal('sin_confirmar' in sanitizarInforme({ ano: 2024 }), false);
+  });
 });

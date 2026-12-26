@@ -26,7 +26,7 @@ export const limpio = (v) => (v == null ? null : +v.toFixed(6));
 // magnitudes que la acompañan (potencia, tensión aplicada, temperatura del ensayo).
 const RE_REFERENCIA = /teoric|theor|calculad|calculated|nameplate|expected|(^|[^a-z])calc([^a-z]|$)|placa|nominal|fabrica|referencia|(^|[^a-z])ref([^a-z]|$)|anterior|promedio|limite|desv|(^|[^a-z])dif|%/;
 const RE_ACOMPANA = /\(kv\)|\(\s*°\s*c\s*\)|tension aplicada|^(temp|humedad|tension|voltaje)|^corriente (de (prueba|ensayo|inyec)|inyectada|aplicada)/;
-const RE_POTENCIA = /perdid|potencia|watt|vatio|\(\s*[mk]w\s*\)|(^|[^a-z])p\s*[-:,]?\s*w([^a-z]|$)|(fase|phase)\s*[abc123]\s*[-,]?\s*[mk]?w([^a-z]|$)/;
+const RE_POTENCIA = /perdid|(^|[^a-z])loss(es)?([^a-z]|$)|potencia|watt|vatio|\(\s*[mk]w\s*\)|(^|[^a-z])p\s*[-:,]?\s*w([^a-z]|$)|(fase|phase)\s*[abc123]\s*[-,]?\s*[mk]?w([^a-z]|$)/;
 const suelta = (l) => new RegExp(`(^|[^a-z])${l}([^a-z]|$)`);
 const [CON_U, CON_V, CON_W] = ['u', 'v', 'w'].map(suelta);
 // Una «W» es la TERCERA FASE cuando otras series se llaman U y V; si no, son vatios.

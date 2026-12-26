@@ -336,7 +336,7 @@ function panelMultiNorma(bloque) {
   // Sugerencia de diagnóstico (qué investigar / cómo determinar el estado),
   // conforme a la skill. Aparece siempre: aprueba → seguimiento; investigar/
   // rechaza/faltante → acción correlacionada.
-  const rec = recomendarPrueba(m.familia, { estado: mn.consolidado, divergen: mn.divergen });
+  const rec = recomendarPrueba(m.familia, { estado: mn.consolidado, divergen: mn.divergen, sinCalculada: m.ctx.sinCalculada });
   const recHtml = rec ? `<p class="mn-rec"><b>Recomendación</b> ${esc(rec)}</p>` : '';
   return `<div class="pe-multinorma"><div class="pe-mn-head">Evaluación por norma <span class="pe-mn-cons">${cual}resultado: ${veredictoHtml(mn.consolidado, '—')}</span></div>`
     + `${criteriosPorNormaHtml(segmentarPorCuerpo(mn))}${div}${recHtml}</div>`;
@@ -498,7 +498,7 @@ export function renderBloque(bloque) {
     const dev = bloqueDesviacion(bloque);
     if (dev.series.some((s) => s.puntos.length)) {
       const crit = dev.guia != null ? `±${bloque.limite_desbalance}%` : `≤ ${bloque.limite_desbalance}%`;
-      const norma = bloque.criterio && bloque.criterio.norma ? ` (${bloque.criterio.norma})` : '';
+      const norma = bloque.criterio && bloque.criterio.norma_limite ? ` (${bloque.criterio.norma_limite})` : '';
       card.appendChild(chartCap(dev.titulo, `${dev.contra ? `Compara cada fase con ${dev.contra}` : 'Compara las fases externas entre sí'}: ${crit}${norma}.`));
       card.appendChild(montarGrafica(dev));
     }
@@ -509,7 +509,7 @@ export function renderBloque(bloque) {
     if (['resistencia', 'relacion'].includes(familiaPrueba(bloque))) {
       const gen = bloqueDesviacionGeneral(bloque);
       if (gen.series.some((s) => s.puntos.length)) {
-        const norma = bloque.criterio && bloque.criterio.norma ? ` (${bloque.criterio.norma})` : '';
+        const norma = bloque.criterio && bloque.criterio.norma_limite ? ` (${bloque.criterio.norma_limite})` : '';
         card.appendChild(chartCap(gen.titulo,
           `Desbalance máximo entre fases en cada TAP contra el criterio ≤ ${bloque.limite_desbalance}%${norma}.`));
         card.appendChild(montarGrafica(gen));

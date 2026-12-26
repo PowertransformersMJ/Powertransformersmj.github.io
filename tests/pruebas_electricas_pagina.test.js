@@ -5,6 +5,7 @@ import { test, describe, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { abrirPagina, espera, texto } from './pruebas_electricas_pagina_dobles.js';
 import { sanitizarBloques } from '../assets/js/domain/pruebas_electricas_bloques.js';
+import { sanitizarInforme } from '../assets/js/domain/pruebas_electricas_schema.js';
 
 const unidad = (id, tensiones = '110 / 34.5 / 13.8 kV', grupo_conexion = 'YNyn0yn0') => ({ id, serie: id, tensiones, grupo_conexion, identidad: { tensiones, grupo_conexion } });
 const informe = (id, ano, u, mas = {}) => ({ id, ano, fecha: '01/02/' + ano, serie: u.serie, identidad: u.identidad, ejecutante: 'Laboratorio', equipo: 'Equipo', tipo_prueba: 'mixto', pdf: { estado: 'extraido_ia', downloadURL: 'http://ejemplo.test/a.pdf' }, ...mas });
@@ -17,27 +18,35 @@ before(async () => { P = await abrirPagina(); $ = P.$; });
 const conBloques = (mapa) => { P.datos.bloques = async (_, id) => (mapa[id] ? { ...sanitizarBloques(mapa[id]), mediciones_raw: null } : null); };
 async function mostrar(u, informes, mapa) { conBloques(mapa); P.datos.unidades([u]); await espera(); await P.abrirUnidad(0); await P.llegan(informes); }
 const kpi = () => texto($('kpi-estado'));
+const color = () => ['is-g', 'is-a', 'is-o', 'is-r'].filter((c) => $('kpi-estado').closest('.kpi').classList.contains(c)).join();
+const avisos = (id) => P.doc.querySelectorAll(`#${id} .pe-aviso-mano`).map(texto);
+// Abre «Editar datos», escribe y guarda; devuelve lo que se mandó a guardar.
+const guarda = async (campos = {}) => {
+  P.doc.querySelector('[data-edit]').click(); await espera();
+  for (const e of $('mBody').querySelectorAll('input')) { e.value = e.getAttribute('value') || ''; e.checked = e.hasAttribute('checked'); }
+  for (const [id, v] of Object.entries(campos)) $(id)[typeof v === 'boolean' ? 'checked' : 'value'] = v;
+  $('ed_save').click(); await espera(50);
+  return P.datos.guardados.at(-1)[2];
+};
 const fila = (re) => texto($('matrix')).split('\n').filter((l) => re.test(l)).join('\n');
 const mosaicos = () => P.doc.querySelectorAll('.pe-fus-tile').map((t) => texto(t).replace(/\s+/g, ' '));
 
 describe('editar un dato', () => {
   const u = unidad('U1', '34.5 / 13.8 kV', 'Dyn5');
-  const guarda = async (campos) => {
-    P.doc.querySelector('[data-edit]').click(); await espera();
-    for (const e of $('mBody').querySelectorAll('input')) { e.value = e.getAttribute('value') || ''; e.checked = e.hasAttribute('checked'); }
-    for (const [id, v] of Object.entries(campos)) $(id).value = v;
-    $('ed_save').click(); await espera(50);
-    return P.datos.guardados.at(-1)[2];
-  };
   test('la corrección manda sobre lo que leyó la IA, y la pantalla lo dice', async () => {
     const doc = informe('i1', 2024, u, { tand: [{ code: 'CH', valor_pct: 3.2 }, { code: 'CHL', valor_pct: 0.3 }, { code: 'CL', valor_pct: 0.35 }], excitacion: { devanado: 'AT', delta_ext_pct: 47.37 } });
     await mostrar(u, [doc], { i1: [tand('Tan δ @ 10 kV', 3.2, 0.3, 0.35), porToma('excitacion', 'Corriente de excitación AT', 'mA', [[10, 7, 19]])] });
     assert.equal(kpi(), 'fuera de norma');
     const parche = await guarda({ ed_tand_CH: '0.32', ed_exc: '5' });
-    assert.deepEqual([...parche.editados].sort(), ['excitacion', 'tand']);
+    assert.deepEqual([...parche.editados].sort(), ['excitacion', 'tand:CH']);
     await P.llegan([{ ...doc, ...parche }]);
     assert.equal(kpi(), 'dentro de norma');
-    assert.match(fila(/aislamiento del transformador/), /dato corregido a mano/);
+    assert.match(fila(/aislamiento del transformador/), /CH corregido a mano/);
+    assert.match(fila(/excitación/), /dato corregido a mano/);
+    // T1: junto a lo que se leyó del PDF se dice que ese valor ya se corrigió.
+    const todos = avisos('pe-consolidado');
+    assert.ok(todos.length >= 4, `avisos: ${todos.length}`);
+    assert.ok(todos.some((t) => /01\/02\/2024 \(CH\): aquí se ve lo que se leyó del PDF/.test(t)), todos.join(' / '));
     assert.match(texto($('tendencia-cont')), /Tangente δ máxima dentro de norma/);
   });
   test('corregir hacia arriba también se ve', async () => {
@@ -140,5 +149,110 @@ describe('cada recuadro señala el número que se calificó', () => {
     await mostrar(v, [informe('i', 2024, v)], { i: [bloque('aislamiento', 'Resistencia de aislamiento', 'GΩ', 'Configuración', 'barra', [['Aislamiento (GΩ)', [['AT-T', 3], ['BT-T', 0.9], ['AT-BT', 12]]]])] });
     assert.deepEqual(mosaicos(), ['3 GΩ Lectura más comprometida', '0.9 GΩ Mínimo', '12 GΩ Máximo', '1 Informes']);
     assert.match(fila(/aislamiento \(CC\)/), /investigar · 3GΩ/);
+  });
+});
+
+describe('guardar «Editar datos» no pierde ni tapa nada', () => {
+  const u = unidad('U1', '110 / 34.5 kV', 'YNyn0');
+  const f = (...v) => ['A', 'B', 'C'].map((q, i) => ({ fase: q, valor: v[i], term: `H${i + 1}-H0`, verificar: false }));
+  const completo = (mas = {}) => ({ ...sanitizarInforme({ ...informe('g', 2024, u), tand: [{ code: 'CH', valor_pct: 0.32 }],
+    excitacion: { devanado: 'AT', tap: '9', fases: f(20, 7, 15) }, relacion: [{ devanado: 'AT', asociado: 'MT', tap: '9', fases: f(3.19, 3.19, 3.24) }],
+    resistencia: [{ devanado: 'AT', unidad: 'Ω', fases: f(1, 1.003, 1.08) }, { devanado: 'TERCIARIO', delta_max_pct: 1.1 }],
+    collar: { max_mw: 40, bujes: [{ buje: 'H1', mw: 40, i_ua: 80 }] }, drm: { conmutador: { fabricante: 'MR' }, transiciones: [] }, ...mas }), id: 'g' });
+  const CAMPOS = ['tand', 'excitacion', 'relacion', 'resistencia', 'aislamiento', 'collar', 'drm'];
+  const solo = (o) => JSON.stringify(CAMPOS.map((k) => o[k]));
+
+  test('F3 · guardar sin tocar las pruebas deja las lecturas y el resultado como estaban', async () => {
+    const doc = completo();
+    await mostrar(u, [doc], {});
+    assert.equal(kpi(), 'fuera de norma');
+    const parche = await guarda({ ed_ejec: 'Otro laboratorio' });
+    assert.equal(parche.ejecutante, 'Otro laboratorio');
+    const guardado = sanitizarInforme({ ...doc, ...parche });
+    assert.equal(solo(guardado), solo(sanitizarInforme(doc)));
+    assert.deepEqual(parche.editados, []);
+    await P.llegan([{ ...doc, ...parche }]);
+    assert.equal(kpi(), 'fuera de norma');
+  });
+  test('F3 · la fila corregida guarda lo escrito, sin las fases que leyó la IA', async () => {
+    const doc = completo();
+    await mostrar(u, [doc], {});
+    const parche = await guarda({ ed_res_d_0: '0.6', ed_exc: '4' });
+    const at = parche.resistencia.find((r) => r.devanado === 'AT');
+    assert.deepEqual([at.delta_max_pct, (at.fases || []).length], [0.6, 0]);
+    assert.ok(parche.resistencia.some((r) => r.devanado === 'TERCIARIO'), 'se conserva el devanado que el formulario no muestra');
+    assert.equal(parche.relacion[0].fases.length, 3);
+    assert.deepEqual([...parche.editados].sort(), ['excitacion', 'resistencia:AT']);
+    await P.llegan([{ ...doc, ...parche }]);
+    assert.match(fila(/Resistencia de devanados/), /AT corregido a mano/);
+    assert.match(fila(/excitación/), /dentro de norma.*dato corregido a mano/);
+    assert.equal(kpi(), 'fuera de norma'); // por la relación, que nadie tocó
+  });
+  test('F4 · corregir un devanado no tapa la falla de otro', async () => {
+    const doc = { ...completo({ relacion: [], excitacion: null, resistencia: [{ devanado: 'AT', delta_max_pct: 6 }] }) };
+    await mostrar(u, [doc], { g: [porToma('resistencia', 'Resistencia de devanados AT', 'mΩ', [[1000, 1003, 1006]]), porToma('resistencia', 'Resistencia de devanados MT', 'mΩ', [[40, 40.1, 40.2], [39, 39.1, 39.2], [38, 38.1, 40.7]])] });
+    await P.llegan([{ ...doc, ...await guarda({ ed_res_d_0: '0.60' }) }]);
+    assert.match(fila(/Resistencia de devanados/), /fuera de norma · 6\.935%/);
+    assert.equal(kpi(), 'fuera de norma');
+  });
+  test('un informe corregido antes de la marca ofrece confirmar lo escrito', async () => {
+    const doc = { ...informe('g', 2024, u, { tand: [{ code: 'CH', valor_pct: 0.3 }] }), pdf: { estado: 'procesado', downloadURL: 'http://ejemplo.test/a.pdf' } };
+    await mostrar(u, [doc], { g: [tand('Tan δ @ 10 kV', 1.35, 0.3, 0.3)] });
+    assert.equal(kpi(), 'fuera de norma');
+    const parche = await guarda({ ed_confirmar: true });
+    assert.deepEqual(parche.editados, ['tand:CH']);
+    await P.llegan([{ ...doc, ...parche }]);
+    assert.equal(kpi(), 'dentro de norma');
+    P.doc.querySelector('[data-edit]').click(); await espera();
+    assert.equal($('ed_confirmar'), null, 'ya no hace falta preguntarlo');
+  });
+  test('F6 · lo leído sin IA se ve por verificar y deja de estarlo al escribirlo en su fila', async () => {
+    const doc = { ...informe('g', 2024, u, { tand: [{ code: 'CH', valor_pct: 0.3 }], sin_confirmar: { resistencia: 0.9, collar: 310 } }), pdf: { estado: 'extraido', downloadURL: 'http://ejemplo.test/a.pdf' } };
+    await mostrar(u, [doc], {});
+    assert.match(fila(/Resistencia de devanados/), /verificar: se leyó 0\.9% sin IA/);
+    assert.match(fila(/aislamiento del transformador/), /leído sin IA, verifícalo/);
+    assert.notEqual(kpi(), 'dentro de norma');
+    P.doc.querySelector('[data-edit]').click(); await espera();
+    assert.match(texto($('mBody')), /Leído sin IA y sin confirmar: resistencia de devanados 0\.9% · collar caliente 310 mW/);
+    const parche = await guarda({ ed_res_d_0: '0.9', ed_collar: '31' });
+    assert.deepEqual(parche.sin_confirmar, {});
+    await P.llegan([{ ...doc, ...parche }]);
+    assert.equal(kpi(), 'dentro de norma');
+  });
+});
+
+describe('lo que dice la pantalla', () => {
+  const u = unidad('U1', '110 / 13.8 kV', 'YNd1');
+  test('T5 · «Estado vigente» toma el color de su resultado', async () => {
+    for (const [ch, etiqueta, clase] of [[1.35, 'fuera de norma', 'is-r'], [0.7, 'investigar', 'is-o'], [0.3, 'dentro de norma', 'is-g']]) {
+      await mostrar(u, [informe('k', 2024, u, { tand: [{ code: 'CH', valor_pct: ch }] })], {});
+      assert.deepEqual([kpi(), color()], [etiqueta, clase]);
+    }
+    await P.llegan([]);
+    assert.deepEqual([kpi(), color()], ['—', '']);
+  });
+  test('N2 · una reactancia sin placa también muestra su cambio en «Tendencia»', async () => {
+    const z = (y) => [bloque('reactancia', 'Impedancia de cortocircuito', '%', 'Conexión', 'barra', [['Impedancia (%)', [['AT-BT', y]]]])];
+    await mostrar(u, [informe('a', 2021, u), informe('b', 2024, u)], { a: z(5), b: z(5.4) });
+    assert.match(texto($('tendencia-cont')), /\+8%.*significativo/s);
+    assert.doesNotMatch(texto($('tendencia-cont')), /Sin bloques/);
+  });
+  test('N4 y T6 · bajo cada gráfica, solo la cláusula que respalda el número', async () => {
+    await mostrar(u, [informe('c', 2024, u)], { c: [porToma('excitacion', 'Corriente de excitación AT', 'mA', [[10, 7, 10.2]]), porToma('resistencia', 'Resistencia de devanados AT', 'mΩ', [[100, 100.3, 100.6]])] });
+    const t = texto($('tablero-scope'));
+    // §7.12.3.D.3 pide 1 % (cambiador bajo carga), no el 2 % de los devanados.
+    assert.doesNotMatch(t, /2\s?%[^\n]{0,60}7\.12\.3/);
+    assert.match(t, /1% entre devanados adyacentes §7\.12\.3\.D\.3/);
+    assert.doesNotMatch(t, /NETA[^·|\n]{0,50}(≤|<|±)\s?10\s?%/);
+    assert.match(t, /IEEE[^\n]{0,80}10\s?%/);
+  });
+  test('un dato corregido invalida la lectura de la IA que hablaba del valor viejo', async () => {
+    let n = 0; P.datos.narrar = async () => ({ narrativa: `LECTURA ${++n}` });
+    const v = unidad('N1'), doc = (y, ch) => informe('n' + y, y, v, { tand: [{ code: 'CH', valor_pct: ch }] });
+    await mostrar(v, [doc(2022, 0.3), doc(2024, 0.9)], {});
+    $('btn-narrar').click(); await espera(60);
+    assert.equal(texto($('narrativa-cont')), 'LECTURA 1');
+    await P.llegan([doc(2022, 0.3), { ...doc(2024, 0.4), editados: ['tand:CH'] }]);
+    assert.doesNotMatch(texto($('narrativa-cont')), /LECTURA 1/);
   });
 });

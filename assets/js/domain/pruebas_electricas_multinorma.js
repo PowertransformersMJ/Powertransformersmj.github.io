@@ -163,8 +163,8 @@ export const CRITERIOS_MULTINORMA = Object.freeze({
       })
   ],
   aislamiento: [
-    // El informe no registra la temperatura del ensayo: el GΩ se compara como fue
-    // medido. En caliente la lectura es MENOR que a 20 °C (Tabla 100.14, factor > 1),
+    // Casi ningún informe registra la temperatura del ensayo: sin el valor corregido, el
+    // GΩ se compara como fue medido. En caliente la lectura es MENOR que a 20 °C (Tabla 100.14, factor > 1),
     // así que comparar sin corregir es el lado exigente; en frío (< 20 °C) es al revés.
     optica('NETA', '§7.2.2.D.2 · Tabla 100.5', 'p. 50 y 240',
       (ctx) => `≥ ${minimoAislamiento(ctx)} GΩ${rangoAislamiento(minimoAislamiento(ctx))}`,
@@ -173,7 +173,7 @@ export const CRITERIOS_MULTINORMA = Object.freeze({
         if (v == null) return ESTADOS.NEUTRAL;
         return v < minimoAislamiento(ctx) ? ESTADOS.NARANJA : ESTADOS.VERDE;
       }, (v, ctx) => (num(v) != null && num(v) === minimoAislamiento(ctx) ? 'la lectura está justo en el mínimo · ' : '')
-        + 'si el fabricante no publica otro valor · lectura sin corregir a 20 °C'),
+        + `si el fabricante no publica otro valor · lectura ${ctx.a20 ? 'corregida a 20 °C por el informe' : 'sin corregir a 20 °C'}`),
     optica('NETA', '§7.2.2.D.2', 'p. 50', 'Índice de polarización ≥ 1.0',
       (v, ctx) => (num(ctx.ipMin) == null ? ESTADOS.NEUTRAL
         : ctx.ipMin < UMBRALES.aislamiento.ipMinimo ? ESTADOS.ROJO : ESTADOS.VERDE),
@@ -187,7 +187,7 @@ export const CRITERIOS_MULTINORMA = Object.freeze({
         if (ip <= UMBRALES.aislamiento.ipPobre) return ESTADOS.NARANJA;
         return ip <= UMBRALES.aislamiento.ipDudoso ? ESTADOS.AMBAR : ESTADOS.VERDE;
       }),
-      (v, ctx) => [notaIP(v, ctx), ctx.equipoNuevo ? 'equipo nuevo: IEEE no usa este índice' : 'no aplica a transformadores nuevos'].filter(Boolean).join(' · '))
+      (v, ctx) => (ctx.equipoNuevo ? 'equipo nuevo: IEEE no usa este índice' : [notaIP(v, ctx), 'no aplica a transformadores nuevos'].filter(Boolean).join(' · ')))
   ],
   // Aislamiento del NÚCLEO a tierra, en MΩ. No es el de los devanados (Tabla 100.5).
   nucleo: [
@@ -240,6 +240,10 @@ export const CRITERIOS_MULTINORMA = Object.freeze({
   ]
 });
 
+// Qué mide cada criterio, donde una prueba califica más de una magnitud: que NETA pida más
+// GΩ y que IEEE acepte el índice de polarización no es una contradicción entre normas.
+const MAGNITUDES = Object.freeze({ aislamiento: ['gohm', 'ip', 'gohm', 'ip'] });
+
 const citar = (o) => (o.clausula ? `${CUERPOS[o.cuerpo].nombre} ${o.clausula}` : CUERPOS[o.cuerpo].nombre);
 const evaluable = (o) => o.estado && o.estado.nivel >= 0;
 const peorDe = (ops) => ops.reduce((peor, o) => (o.estado.nivel > peor.nivel ? o.estado : peor), ops[0].estado);
@@ -268,11 +272,15 @@ export function evaluarMultiNorma(familia, valor, ctx = {}) {
   // Solo los criterios con veredicto real (nivel ≥ 0) entran al consolidado.
   const evaluables = opticas.filter(evaluable);
   const consolidado = evaluables.length ? peorDe(evaluables) : ESTADOS.NEUTRAL;
+  const magnitud = (o) => (MAGNITUDES[familia] || [])[opticas.indexOf(o)] || familia;
   // Divergen cuando un cuerpo ACEPTA (verde o vigilar) y el otro NO (investigar o
-  // fuera): dos matices del mismo rechazo no son una divergencia.
-  const acepta = ORDEN_CUERPOS.map((id) => evaluables.filter((o) => o.cuerpo === id))
-    .filter((ops) => ops.length).map((ops) => peorDe(ops).nivel < ESTADOS.NARANJA.nivel);
-  return { opticas, consolidado, divergen: new Set(acepta).size > 1 };
+  // fuera) y los dos miran la misma magnitud: dos matices del mismo rechazo no son una
+  // divergencia, y aceptar otra magnitud tampoco.
+  const seContradicen = (ops) => new Set(ORDEN_CUERPOS.map((id) => ops.filter((o) => o.cuerpo === id))
+    .filter((suyas) => suyas.length).map((suyas) => peorDe(suyas).nivel < ESTADOS.NARANJA.nivel)).size > 1;
+  const divergen = seContradicen(evaluables)
+    && [...new Set(evaluables.map(magnitud))].some((m) => seContradicen(evaluables.filter((o) => magnitud(o) === m)));
+  return { opticas, consolidado, divergen };
 }
 
 /**
@@ -366,7 +374,8 @@ export function formaExcitacion(fases, valores = []) {
  * devanados manda el de mayor tensión.
  * @param {Array<{rotulo:string, gohm:number}>} lecturas
  * @param {{kvs?:number[], minClase?:number}} [base]  tensiones de placa y mínimo general
- * @returns {{valor:(number|null), minClase:(number|null)}}
+ * @returns {{valor:(number|null), minClase:(number|null), a20?:boolean}}  `a20`: esa
+ *   lectura ya viene corregida a 20 °C
  */
 export function peorAislamiento(lecturas, base = {}) {
   const general = num(base.minClase) ?? minNetaGohm((base.kvs || [])[0]);
@@ -377,9 +386,9 @@ export function peorAislamiento(lecturas, base = {}) {
     if (g == null) continue;
     const min = minNetaGohm(kvDevanado(devanadoDe(l.rotulo), base.kvs, rotulos)) ?? general;
     const razon = g / (min ?? UMBRALES.aislamiento.minGohm);
-    if (!peor || razon < peor.razon) peor = { razon, valor: g, minClase: min };
+    if (!peor || razon < peor.razon) peor = { razon, valor: g, minClase: min, a20: !!l.a20 };
   }
-  return peor ? { valor: peor.valor, minClase: peor.minClase } : { valor: null, minClase: general };
+  return peor ? { valor: peor.valor, minClase: peor.minClase, a20: peor.a20 } : { valor: null, minClase: general };
 }
 
 /* ─── Contexto de la evaluación a partir del informe ──────────────
@@ -391,8 +400,10 @@ const lista = (v) => (Array.isArray(v) ? v.filter(Boolean) : []);
 const extremo = (fn, ...v) => { const n = v.flat().map(num).filter((x) => x != null); return n.length ? fn(...n) : null; };
 const mayor = (...v) => extremo(Math.max, ...v);
 const menor = (...v) => extremo(Math.min, ...v);
-// Lo que una PERSONA corrigió en «Editar datos» manda sobre lo que leyó la IA: de esa
-// prueba solo cuenta el valor guardado.
+// Lo que una PERSONA corrigió en «Editar datos» manda sobre lo que leyó la IA. La marca
+// dice la prueba («collar») o la fila («resistencia:AT», «tand:CH»): con la prueba entera
+// solo cuenta lo guardado; con la fila, `completarInforme` ya quitó esa lectura y las
+// demás se siguen calificando.
 const medidoDe = (inf, key) => (inf && inf.medido && !lista(inf.editados).includes(key) && inf.medido[key]) || {};
 // Informes corregidos a mano ANTES de que existiera esa marca: no se sabe qué prueba se
 // tocó, así que entre el valor guardado y el leído por la IA manda el PEOR. «previo» lo
@@ -401,24 +412,51 @@ export const EDICION_PREVIA = 'previo';
 export const corregidoSinMarca = (inf) => !!(inf && inf.pdf && inf.pdf.estado === 'procesado')
   && (!Array.isArray(inf.editados) || inf.editados.includes(EDICION_PREVIA));
 
+/** Devanado o par de una fila, sin importar el orden («MT-AT» y «AT/MT» son la misma). */
+export const claveFila = (rotulo) => { const d = devanadoDe(rotulo).split('/'); return ['AT', 'MT', 'BT'].filter((x) => d.includes(x)).join('/'); };
+
+/** Qué se corrigió a mano de una prueba: ['AT'], ['CH']…, [''] si fue entera, [] si nada. */
+export const filasCorregidas = (inf, key) => lista(inf && inf.editados).map(String)
+  .filter((e) => e === key || e.startsWith(`${key}:`)).map((e) => e.slice(key.length + 1));
+/** ¿Alguien corrigió esta prueba, entera o en alguna fila? */
+export const pruebaCorregida = (inf, key) => filasCorregidas(inf, key).length > 0;
+
+// Cada dato del formulario con la marca que le toca. Una fila que no dice de qué devanado
+// es marca la prueba entera. El núcleo se escribe en la lista del aislamiento, pero es
+// otra prueba. «Verificar» no cambia el valor: no cuenta como corrección.
+function datosFormulario(m) {
+  const fila = (key, f, valor, v) => {
+    const c = claveFila([f.devanado, f.asociado].filter(Boolean).join('-'));
+    return { marca: c ? `${key}:${c}` : key, valor, v: [f.devanado, f.asociado, v] };
+  };
+  const suelto = (marca, valor) => ({ marca, valor, v: valor });
+  return [
+    ...Object.entries(m.tand || {}).map(([c, v]) => suelto(`tand:${codigoSeccion(c)}`, v)),
+    suelto('excitacion', m.excitacion_delta), suelto('collar', m.collar_mw),
+    ...lista(m.relacion).map((r) => fila('relacion', r, r.desviacion_pct, r.desviacion_pct)),
+    ...lista(m.resistencia).map((r) => fila('resistencia', r, r.no_medido || r.delta_max_pct, [r.delta_max_pct, !!r.no_medido])),
+    ...lista(m.aislamiento).map((a) => (esNucleo([a.devanado, a.asociado].filter(Boolean).join('-'))
+      ? suelto('nucleo', a.gohm) : fila('aislamiento', a, a.gohm, a.gohm))),
+    { marca: 'drm', valor: m.drmOn, v: [m.drm_min, m.drm_max] }
+  ].filter((d) => d.valor != null && d.valor !== false && String(d.valor).trim() !== '')
+    .map((d) => ({ marca: d.marca, id: JSON.stringify([d.marca, d.v]) }));
+}
+
 /**
- * Pruebas que una persona acaba de corregir en «Editar datos», comparando el formulario
- * antes y después, más las que ya estaban marcadas. El núcleo se escribe en la misma
- * lista del aislamiento, pero es otra prueba.
+ * Lo que una persona acaba de corregir en «Editar datos», comparando el formulario antes y
+ * después (valores nuevos, cambiados o borrados), más lo que ya estaba marcado.
  * @param {object} inf  informe que se editó
  * @param {object} antes  formulario recién abierto
  * @param {object} ahora  formulario al guardar
- * @returns {string[]}
+ * @param {{confirmar?:boolean}} [opts]  la persona dio por buenos TODOS los valores escritos
+ * @returns {string[]}  «collar», «tand:CH», «relacion:AT/MT»…
  */
-export function pruebasEditadas(inf, antes, ahora) {
-  const filas = (m, nucleo) => lista(m.aislamiento).filter((a) => esNucleo([a.devanado, a.asociado].filter(Boolean).join('-')) === nucleo);
-  const de = (m) => ({
-    tand: m.tand, excitacion: m.excitacion_delta, relacion: m.relacion, resistencia: m.resistencia,
-    aislamiento: filas(m, false), nucleo: filas(m, true), collar: m.collar_mw, drm: [m.drmOn, m.drm_min, m.drm_max]
-  });
-  const a = de(antes), b = de(ahora);
-  const nuevas = Object.keys(a).filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k]));
-  return [...new Set([...(corregidoSinMarca(inf) ? [EDICION_PREVIA] : []), ...lista(inf && inf.editados), ...nuevas])];
+export function pruebasEditadas(inf, antes, ahora, { confirmar = false } = {}) {
+  const a = datosFormulario(antes), b = datosFormulario(ahora);
+  const sinPar = (x, y) => x.filter((d) => !y.some((e) => e.id === d.id));
+  const nuevas = [...sinPar(a, b), ...(confirmar ? b : sinPar(b, a))].map((d) => d.marca);
+  const previas = lista(inf && inf.editados).filter((e) => !(confirmar && e === EDICION_PREVIA));
+  return [...new Set([...(corregidoSinMarca(inf) && !confirmar ? [EDICION_PREVIA] : []), ...previas, ...nuevas])];
 }
 
 /** Código de la sección de aislamiento de un rótulo («CH (AT–T)» → «CH»). */
@@ -430,10 +468,11 @@ export function codigoSeccion(rotulo) {
 
 /**
  * ¿Es la recepción de un equipo nuevo? Ni la norma ni el informe lo dicen: aquí se toma
- * como nuevo si se ensayó el año en que se fabricó o el siguiente.
+ * como nuevo si se ensayó el año en que se fabricó o el siguiente. El año de fabricación
+ * sale de la placa del informe o, si no la trae, de la ficha de la unidad.
  */
-export function esEquipoNuevo(inf) {
-  const hecho = num(inf && inf.identidad && inf.identidad.ano_fabricacion), ensayo = num(inf && inf.ano);
+export function esEquipoNuevo(inf, anoUnidad = null) {
+  const hecho = num(inf && inf.identidad && inf.identidad.ano_fabricacion) ?? num(anoUnidad), ensayo = num(inf && inf.ano);
   return hecho != null && ensayo != null && ensayo - hecho >= 0 && ensayo - hecho <= 1;
 }
 const valoresDe = (fases) => lista(fases).map((f) => num(f.valor));
@@ -460,7 +499,12 @@ function deltaResistencia(fila) {
 
 const filasAislamiento = (inf) => lista(inf && inf.aislamiento)
   .map((a) => ({ rotulo: [a.devanado, a.asociado].filter(Boolean).join('-'), gohm: num(a.gohm) }));
-const lecturasDevanados = (inf) => [...filasAislamiento(inf).filter((l) => !esNucleo(l.rotulo)), ...lista(medidoDe(inf, 'aislamiento').lecturas)];
+function lecturasDevanados(inf) {
+  const leidas = lista(medidoDe(inf, 'aislamiento').lecturas);
+  // La fila guardada es la medida; si el informe trae ese devanado corregido a 20 °C, cede.
+  const a20 = corregidoSinMarca(inf) ? [] : leidas.filter((l) => l.a20).map((l) => claveFila(l.rotulo)).filter(Boolean);
+  return [...filasAislamiento(inf).filter((l) => !esNucleo(l.rotulo) && !a20.includes(claveFila(l.rotulo))), ...leidas];
+}
 const tensionesDe = (inf, base) => {
   const propias = tensionesKv(inf && inf.identidad && inf.identidad.tensiones);
   return propias.length ? propias : ((base && base.kvs) || []);
@@ -484,17 +528,19 @@ export function contextoBuje(b) {
  * tarjeta de calificación y tendencia califican igual porque lo arman aquí.
  * @param {string} key  prueba
  * @param {object} inf  informe con sus campos canónicos
- * @param {{minClase?:number, kvs?:number[]}} [base]  mínimo NETA (GΩ) y tensiones de la
- *   unidad; mandan las de la placa del propio informe, si las trae
+ * @param {{minClase?:number, kvs?:number[], anoUnidad?:number}} [base]  mínimo NETA (GΩ),
+ *   tensiones y año de fabricación de la unidad; mandan los de la placa del propio informe
  */
 export function contextoPrueba(key, inf, base = {}) {
   const kvs = tensionesDe(inf, base);
   const ctx = { ...base, kvs, kvAT: kvs[0] ?? null };
-  if (esEquipoNuevo(inf)) ctx.equipoNuevo = true;
+  if (esEquipoNuevo(inf, base && base.anoUnidad)) ctx.equipoNuevo = true;
   const medido = medidoDe(inf, key);
   if (key === 'bushing') return { ...ctx, ...contextoBuje(inf && inf.bushing) };
   if (key === 'aislamiento') {
-    ctx.minClase = peorAislamiento(lecturasDevanados(inf), ctx).minClase;
+    const peor = peorAislamiento(lecturasDevanados(inf), ctx);
+    ctx.minClase = peor.minClase;
+    if (peor.a20) ctx.a20 = true;
     ctx.ipMin = num(inf && inf.ip_min); // sale de los bloques del informe (`ipMinimo`)
   }
   if (key === 'excitacion') {

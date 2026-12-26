@@ -1,6 +1,8 @@
 // Dobles para montar en Node la página REAL de Pruebas eléctricas (HTML + shell + paneles):
 // un DOM mínimo y la capa de datos en memoria. Nada sale a la red ni toca Firestore.
-// Lo usa pruebas_electricas_pagina.test.js (99 §285).
+// Con `abrirPagina({ nube: true })` la capa de datos es la REAL y lo que está en memoria es
+// Firebase: así se ven las pérdidas de datos al guardar. Los usan
+// pruebas_electricas_pagina.test.js y pruebas_electricas_subida.test.js (99 §285).
 import fs from 'node:fs';
 import { register } from 'node:module';
 
@@ -19,10 +21,46 @@ const DATOS = `
   export { no as guardarUnidad, no as crearInforme, no as subirPDF, no as eliminarInforme, no as eliminarUnidad,
     no as extraerConIA, no as guardarBloques, no as eliminarPDF, no as descargarBlobInforme };`;
 const PDF = `export const cargarPdfJs = async () => ({}); export const PDFJS_CMAP_URL = '', PDFJS_FONTS_URL = '', PDFJS_OPCIONES_SEGURAS = {};`;
-const GANCHOS = `
+// El PDF de mentira ya trae su texto; Firebase vive en `globalThis.__nubePE`.
+const PDF_TEXTO = `export const cargarPdfJs = async () => ({ getDocument: ({ data }) => ({ promise: Promise.resolve({ numPages: 1, getPage: async () => ({ getTextContent: async () => ({ items: [{ str: data.texto || '' }] }) }) }) }) }); export const PDFJS_CMAP_URL = '', PDFJS_FONTS_URL = '', PDFJS_OPCIONES_SEGURAS = {};`;
+const INICIO = `const db = { ruta: '' }; export const isFirebaseConfigured = true; export const getDbSafe = () => db; export const getStorageSafe = () => ({}); export const getFunctionsSafe = async () => ({});`;
+const SDK = `
+  const g = globalThis.__nubePE, copia = (v) => (v === undefined ? undefined : structuredClone(v)), esp = (ms) => new Promise((r) => setTimeout(r, ms));
+  export const collection = (b, ...p) => ({ ruta: [b.ruta, ...p].filter(Boolean).join('/') });
+  export const doc = (b, ...p) => ({ ruta: [b.ruta, ...p].filter(Boolean).join('/'), get id() { return this.ruta.split('/').pop(); } });
+  export const query = (c) => c, orderBy = () => ({}), limit = () => ({}), serverTimestamp = () => 'HORA';
+  const hijos = (c) => [...g.docs].filter(([r]) => r.startsWith(c.ruta + '/') && !r.slice(c.ruta.length + 1).includes('/')).map(([r, d]) => ({ id: r.split('/').pop(), ref: { ruta: r }, data: () => copia(d) }));
+  const avisar = (ruta) => { const c = ruta.split('/').slice(0, -1).join('/'); g.subs.filter((s) => s.ruta === c).forEach((s) => queueMicrotask(() => s.f({ docs: hijos(s) }))); };
+  // Como el SDK: lo escrito se ve al instante y la promesa se cumple cuando responde el servidor.
+  const escribir = async (r, d) => { g.docs.set(r, copia(d)); avisar(r); await esp(g.escribir); };
+  export const setDoc = (r, d, o = {}) => escribir(r.ruta, o.merge ? { ...g.docs.get(r.ruta), ...d } : d);
+  export const updateDoc = (r, d) => escribir(r.ruta, { ...g.docs.get(r.ruta), ...d });
+  export const addDoc = async (c, d) => { const r = doc(c, 'inf' + (++g.n)); await escribir(r.ruta, d); return r; };
+  export const deleteDoc = async (r) => { g.docs.delete(r.ruta); avisar(r.ruta); await esp(g.escribir); };
+  export const getDoc = async (r) => { await esp(g.leer); const d = copia(g.docs.get(r.ruta)); return { id: r.ruta.split('/').pop(), exists: () => !!d, data: () => d }; };
+  export const getDocs = async (c) => { await esp(g.leer); return { docs: hijos(c) }; };
+  export const onSnapshot = (c, f) => { const s = { ruta: c.ruta, f }; g.subs.push(s); esp(g.leer).then(() => { if (g.subs.includes(s)) f({ docs: hijos(c) }); }); return () => { g.subs = g.subs.filter((x) => x !== s); }; };
+  export const ref = (_, ruta) => ({ ruta });
+  export const uploadBytesResumable = (r, archivo) => { g.archivos.set(r.ruta, archivo.marca); return { snapshot: { ref: r }, on: (_e, _p, _err, fin) => esp(g.escribir).then(fin) }; };
+  export const getDownloadURL = async (r) => 'http://ejemplo.test/' + r.ruta;
+  export const deleteObject = async (r) => { if (!g.archivos.delete(r.ruta)) throw new Error('object-not-found'); };
+  export const listAll = async () => ({ items: [] }), getBlob = async () => null;
+  export const httpsCallable = () => async (p) => ({ data: await g.ia(p) });`;
+const GANCHOS = (nube) => `
+  export async function resolve(esp, ctx, next) {
+    if (${nube} && esp.startsWith('https://www.gstatic.com/firebasejs/')) return { url: 'nube-pe:sdk', shortCircuit: true, format: 'module' };
+    return next(esp, ctx);
+  }
   export async function load(url, ctx, next) {
+    const dar = (source) => ({ format: 'module', shortCircuit: true, source });
+    if (url === 'nube-pe:sdk') return dar(${JSON.stringify(SDK)});
+    if (${nube} && url.split('?')[0].endsWith('/assets/js/firebase-init.js')) return dar(${JSON.stringify(INICIO)});
+    if (${nube} && url.split('?')[0].endsWith('/assets/js/pdfjs-loader.js')) return dar(${JSON.stringify(PDF_TEXTO)});
+    return cargar(url, ctx, next);
+  }
+  async function cargar(url, ctx, next) {
     const limpia = url.split('?')[0];
-    if (limpia.endsWith('/assets/js/data/pruebas_electricas.js')) return { format: 'module', shortCircuit: true, source: ${JSON.stringify(DATOS)} };
+    if (!${nube} && limpia.endsWith('/assets/js/data/pruebas_electricas.js')) return { format: 'module', shortCircuit: true, source: ${JSON.stringify(DATOS)} };
     if (limpia.endsWith('/assets/js/pdfjs-loader.js')) return { format: 'module', shortCircuit: true, source: ${JSON.stringify(PDF)} };
     return next(url, limpia.startsWith('file:') && limpia.includes('/assets/js/') && limpia.endsWith('.js') ? { ...ctx, format: 'module' } : ctx);
   }`;
@@ -169,14 +207,14 @@ export function texto(n) {
 export const espera = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 
 /** Monta la página de pruebas eléctricas y devuelve cómo manejarla. */
-export async function abrirPagina() {
-  register('data:text/javascript,' + encodeURIComponent(GANCHOS));
+export async function abrirPagina({ nube = false } = {}) {
+  register('data:text/javascript,' + encodeURIComponent(GANCHOS(nube)));
   const html = new Elemento('html'), doc = new Nodo();
   Object.assign(doc, {
     nodeType: 9, readyState: 'complete', documentElement: html, oyentes: {},
     createElement: (t) => new Elemento(t), createElementNS: (_, t) => new Elemento(t),
     createDocumentFragment: () => new Fragmento(), createTextNode: (t) => new Texto(t),
-    addEventListener(t, f) { (doc.oyentes[t] ||= []).push(f); },
+    addEventListener(t, f) { (doc.oyentes[t] ||= []).push(f); }, removeEventListener() {},
     getElementById: (id) => doc.querySelector('#' + id)
   });
   Object.defineProperty(doc, 'body', { get: () => doc.querySelector('body') });
@@ -185,14 +223,27 @@ export async function abrirPagina() {
   doc.appendChild(html);
 
   const datos = { guardados: [], bloques: async () => null, narrar: async () => ({ narrativa: '' }) };
+  const enNube = { docs: new Map(), archivos: new Map(), subs: [], n: 0, leer: 5, escribir: 5, ia: null };
   Object.assign(globalThis, {
+    __nubePE: enNube,
     window: globalThis, document: doc, __datosPE: datos, addEventListener() {}, confirm: () => true,
     __sgmSession: { role: 'admin', profile: { rol: 'admin' } }
   });
   await import('../assets/js/pruebas-electricas-shell.js');
   const $ = (id) => doc.getElementById(id);
   return {
-    doc, datos, $,
+    doc, datos, $, nube: enNube,
+    /** Sube PDF a una serie por «Cargar informe», como lo haría la persona. */
+    async subir(serie, archivos, { decision = null, ms = 500 } = {}) {
+      $('serieInput').value = serie;
+      globalThis.openUpload(); $('serIn').value = serie; $('mNext1').click(); await espera(60 + enNube.escribir * 2);
+      $('fileIn').files = archivos.map((a) => ({ name: a.nombre, type: 'application/pdf', size: 1000, marca: a.marca, arrayBuffer: async () => ({ texto: a.texto }) }));
+      $('fileIn').onchange(); await espera(60);
+      $('mNext2').click(); $('chk').onchange({ target: { checked: true } }); $('mStore').disabled = false; $('mStore').click();
+      await espera(100 + enNube.escribir * 8);
+      if (decision) doc.querySelector(`[data-ups="${decision}"]`).click();
+      await espera(ms);
+    },
     async abrirUnidad(i = 0) { doc.querySelectorAll('.pe-book[data-serie]')[i].click(); await espera(); },
     async llegan(informes, ms = 150) { datos.informes(structuredClone(informes)); await espera(ms); }
   };
