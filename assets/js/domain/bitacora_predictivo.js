@@ -274,9 +274,10 @@ export function equiposPredictivo(libro) {
 export function normalizarBusqueda(s) {
   return String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 }
-/** ¿El registro (o equipo) casa con TODAS las palabras buscadas? `texto` ya normalizado. */
+/** ¿El registro (o equipo) casa con TODAS las palabras buscadas? `texto` ya normalizado. «sin» cuenta solo como palabra
+ *  entera: por trozos, «sin consignación» también traía lo de SINcelejo (visto con el dato real, 2026-12-26). */
 export function casaBusqueda(texto, consulta) {
   const q = normalizarBusqueda(consulta);
   if (!q) return true;
-  return q.split(' ').every((w) => texto.includes(w));
+  return q.split(' ').every((w) => (w === 'sin' ? /(^|\s)sin(\s|$)/.test(texto) : texto.includes(w)));
 }

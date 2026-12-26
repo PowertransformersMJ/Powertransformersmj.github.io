@@ -177,3 +177,10 @@ describe('Predictivo · buscador', () => {
     assert.ok(casaBusqueda(t, '   '));
   });
 });
+
+test('buscador: «sin» es palabra entera, no un trozo de otra (SINCELEJO)', () => {
+  const con = normalizarBusqueda('Consignación 700001 · SINCELEJO'); const sin = normalizarBusqueda('Montería · sin consignación');
+  assert.equal(casaBusqueda(con, 'sin consignación'), false);
+  assert.equal(casaBusqueda(sin, 'sin consignación'), true);
+  assert.equal(casaBusqueda(con, 'sincel'), true);
+});
