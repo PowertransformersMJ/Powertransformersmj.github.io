@@ -46,6 +46,7 @@ import { nombreMes } from './scada_carga_fecha.js';
 import { DIF, CRITERIO_DIF, especDiferenciaNivel, componerDiferencia, sobrePiso, escalaFueraDeBanda, dentroDelPiso, erroresDiferencia,
   textoDiferencia, textoParte } from './scada_carga_diferencia.js';
 // Medida común de transformadores en paralelo (2026-11-06): archivo NUEVO (L-102). Sin la marca, nada de esto se usa.
+import { desdeSuma, filaSumaDelMes, textoDesdeSuma, erroresDesdeSuma } from './scada_carga_suma_desde.js';
 import { especMedidaComun, dividirResumen } from './scada_carga_medida_comun.js';
 
 /** Parámetros de la suma. Cambiar uno exige subir `version` (los derivados viejos dejan de leerse y se recargan). */
@@ -193,7 +194,9 @@ export function especSuma(fila) {
     const bp = s.barra_partida === true; const gp = s.guarda_potencia === true;
     const sentidoP = sentidoDe(s.sentido_p);
     porNivel[nv] = { nivel: nv, devanado: mapa[nv], elems, cids, fases, firma: firmaSuma(nv, cids, fases, { barraPartida: bp, guardaPotencia: gp, sentidoP }),
-      barraPropia: s.barra_propia === true, ...(bp ? { barraPartida: true } : {}), ...(gp ? { guardaPotencia: true, sentidoP } : {}) };
+      barraPropia: s.barra_propia === true, ...(bp ? { barraPartida: true } : {}), ...(gp ? { guardaPotencia: true, sentidoP } : {}),
+      // Suma desde un mes (2026-12-26): solo rotula y recorta meses; NO entra en la firma (el cálculo de un mes es el mismo).
+      ...(desdeSuma(s) ? { desde: desdeSuma(s) } : {}) };
   }
   for (const nv of conDif ? Object.keys(d.diferencia).sort() : []) {
     if (porNivel[nv] || !NIVELES[nv] || !mapa[nv]) continue;
@@ -547,7 +550,8 @@ export function derivadosDelMes({ mes, porCid, filas }) {
   const out = {};
   const n = horasMes(mes);
   for (const f of Object.values(filas || {})) {
-    const s = especSuma(f);
+    // Un mes anterior al `desde` de la suma no lleva derivado: ese mes manda la medida propia.
+    const s = especSuma(filaSumaDelMes(f, mes));
     if (!s || !porCid) continue;
     const trafo = porCid[s.cid] || null;
     const reg = {};
@@ -893,6 +897,7 @@ export function erroresSuma(fila, decision, { filas = {}, puntos = {}, filaId = 
         err.push('«' + elem + '» está en los datos cargados pero no mide ' + et + (mide.length ? ' (mide ' + mide.join(' y ') + ')' : '') + ': revise el nivel o el nombre.');
       }
     }
+    err.push(...erroresDesdeSuma(s, et));
     // Barra partida (2026-11-04): solo con la guarda de potencia hora a hora; sin ella, las horas en paralelo entrarían.
     const partida = s.barra_partida === true && s.guarda_potencia === true;
     if (s.barra_partida === true && s.guarda_potencia !== true) {
@@ -1020,7 +1025,7 @@ export function textoSuma(spec, nv = null, { derivado = null } = {}) {
   const partes = niveles.map((x) => {
     const sp = spec.porNivel[x];
     const nombre = sp.devanado && DEVANADO[sp.devanado] ? DEVANADO[sp.devanado] : NIVELES[x].etiqueta;
-    return esDif(sp) ? textoDiferencia(sp, nombre) : nombre + ' por suma de circuitos ' + sp.elems.join(' + ') + textoMarcas(sp);
+    return esDif(sp) ? textoDiferencia(sp, nombre) : nombre + ' por suma de circuitos ' + sp.elems.join(' + ') + textoDesdeSuma(sp) + textoMarcas(sp);
   });
   if (!partes.length) return null;
   let t = partes.join('; ');

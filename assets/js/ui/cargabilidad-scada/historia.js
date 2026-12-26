@@ -20,6 +20,8 @@ import { sobrecargaDeCurva, aplicarVerificacion } from '../../domain/scada_carga
 // Suma de circuitos (2026-10-24): archivos NUEVOS; sin suma en la decisión, la historia lee y calcula lo mismo (L-102).
 import { componerResumen } from '../../domain/scada_carga_suma.js';
 import { leerSeriesEquipo } from '../../data/scada_carga_suma.js';
+// Suma de circuitos DESDE un mes (2026-12-26): archivo NUEVO (L-102); sin `desde` en la decisión, la MISMA fila (nada cambia).
+import { filaSumaDelMes } from '../../domain/scada_carga_suma_desde.js';
 // Sobrecarga por devanado (2026-10-26): archivo NUEVO; aquí solo para el equipo medido por un circuito sin confirmar.
 import { sobrecargaDelPeriodo, esCircuitoSinConfirmar } from '../../domain/scada_carga_sobrecarga.js';
 // Cambio de medida (2026-10-26): archivo NUEVO; los conteos de la configuración que se ve (sin cambios: los de siempre).
@@ -58,7 +60,7 @@ export async function pintarHistoria(nodo, { a, ctx, alVerDia, vigente, alReinte
   if (!vigente()) return;
   const fallidos = meses.filter((m, k) => leidas[k].estado === 'fallo');
   // Con suma de circuitos, el nivel sumado de cada mes es su resumen DERIVADO (o un registro sin cifra), como en la lista.
-  const rDe = (k) => (leidas[k].estado === 'ok' && leidas[k].datos && leidas[k].datos.claves ? componerResumen(leidas[k].datos.claves, a.cid, a.fila, (ctx.catalogo && ctx.catalogo.puntos) || null) || null : null);
+  const rDe = (k) => (leidas[k].estado === 'ok' && leidas[k].datos && leidas[k].datos.claves ? componerResumen(leidas[k].datos.claves, a.cid, filaSumaDelMes(a.fila, meses[k]), (ctx.catalogo && ctx.catalogo.puntos) || null) || null : null);
   // Curvas: UNA lectura por mes como mucho, con tope; lo que no alcance queda dicho como «por confirmar».
   const curvas = new Map(); let leidasCurvas = 0;
   async function curva(mes) {
@@ -75,7 +77,7 @@ export async function pintarHistoria(nodo, { a, ctx, alVerDia, vigente, alReinte
   const porMes = [];
   for (let k = 0; k < meses.length; k++) {
     const r = rDe(k);
-    let x = r ? calcularEquipo({ tx: a.tx, fila: a.fila, punto: a.punto, resumenPorNivel: r, conteos, umbrales: ctx.umbrales, mes: meses[k] }) : null;
+    let x = r ? calcularEquipo({ tx: a.tx, fila: filaSumaDelMes(a.fila, meses[k]), punto: a.punto, resumenPorNivel: r, conteos, umbrales: ctx.umbrales, mes: meses[k] }) : null;
     if (x && x.sobrecargaPorVerificar && x.sobrecargaPorVerificar.length) {
       const doc = await curva(meses[k]);
       x = aplicarVerificacion(x, x.sobrecargaPorVerificar.map((n) => (doc ? sobrecargaDeCurva(doc, meses[k], n.nivel, n.A) : null)));

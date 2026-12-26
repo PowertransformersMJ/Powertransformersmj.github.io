@@ -24,6 +24,8 @@ import { claveId } from './scada_carga_csv.js';
 import { devanadosDe } from './scada_carga_devanados.js';
 // Suma de circuitos (2026-10-24): archivo NUEVO; sin suma en la decisión, el periodo da lo mismo que antes (L-102).
 import { especSuma, componerResumen, derivadoDeMeses } from './scada_carga_suma.js';
+// Suma de circuitos DESDE un mes (2026-12-26): archivo NUEVO (L-102); sin `desde` en la decisión, la MISMA fila (nada cambia).
+import { filaSumaDelMes, mesesConSuma } from './scada_carga_suma_desde.js';
 // Sobrecarga por devanado (2026-10-26): archivo NUEVO; solo nombra el devanado y cuenta sus meses.
 import { sobrecargaDelPeriodo } from './scada_carga_sobrecarga.js';
 // Cambio de medida desde un mes (2026-10-26): archivo NUEVO; sin medidas anteriores el periodo da lo mismo que antes.
@@ -246,11 +248,14 @@ export function filasPeriodo({ parque, homologacion, catalogo, meses, resumenes,
     const mesesAfinia = mesesAntesDelTraspaso(tras, meses);
     const mesRef = tras && mesesAfinia.length ? mesesAfinia[mesesAfinia.length - 1] : mesFin;
     const seg = filaBase ? segmentoDelMes(filaBase, mesRef) : null;
-    const fila = seg ? seg.fila : filaBase;
     // Traspaso (2026-10-28): para un equipo que pasó a otro operador, el periodo llega hasta el último mes que lo operó AFINIA.
     const mesesSeg = seg ? mesesDelSegmento(seg, meses) : meses;
     const mesesP = mesesAntesDelTraspaso(tras, mesesSeg);
     const recortado = !!tras && mesesP.length < mesesSeg.length;
+    // Suma desde un mes: un periodo que termina antes mide todo con la medida propia; uno que la alcanza une los dos tramos
+    // (la misma corriente) y cada mes entra con la medida que regía.
+    const filaSeg = seg ? seg.fila : filaBase;
+    const fila = filaSumaDelMes(filaSeg, mesesP && mesesP.length ? mesesP[mesesP.length - 1] : null);
     // Los días no cargados se corrigen solo en periodos de VARIOS meses: con los meses de la configuración que se muestra.
     const noCargadas = mesesP && meses && mesesP.length !== meses.length ? horasNoCargadas(catalogo, mesesP) : noCargadasTodo;
     const filaMes = (mes) => (idx.get(mes) && idx.get(mes).get(tx.id)) || null;
@@ -258,7 +263,7 @@ export function filasPeriodo({ parque, homologacion, catalogo, meses, resumenes,
     const cid = k ? claveId(k.est, k.elem) : null;
     const punto = cid ? puntos[cid] || null : null;
     // Con suma de circuitos, cada mes trae su nivel sumado DERIVADO (o un registro sin cifra); sin suma, el mismo objeto.
-    const rMes = Object.fromEntries((mesesP || []).map((mes) => [mes, cid && resumenes && resumenes[mes] && resumenes[mes].claves ? componerResumen(resumenes[mes].claves, cid, fila, puntos) || null : null]));
+    const rMes = Object.fromEntries((mesesP || []).map((mes) => [mes, cid && resumenes && resumenes[mes] && resumenes[mes].claves ? componerResumen(resumenes[mes].claves, cid, filaSumaDelMes(fila, mes), puntos) || null : null]));
     const rDe = (mes) => rMes[mes] || null;
     const sint = conDerivado(resumenPeriodo(mesesP.map((mes) => ({ mes, r: rDe(mes), noCargadas: noCargadas[mes],
       ...(filaMes(mes) && filaMes(mes).enReserva ? { reserva: true } : {}) }))), fila, cid, mesesP, rDe);
@@ -318,7 +323,7 @@ function conDerivado(sint, fila, cid, meses, rDe) {
   const porNivel = { ...sint.porNivel };
   for (const [nv, sp] of Object.entries(spec.porNivel)) {
     if (!porNivel[nv]) continue;
-    const conDatos = (meses || []).filter((mes) => rDe(mes)).map((mes) => ({ mes, derivado: (rDe(mes)[nv] && rDe(mes)[nv].derivado) || null }));
+    const conDatos = mesesConSuma(sp, meses).filter((mes) => rDe(mes)).map((mes) => ({ mes, derivado: (rDe(mes)[nv] && rDe(mes)[nv].derivado) || null }));
     porNivel[nv] = { ...porNivel[nv], derivado: derivadoDeMeses(conDatos, sp) };
   }
   return { ...sint, porNivel };
