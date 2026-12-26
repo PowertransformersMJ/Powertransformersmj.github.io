@@ -129,6 +129,28 @@ describe('cada recuadro señala el número que se calificó', () => {
     assert.equal(kpi(), 'fuera de norma');
     assert.match(fila(/aislamiento del transformador/), /fuera de norma · 1\.35%/);
   });
+  test('estrella y delta del mismo día: titular, tabla y tendencia dicen lo mismo', async () => {
+    const del = (id, mas) => ({ ...informe(id, 2024, u, mas), fecha: '19/01/2024' });
+    const delta = del('d', { config: 'delta', relacion: [{ desviacion_pct: 0.1 }], resistencia: [{ devanado: 'AT', delta_max_pct: 0.4 }], aislamiento: [{ gohm: 8.98 }] });
+    const estrella = del('y', { config: 'estrella', tand: [{ code: 'CL', valor_pct: 0.5128 }], relacion: [{ desviacion_pct: 0.1 }] });
+    const sfra = del('s', { config: 'SFRA delta' });
+    for (const l of [[delta, estrella, sfra], [sfra, estrella, delta]]) {
+      await mostrar(u, l, {});
+      assert.equal(kpi(), 'investigar');
+      assert.match(fila(/aislamiento del transformador/), /investigar · 0\.513% · estrella/);
+      assert.doesNotMatch(fila(/aislamiento del transformador/), /No realizada/);
+      assert.match(fila(/Resistencia de devanados/), /dentro de norma.*delta/);
+      assert.match(fila(/Relación/), /dentro de norma.*(delta y estrella|estrella y delta)/);
+      assert.match(fila(/SFRA/), /Realizada · .*huella de referencia/);
+      assert.match(fila(/Collar/), /No realizada/);
+      assert.match(texto($('matrix')), /Informes del mismo día/);
+    }
+    // Con un solo informe la tabla se lee como antes, sin decir de cuál sale.
+    await mostrar(u, [delta], {});
+    assert.equal(kpi(), 'dentro de norma');
+    assert.match(texto($('matrix')), /Informe 2024 · cada valor medido/);
+    assert.doesNotMatch(fila(/Resistencia de devanados/), /delta/);
+  });
   test('dos bloques de tan δ: el panel los cuenta todos', async () => {
     await mostrar(u, [informe('d', 2024, u)], { d: [tand('Tan δ @ 10 kV', 0.32, 0.3, 0.35), tand('Tan δ @ 2 kV', 0.72, 0.3, 1.35)] });
     assert.match(texto($('pe-consolidado')), /4\/6 cumplen · 1 por investigar · 1 fuera del límite de servicio/);

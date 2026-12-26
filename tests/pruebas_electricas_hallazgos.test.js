@@ -9,7 +9,7 @@ import { conCriterios, familiaCriterio } from '../assets/js/domain/pruebas_elect
 import { medirBloque, completarInforme, soloAislamiento, soloCollar, unirTand } from '../assets/js/domain/pruebas_electricas_medicion.js';
 import { familiaPrueba, tensionesKv, factorGohm } from '../assets/js/domain/pruebas_electricas_rotulos.js';
 import { desbalancePorToma, desviacionPorFase } from '../assets/js/domain/pruebas_electricas_fases.js';
-import { familiaMA, derivarTablaTAP, ordenarInformes, informeVigente } from '../assets/js/domain/pruebas_electricas_bloques.js';
+import { familiaMA, derivarTablaTAP, ordenarInformes, informeVigente, informesVigentes } from '../assets/js/domain/pruebas_electricas_bloques.js';
 import { evaluarMultiNorma, segmentarPorCuerpo, deltaExternas, esEquipoNuevo, pruebasEditadas, claveFila, filasCorregidas } from '../assets/js/domain/pruebas_electricas_multinorma.js';
 import { ESTADOS } from '../assets/js/domain/pruebas_electricas_semaforo.js';
 import { minNetaGohm, sanitizarInforme } from '../assets/js/domain/pruebas_electricas_schema.js';
@@ -292,6 +292,55 @@ describe('informes del mismo año: todos miran el mismo', () => {
     for (const l of [[ene, sfra], [sfra, ene]]) assert.equal(informeVigente(l).id, 'e');
     assert.equal(informeVigente([sfra]).id, 's');
     assert.equal(informeVigente([]), null);
+  });
+});
+
+describe('varios informes el mismo día: cuentan todos', () => {
+  const delta = { id: 'd', ano: 2024, fecha: '19/01/2024', config: 'delta', relacion: [{ desviacion_pct: 0.1 }], resistencia: [{ delta_max_pct: 0.4 }], aislamiento: [{ gohm: 8.98 }] };
+  const estrella = { id: 'y', ano: 2024, fecha: '19/01/2024', config: 'estrella', tand: [{ valor_pct: 0.5128 }] };
+  const sfra = { id: 's', ano: 2024, fecha: '19/01/2024', config: 'SFRA delta' };
+  const viejo = { id: 'v', ano: 2023, fecha: '10/11/2023', tand: [{ valor_pct: 1.4 }], relacion: [{ desviacion_pct: 1.26 }] };
+  const ordenes = [[viejo, delta, estrella, sfra], [sfra, estrella, delta, viejo], [estrella, viejo, sfra, delta]];
+  test('la tan δ por investigar de uno no se pierde porque el otro traiga más pruebas', () => {
+    for (const l of ordenes) {
+      assert.equal(informeVigente(l).id, 'd');
+      assert.deepEqual(informesVigentes(l).map((i) => i.id).sort(), ['d', 's', 'y']);
+      assert.equal(informesVigentes(l)[0].id, 'd');
+      assert.equal(estadoVigente(l), NARANJA);
+    }
+  });
+  test('un informe de otra fecha no se mezcla, por malo que sea', () => {
+    for (const l of [[viejo, delta], [delta, viejo]]) {
+      assert.deepEqual(informesVigentes(l).map((i) => i.id), ['d']);
+      assert.equal(estadoVigente(l), VERDE);
+    }
+    assert.deepEqual(informesVigentes([]), []);
+    assert.deepEqual(informesVigentes([sfra]).map((i) => i.id), ['s']);
+  });
+  test('la línea de tiempo marca los del día que califican algo, no el SFRA', () => {
+    for (const l of ordenes) assert.deepEqual(lineaTiempoInformes(l).filter((n) => n.vigente).map((n) => n.estado).sort((a, b) => a.nivel - b.nivel), [VERDE, NARANJA]);
+  });
+  test('la tendencia toma el peor de los dos como último dato, en cualquier orden', () => {
+    const y2 = { ...estrella, relacion: [{ desviacion_pct: 0.7 }] };
+    for (const l of [[viejo, delta, y2], [y2, delta, viejo]]) {
+      const m = analisisTendencia(l).find((x) => x.key === 'relacion');
+      assert.equal(m.vigente, 0.7);
+      assert.equal(m.estado, calificarPrueba('relacion', y2).estado);
+      // Se compara con la fecha anterior (1.26 %), no con el otro informe del mismo día.
+      assert.equal(m.previo, 1.26);
+      assert.equal(m.tendencia, 'mejora');
+      assert.equal(m.cambios.length, 1);
+    }
+  });
+});
+
+describe('dos informes del mismo día no son una evolución', () => {
+  test('sin otra fecha no hay tendencia, y manda el peor aunque los dos cumplan', () => {
+    const dia = (id, config, pct) => ({ id, ano: 2024, fecha: '19/01/2024', config, tand: [{ valor_pct: pct }] });
+    for (const l of [[dia('a', 'delta', 0.2), dia('b', 'estrella', 0.4)], [dia('b', 'estrella', 0.4), dia('a', 'delta', 0.2)]]) {
+      const m = analisisTendencia(l).find((x) => x.key === 'tand');
+      assert.deepEqual([m.vigente, m.previo, m.tendencia, m.cambios.length, m.puntos.length], [0.4, null, null, 0, 2]);
+    }
   });
 });
 

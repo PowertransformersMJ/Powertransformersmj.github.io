@@ -370,6 +370,22 @@ export function informeVigente(informes) {
   return orden.filter((inf) => calificables(inf) > 0).pop() || orden[orden.length - 1] || null;
 }
 
+/** ¿Son del mismo día? Sin día en la fecha, vale el año. */
+export function mismaJornada(a, b) {
+  const clave = (inf) => ordenInforme(etiquetaFecha(inf.fecha, inf.ano), inf.ano);
+  return !!a && !!b && clave(a) === clave(b);
+}
+
+/**
+ * TODOS los informes de la última jornada, con el vigente de primero. El móvil se ensaya el
+ * mismo día en estrella y en delta, y cada informe trae unas pruebas: con uno solo, una
+ * tan δ por investigar en el otro salía como «No realizada» y la unidad, «dentro de norma».
+ */
+export function informesVigentes(informes) {
+  const vigente = informeVigente(informes);
+  return vigente ? [vigente, ...ordenarInformes(informes).filter((inf) => inf !== vigente && mismaJornada(inf, vigente))] : [];
+}
+
 // Etiqueta corta de CONFIGURACIÓN de un informe para desambiguar dos del MISMO día
 // (trafo móvil: misma prueba el mismo día en estrella vs delta, ADR-014/028).
 // Prioridad: (1) `config` explícito; (2) un rótulo "estrella/delta" hallado en los

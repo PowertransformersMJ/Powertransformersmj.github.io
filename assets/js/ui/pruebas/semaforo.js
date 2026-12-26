@@ -23,7 +23,7 @@ import {
   evaluarMultiNorma, metricaPrueba, contextoPrueba, segmentarPorCuerpo, leidoSinConfirmar
 } from '../../domain/pruebas_electricas_multinorma.js';
 import { minNetaGohm, kvAT } from '../../domain/pruebas_electricas_schema.js';
-import { ordenarInformes, informeVigente } from '../../domain/pruebas_electricas_bloques.js';
+import { ordenarInformes, informeVigente, informesVigentes } from '../../domain/pruebas_electricas_bloques.js';
 import { esc, insigniaCuerpo } from './normas-html.js';
 
 // Mínimo NETA de aislamiento de un informe: prioriza la placa CONGELADA del propio
@@ -176,32 +176,36 @@ export function estadoInforme(inf, opts = {}) {
 }
 
 /**
- * Estado global del informe vigente (para el chip): el último, por fecha, con alguna
- * prueba calificable. Es el mismo que muestra la tabla de calificación.
+ * Estado global de la unidad (para el chip): la peor prueba de TODOS los informes de la
+ * última jornada. Es el mismo que muestra la tabla de calificación.
  * @param {Array} informes
  * @param {object} [opts] {minNeta} mínimo NETA de aislamiento de la unidad
- * @returns {object} estado del dominio (peor prueba del último informe)
+ * @returns {object} estado del dominio
  */
 export function estadoVigente(informes, opts = {}) {
-  return estadoInforme(informeVigente(informes), opts);
+  return estadoGlobal(informesVigentes(informes).map((inf) => estadoInforme(inf, opts)));
 }
 
 /**
  * Cronología de informes para la franja-timeline de la pestaña Tendencia.
- * Cada nodo lleva su estado global (peor prueba) y un marcador de vigente.
+ * Cada nodo lleva su estado global (peor prueba) y un marcador de vigente: los de la
+ * última jornada que califican algo.
  * Función pura (sin DOM): ordena por fecha ascendente.
  * @param {Array} informes
  * @returns {Array<{ano:(number|null), fecha:(string|null), estado:object, vigente:boolean}>}
  */
 export function lineaTiempoInformes(informes, opts = {}) {
   const docs = ordenarInformes(informes);
-  const vigente = informeVigente(docs);
-  return docs.map((inf) => ({
-    ano: (inf.ano != null) ? inf.ano : null,
-    fecha: inf.fecha ? String(inf.fecha) : null,
-    estado: estadoInforme(inf, opts),
-    vigente: inf === vigente
-  }));
+  const vigente = informeVigente(docs), jornada = informesVigentes(docs);
+  return docs.map((inf) => {
+    const estado = estadoInforme(inf, opts);
+    return {
+      ano: (inf.ano != null) ? inf.ano : null,
+      fecha: inf.fecha ? String(inf.fecha) : null,
+      estado,
+      vigente: inf === vigente || (estado.nivel >= 0 && jornada.includes(inf))
+    };
+  });
 }
 
 export { calificarPrueba };

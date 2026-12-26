@@ -40,7 +40,7 @@ import {
 import { conCriterios } from './domain/pruebas_electricas_criterios.js';
 import { evaluarMultiNorma, segmentarPorCuerpo, CUERPOS, ORDEN_CUERPOS, esEquipoNuevo, pruebasEditadas, pruebaCorregida, filasCorregidas, corregidoSinMarca, metricaPrueba, leidoSinConfirmar, deltaResistencia } from './domain/pruebas_electricas_multinorma.js';
 import {
-  derivarBushing, bloquesMultiAno, ordenInforme, ordenarInformes, informeVigente, configInforme,
+  derivarBushing, bloquesMultiAno, ordenInforme, ordenarInformes, informeVigente, informesVigentes, configInforme,
   etiquetaFecha, familiaMA, excluidaDelOverlay
 } from './domain/pruebas_electricas_bloques.js';
 import { completarInforme, conAno, unirTand } from './domain/pruebas_electricas_medicion.js';
@@ -743,7 +743,7 @@ function montarMultiAno() {
     if (!con.length) return null;
     const cuales = con.map((inf) => { const f = filasCorregidas(inf, key).filter(Boolean); return etiquetaFecha(inf.fecha, inf.ano) + (f.length ? ` (${f.join(', ')})` : ''); });
     return Object.assign(document.createElement('p'), { className: 'pe-aviso-mano', textContent:
-      `Corregido a mano en el informe ${cuales.join(' · ')}: aquí se ve lo que se leyó del PDF. El dato corregido es el que cuenta en ${con.includes(informeVigente(docs)) ? '«Calificación global por prueba» y en ' : ''}la pestaña «Tendencia».` });
+      `Corregido a mano en el informe ${cuales.join(' · ')}: aquí se ve lo que se leyó del PDF. El dato corregido es el que cuenta en ${informesVigentes(docs).some((i) => con.includes(i)) ? '«Calificación global por prueba» y en ' : ''}la pestaña «Tendencia».` });
   };
   const avisar = (donde, key) => { const a = avisoMano(key); if (a) donde.appendChild(a); };
   // SEGMENTO "Factor de Potencia / Tan δ — devanados" (espejo del de excitación,
@@ -972,8 +972,8 @@ function pintarVeredictos() {
   completarDeBloques(state.informes);
   renderTendenciaUI(state.informes);
   const est = estadoVigente(state.informes, opcionesNorma(kvsUnidadActiva()));
-  const ult = informeVigente(state.informes);
-  pintarKpiEstado(ult ? `${est.etiqueta || '—'}` : '—', ult ? `Informe vigente ${etiquetaFecha(ult.fecha, ult.ano)}` : '', ult ? est.clase : '');
+  const ult = informesVigentes(state.informes), etq = etiquetasInformes(ult);
+  pintarKpiEstado(ult.length ? `${est.etiqueta || '—'}` : '—', ult.length ? `${ult.length > 1 ? 'Informes vigentes' : 'Informe vigente'} ${ult.map((i) => etq.get(i.id)).join(', ')}` : '', ult.length ? est.clase : '');
 }
 
 // El recuadro toma el color de su resultado (b-g, b-a, b-o, b-r); sin veredicto, ninguno.
@@ -1192,12 +1192,12 @@ async function montarBloques(unidadId, informes) {
   // multi-año (columnas por año = evolución, Etapa 3) ya renderizada en
   // renderInformesUI; no se sobreescribe.
   // El mismo informe vigente del KPI y de la tendencia, aunque se haya digitado a mano.
-  const vigente = informeVigente([...ordenados].reverse());
-  if (vigente) {
-    // Scorecard del informe VIGENTE SIEMPRE arriba (aunque haya varios informes):
+  const vigentes = informesVigentes([...ordenados].reverse());
+  if (vigentes.length) {
+    // Scorecard de la última jornada SIEMPRE arriba (aunque haya varios informes):
     // discrimina cada prueba — incluido el FP de bujes (C1) aparte del FP del
     // transformador. La evolución multi-año vive en la pestaña Tendencia.
-    renderScorecard($('matrix'), state.bloquesCache.get(vigente.id), vigente);
+    renderScorecard($('matrix'), vigentes);
   }
 }
 
@@ -1280,11 +1280,56 @@ function textoAparte(bloques, inf) {
   return partes.length ? `No se tomaron como medida de hoy, por lo que dice su rótulo (fábrica, otro ensayo, límite o factor) → ${partes.join(' · ')}. Si alguna sí es de hoy, corrige esa prueba en «Editar datos».` : '';
 }
 
-function renderScorecard(cont, data, inf) {
+// Una fila del scorecard con varios informes del mismo día: manda el más estricto, cada
+// norma enseña su peor resultado, y se dice de qué informe sale. `rango`: con veredicto,
+// se compara, falta leer, no realizada.
+const rangoFila = (f) => (f.estado.nivel >= 0 ? f.estado.nivel + 3 : f.estado === ESTADOS.COMPARATIVO ? 2 : f.texto === 'No realizada' ? 0 : 1);
+function filaJornada(filas) {
+  const orden = filas.slice().sort((a, b) => rangoFila(b) - rangoFila(a)), [peor] = orden;
+  if (filas.length < 2 || rangoFila(peor) < 2) return peor;
+  const iguales = orden.filter((f) => rangoFila(f) === rangoFila(peor)), conDato = orden.filter((f) => f.medida);
+  const cuerpos = peor.cuerpos.map((c, i) => conDato.map((f) => f.cuerpos[i]).reduce((a, b) => (b.estado.nivel > a.estado.nivel ? b : a), c));
+  const dicho = new Map(); // el mismo resultado en dos informes se dice una vez
+  for (const f of iguales) { const t = `${f.texto === 'OK' ? '' : f.texto}${f.nota || ''}`; dicho.set(t, new Set(dicho.get(t)).add(f.etiqueta)); }
+  const texto = [...dicho].map(([t, e]) => [t, [...e].filter(Boolean).join(' y ')].filter(Boolean).join(' · ')).join(' · ');
+  return { ...peor, cuerpos, texto, nota: '' };
+}
+
+/** @param {Array} informes  los de la última jornada, con el vigente de primero */
+function renderScorecard(cont, informes) {
   if (!cont) return;
-  const bloques = (data && data.bloques) || [];
+  const etq = etiquetasInformes(informes);
+  const conf = informes.map(configInforme), distintas = conf.every((c, i) => c && conf.indexOf(c) === i);
+  const porInforme = informes.map((inf, i) => filasInforme(inf).map((f) => ({ ...f, etiqueta: distintas ? conf[i] : etq.get(inf.id) })));
+  const filas = FAMILIAS_SCORE.map((_, i) => filaJornada(porInforme.map((l) => l[i])));
+  const [inf] = informes, varios = informes.length > 1;
+  const cap = `${varios ? `Informes del mismo día (${informes.map((i) => etq.get(i.id)).join(', ')}): en cada prueba cuenta el resultado más estricto. Cada` : `Informe ${inf.ano || 's/a'} · cada`} valor medido se compara por separado con NETA e IEEE; el resultado es el más estricto. No depende de la calificación del laboratorio. Las pruebas no realizadas se listan igual.`;
+  const body = filas.map((f) => {
+    const contenido = (f.estado.nivel < 0
+      ? esc(f.texto)
+      : `${esc(f.estado.etiqueta)}${(f.texto && f.texto !== 'OK') ? ` · ${esc(f.texto)}` : ''}`) + esc(f.nota || '');
+    // Botón a la ficha normativa de la prueba (`docs/pruebas/*.json`, ADR-067).
+    const btnFicha = `<button type="button" class="pe-ficha-btn" data-ficha="${esc(f.ficha)}" `
+      + 'title="Ver el criterio normativo de esta prueba">criterio</button>';
+    return `<tr><td class="cfg">${esc(f.label)} ${btnFicha}</td>`
+      + f.cuerpos.map((c) => `<td class="mn-celda" data-norma="${esc(c.id)}">${celdaCuerpoHtml(c, !!f.medida)}</td>`).join('')
+      + `<td><span class="cellbox ${f.estado.clase}"><span class="dot ${f.estado.dot}"></span>${contenido}</span></td></tr>`;
+  }).join('');
+  const ths = ORDEN_CUERPOS.map((id) => `<th>${esc(CUERPOS[id].nombre)}<br><span class="mn-alc">${esc(CUERPOS[id].alcance)}</span></th>`).join('');
+  const aparte = [...new Set(informes.map((o) => textoAparte((state.bloquesCache.get(o.id) || {}).bloques || [], o)).filter(Boolean))].join(' ');
+  cont.innerHTML = `<table class="mn-score"><thead><tr><th>Prueba</th>${ths}<th>Resultado</th></tr></thead><tbody>${body}</tbody></table>` +
+    `<p class="muted small" style="margin-top:8px">${esc(cap)}</p>`
+    + (aparte ? `<p class="muted small">${esc(aparte)}</p>` : '');
+}
+
+// Las filas del scorecard con UN informe.
+function filasInforme(inf) {
+  const data = state.bloquesCache.get(inf.id), bloques = (data && data.bloques) || [];
   const opts = opcionesNorma(kvsDeInforme(inf)); // tensiones del PROPIO informe (config móvil)
   const presentes = new Set(bloques.map((b) => familiaPrueba(b)));
+  // Un libro que es SFRA (o DFR) por su nombre hizo esa prueba, aunque sus curvas no se lean.
+  const especial = configInforme(inf).match(/^(SFRA|DFR)\b/i);
+  if (especial) presentes.add(especial[1].toLowerCase());
   // SIEMPRE se listan TODAS las pruebas, cada una en su fila INDEPENDIENTE — el FP
   // de bujes (C1) separado del FP del transformador. Una prueba sin dato medido
   // NO se oculta ni se fusiona: se marca "No realizada" (su ausencia es señal,
@@ -1295,7 +1340,7 @@ function renderScorecard(cont, data, inf) {
     const duda = leidoSinConfirmar(inf, key) != null && !texto.includes('sin IA');
     return (c ? ` · ${c} corregido a mano${peorEnPdf(inf, key, bloques, opts, estado)}` : '') + (duda ? ' · leído sin IA, verifícalo' : '');
   };
-  const filas = FAMILIAS_SCORE.map((fam) => {
+  return FAMILIAS_SCORE.map((fam) => {
     const r = calificarPrueba(fam.key, inf, opts);
     const fila = { ...fam, cuerpos: r.cuerpos };
     if (r.estado.nivel >= 0) return { ...fila, estado: r.estado, texto: r.texto, nota: nota(fam.key, r.texto, r.estado), medida: true };
@@ -1309,25 +1354,6 @@ function renderScorecard(cont, data, inf) {
     const sinIA = ['extraido', 'pendiente_extraccion'].includes(inf && inf.pdf && inf.pdf.estado);
     return { ...fila, estado: ESTADOS.NEUTRAL, texto: inf && inf.sin_detalle ? 'Falta leer el detalle del informe' : sinIA ? 'No realizada, o no se pudo leer del PDF: compruébalo' : 'No realizada' };
   });
-  const cap = inf
-    ? `Informe ${inf.ano || 's/a'} · cada valor medido se compara por separado con NETA e IEEE; el resultado es el más estricto. No depende de la calificación del laboratorio. Las pruebas no realizadas se listan igual.`
-    : 'Calificación derivada de las normas.';
-  const body = filas.map((f) => {
-    const contenido = (f.estado.nivel < 0
-      ? esc(f.texto)
-      : `${esc(f.estado.etiqueta)}${(f.texto && f.texto !== 'OK') ? ` · ${esc(f.texto)}` : ''}`) + esc(f.nota || '');
-    // Botón a la ficha normativa de la prueba (`docs/pruebas/*.json`, ADR-067).
-    const btnFicha = `<button type="button" class="pe-ficha-btn" data-ficha="${esc(f.ficha)}" `
-      + 'title="Ver el criterio normativo de esta prueba">criterio</button>';
-    return `<tr><td class="cfg">${esc(f.label)} ${btnFicha}</td>`
-      + f.cuerpos.map((c) => `<td class="mn-celda" data-norma="${esc(c.id)}">${celdaCuerpoHtml(c, !!f.medida)}</td>`).join('')
-      + `<td><span class="cellbox ${f.estado.clase}"><span class="dot ${f.estado.dot}"></span>${contenido}</span></td></tr>`;
-  }).join('');
-  const ths = ORDEN_CUERPOS.map((id) => `<th>${esc(CUERPOS[id].nombre)}<br><span class="mn-alc">${esc(CUERPOS[id].alcance)}</span></th>`).join('');
-  const aparte = textoAparte(bloques, inf);
-  cont.innerHTML = `<table class="mn-score"><thead><tr><th>Prueba</th>${ths}<th>Resultado</th></tr></thead><tbody>${body}</tbody></table>` +
-    `<p class="muted small" style="margin-top:8px">${esc(cap)}</p>`
-    + (aparte ? `<p class="muted small">${esc(aparte)}</p>` : '');
 }
 
 /**

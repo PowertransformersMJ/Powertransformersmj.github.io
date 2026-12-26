@@ -2,7 +2,7 @@
 // Mismo enfoque que tand_panel.test.js: se prueban las funciones de dominio sin DOM.
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { lecturaCambio, nivelDe, fasesDe, perdidasDe, tapsDe, evaluarPatron, analizarExcitacion } from '../assets/js/ui/pruebas/excitacion-panel.js';
+import { lecturaCambio, nivelDe, fasesDe, perdidasDe, tapsDe, seriesPorFase, evaluarPatron, analizarExcitacion } from '../assets/js/ui/pruebas/excitacion-panel.js';
 
 // Bloque de excitación: 3 series (Fase A/B/C), cada punto {x:TAP, y:mA, extra:{"P (W)":w}}.
 // taps = [[tap, A, B, C, [wA, wB, wC]?], …]
@@ -54,6 +54,25 @@ describe('fasesDe / tapsDe / perdidasDe · lectura de series por TAP', () => {
   test('perdidasDe devuelve {} cuando el informe NO trae W', () => {
     const sinW = bloque('AT - 10 kV', [[1, 18, 13, 18]]);
     assert.deepEqual(perdidasDe(sinW, 1), {});
+  });
+});
+
+describe('seriesPorFase · informe con una sola toma, las fases en el eje', () => {
+  const una = (series, titulo = 'Corriente de excitación devanado AT — TAP 08') => ({ titulo, prueba: 'excitacion', unidad: 'mA', eje_x: 'Fase (terminal)',
+    series: series.map(([nombre, ys]) => ({ nombre, puntos: ['A (1N-1U)', 'B (1N-1V)', 'C (1N-1W)'].map((x, i) => ({ x, y: ys[i], extra: { 'P (W)': 100 + i } })) })) });
+  test('la gráfica tiene las tres fases, sus pérdidas y la toma del título', () => {
+    const b = seriesPorFase(una([['I excitación (mA)', [27.33, 19.23, 27.01]]]));
+    assert.deepEqual(tapsDe(b), ['08']);
+    assert.deepEqual(fasesDe(b, '08'), { A: 27.33, B: 19.23, C: 27.01 });
+    assert.deepEqual(perdidasDe(b, '08'), { A: 100, B: 101, C: 102 });
+  });
+  test('dos tensiones de ensayo no se promedian entre sí', () => {
+    const b = seriesPorFase(una([['I @ 10 kV', [27, 19, 27]], ['I @ 2 kV', [9, 5, 9]]]));
+    assert.deepEqual(tapsDe(b).map((t) => fasesDe(b, t).A).sort((x, y) => x - y), [9, 27]);
+  });
+  test('un bloque con una serie por fase queda como estaba', () => {
+    const b = bloque('AT - 10 kV', [[1, 18, 13, 18], [2, 20, 14, 20]]);
+    assert.equal(seriesPorFase(b), b);
   });
 });
 

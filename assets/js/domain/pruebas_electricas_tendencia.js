@@ -17,7 +17,7 @@
 
 import { UMBRALES } from './pruebas_electricas_semaforo.js';
 import { evaluarMultiNorma, metricaPrueba, contextoPrueba, leidoSinConfirmar, conDuda } from './pruebas_electricas_multinorma.js';
-import { ordenarInformes, etiquetaFecha, configInforme } from './pruebas_electricas_bloques.js';
+import { ordenarInformes, etiquetaFecha, configInforme, mismaJornada } from './pruebas_electricas_bloques.js';
 import { tensionesKv } from './pruebas_electricas_rotulos.js';
 import { recomendarPrueba, accionPrueba } from './pruebas_electricas_recomendaciones.js';
 
@@ -70,13 +70,31 @@ function limitesDe(m, ctx) {
 
 const valoresReactancia = (inf) => (inf && inf.medido && inf.medido.reactancia && inf.medido.reactancia.valores) || {};
 
+/* Con varios informes de la prueba el mismo día (estrella y delta), va de último el de peor
+ * resultado: así el vigente es el mismo que enseñan la tarjeta y el estado de la unidad. */
+function peorAlFinal(m, conDato, base) {
+  const dias = [];
+  for (const inf of conDato) {
+    const dia = dias[dias.length - 1];
+    if (dia && mismaJornada(dia[0], inf)) dia.push(inf); else dias.push([inf]);
+  }
+  const peso = (inf) => {
+    const y = escalar(m.key, inf, base);
+    return { inf, nivel: evaluarMultiNorma(m.key, y, contextoPrueba(m.key, inf, base)).consolidado.nivel, y: y == null ? -Infinity : (m.invertir ? -y : y) };
+  };
+  return dias.flatMap((dia) => (dia.length < 2 ? dia : dia.map(peso).sort((a, b) => a.nivel - b.nivel || (a.y < b.y ? -1 : a.y > b.y ? 1 : 0)).map((p) => p.inf)));
+}
+// Un punto por día (el peor): estrella y delta del mismo día no son una evolución.
+const unoPorDia = (puntos, conDato) => puntos.map((p, i) => ({ ...p, inf: conDato[i] })).filter((p) => p.y != null)
+  .filter((p, i, l) => i === l.length - 1 || !mismaJornada(p.inf, l[i + 1].inf));
+
 /* La serie de una métrica: los informes que la traen, sus puntos y el contexto vigente.
  * Con `todos` entra también la reactancia medida sin placa ni tres fases: no tiene número
  * que graficar (y = null), pero sí se compara con el ensayo anterior. */
 function serieDe(m, docs, base, todos = false) {
   const conValor = (inf) => todos && ((m.key === 'reactancia' && Object.keys(valoresReactancia(inf)).length > 0)
     || evaluarMultiNorma(m.key, null, contextoPrueba(m.key, inf, base)).consolidado.nivel >= 0);
-  const conDato = docs.filter((inf) => escalar(m.key, inf, base) != null || conValor(inf));
+  const conDato = peorAlFinal(m, docs.filter((inf) => escalar(m.key, inf, base) != null || conValor(inf)), base);
   if (!conDato.length) return null;
   const x = rotulosX(conDato);
   const vigente = conDato[conDato.length - 1];
@@ -201,7 +219,7 @@ export function analisisTendencia(informes, ctx = {}) {
     // tendencia (ajuste lineal → años hasta cruzar el límite al ritmo actual).
     const reactancia = m.key === 'reactancia' ? conDato.map((_, i) => cambioReactancia(conDato, i)) : null;
     const medidos = reactancia && reactancia.map((c) => (c ? c.d : null));
-    const conY = puntos.filter((p) => p.y != null);
+    const conY = unoPorDia(puntos, conDato);
     const cambios = medidos ? cambiosMedidos(puntos, reactancia) : cambiosAnoAno(conY, m.invertir === true);
     const vigente = puntos[puntos.length - 1].y;
     const previo = vigente != null && conY.length > 1 ? conY[conY.length - 2].y : null;
@@ -211,7 +229,7 @@ export function analisisTendencia(informes, ctx = {}) {
     const estado = mn ? conDuda(m.key, s.pendiente, mn.consolidado) : null;
     const { limite, guia } = limitesDe(m, ctxVigente);
     // La recta se ajusta contra el AÑO, no contra el rótulo (que puede ser una fecha).
-    const porAno = puntos.map((p, i) => ({ x: ejeX(conDato[i]), y: p.y })).filter((p) => p.y != null);
+    const porAno = conY.map((p) => ({ x: ejeX(p.inf), y: p.y }));
     const proyeccion = medidos ? proyeccionReactancia(reactancia[reactancia.length - 1], conDato.length)
       : proyectarTendencia(porAno, limite, m.invertir === true, { estado, guia });
     const { sinCalculada } = ctxVigente;
