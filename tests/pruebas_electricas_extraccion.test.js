@@ -100,13 +100,12 @@ describe('extraerMediciones · tan δ por código', () => {
 });
 
 describe('extraerMediciones · excitación', () => {
-  test('Δ% entre las dos fases mayores (no max−min)', () => {
+  test('Δ% entre las fases externas A y C, sobre la mayor (IEEE p. 34)', () => {
     const texto = 'Corriente de excitacion: H1 10 mA H2 11 mA H3 12 mA';
     const m = extraerMediciones(texto);
-    // El desbalance normativo es entre las dos fases MAYORES:
-    // (12−11)/12·100 = 8.33 (la fase central cae naturalmente).
+    // |10 − 12| / 12 · 100 = 16.67. La central (11) no entra.
     assert.equal(m.excitacion.corriente_ma, 12);
-    assert.equal(m.excitacion.delta_pct, 8.33);
+    assert.equal(m.excitacion.delta_pct, 16.67);
     assert.ok(m._diagnostico.campos.includes('excitacion'));
   });
   test('Δ% declarado explícito gana sobre el cálculo', () => {

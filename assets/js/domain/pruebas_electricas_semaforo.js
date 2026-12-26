@@ -1,20 +1,16 @@
 // ═══════════════════════════════════════════════════════════════
 // PRUEBAS ELÉCTRICAS — semáforo normativo · dominio puro (sin DOM)
 // ───────────────────────────────────────────────────────────────
-// Calificación por norma de las pruebas eléctricas de campo de un
-// transformador de potencia. Reproduce EXACTAMENTE los umbrales,
-// colores y comportamiento del tablero estático original
-// (TransformerOps · "Tablero Dinámico de Pruebas Eléctricas").
+// Los NÚMEROS de los criterios (UMBRALES) y los estados del semáforo. Qué norma
+// respalda cada número, con cláusula y página, lo dice el catálogo de
+// `pruebas_electricas_multinorma.js` (99 §285). Las dos normas del tablero:
+//   · ANSI/NETA ATS-2025  · recepción en campo
+//   · IEEE C57.152-2013   · diagnóstico en campo
+// Un número sin respaldo en una de las dos no califica (o se rotula como lo que
+// es: referencia de fabricante o práctica).
 //
-// Referencias normativas (las mismas del tablero original):
-//   · IEEE Std 62 · IEEE C57.12.90 · C57.19.100  (tan δ / excitación)
-//   · IEC 60076-1 · IEEE C57.152                 (relación / resistencia)
-//   · NETA / criterio de fabricante              (aislamiento CC)
-//   · Test Data Reference Book                   (collar caliente)
-//
-// Todas las funciones son puras: reciben input y devuelven un
-// estado determinístico. Sin DOM, sin Firestore, sin state mutable.
-// Diseñado para tests con node --test (valores límite).
+// Todas las funciones son puras: reciben input y devuelven un estado
+// determinístico. Sin DOM, sin Firestore. Tests con node --test.
 // ═══════════════════════════════════════════════════════════════
 
 /* ─── Estados del semáforo (clases CSS heredadas del tablero) ──── */
@@ -28,69 +24,99 @@ export const ESTADOS = Object.freeze({
   AMBAR:    { clase: 'b-a', dot: 'a', nivel: 1, etiqueta: 'vigilar / verificar' },
   NARANJA:  { clase: 'b-o', dot: 'o', nivel: 2, etiqueta: 'investigar' },
   ROJO:     { clase: 'b-r', dot: 'r', nivel: 3, etiqueta: 'fuera de norma' },
-  NEUTRAL:  { clase: 'b-n', dot: 'n', nivel: -1, etiqueta: 'sin dato tabulado' }
+  NEUTRAL:  { clase: 'b-n', dot: 'n', nivel: -1, etiqueta: 'sin dato tabulado' },
+  // La prueba SÍ se hizo, pero ninguna norma le pone número: se muestra lo medido
+  // y no entra al estado global (nivel -1).
+  COMPARATIVO: { clase: 'b-n', dot: 'n', nivel: -1, etiqueta: 'sin límite normativo' }
 });
 
-/* ─── Umbrales normativos congelados (fuente de verdad) ───────── */
-// Replican literalmente la sección "Criterios de evaluación" y las
-// líneas límite/guía de las gráficas del tablero original.
+/* ─── Umbrales (fuente de verdad de los números) ──────────────── */
+// `ymax` es solo el tope del eje de las gráficas.
 export const UMBRALES = Object.freeze({
-  // Factor de potencia / tan δ (%) — IEEE 62 · C57.12.90
-  // ≤0.5 bueno · 0.5–0.7 normal · 0.7–1 investigar · >1 excesivo
-  // Gráfica: límite rojo 1.0% · guía ámbar 0.5%
+  // Factor de potencia / tan δ (%) a 20 °C, aceite mineral < 230 kV.
+  // NETA Tabla 100.3 (p. 236): 0.5 · IEEE Tabla 18 (p. 51): 0.5 normal, 1.0 servicio.
   tand: Object.freeze({
-    bueno: 0.5,        // ≤ 0.5  → verde
-    normal: 0.7,       // 0.5–0.7 → verde (normal, dentro de norma)
-    investigar: 1.0,   // 0.7–1.0 → naranja (investigar)
-    limite: 1.0,       // > 1.0  → rojo (excesivo)
-    guia: 0.5,         // línea guía ámbar de la gráfica
+    guia: 0.5,         // > 0.5 → investigar (las dos normas)
+    limite: 1.0,       // > 1.0 → fuera del límite de servicio (IEEE)
+    guiaAlta: 0.4,     // IEEE Tabla 18: límite normal en transformadores de 230 kV o más
+    kvAlta: 230,
     ymax: 1.6
   }),
-  // Corriente de excitación — IEEE Std 62
-  // I<50 mA → Δ<10% · I>50 mA → Δ<5% (entre las 2 fases mayores)
-  // Gráfica: límite rojo 10% · guía ámbar 5%
+  // Bujes: SIEMPRE contra su placa; ninguna de las dos da un FP absoluto.
+  // NETA D.5 (p. 50): ±50 % del FP y ±5 % de la capacitancia · IEEE §7.3.3 (p. 60).
+  bushing: Object.freeze({
+    dfpPlacaPct: 50,
+    dc1Pct: 5,
+    fpRatioInvestigar: 1.5,
+    fpRatioRetirar: 3
+  }),
+  // Corriente de excitación: diferencia entre las fases externas (IEEE p. 34).
   excitacion: Object.freeze({
-    corrienteUmbralMA: 50,  // frontera de corriente que define el Δ admisible
-    deltaBajaCorriente: 10, // Δ% admisible si I < 50 mA
-    deltaAltaCorriente: 5,  // Δ% admisible si I ≥ 50 mA
-    limite: 10,
-    guia: 5,
+    limite: 10,        // > 10 % → investigar
     ymax: 12
   }),
-  // Relación de transformación — IEC 60076-1 · C57.152
-  // Desviación ≤ ±0.5% respecto a placa
+  // Relación de transformación: ±0.5 % (NETA D.3, p. 50 · IEEE §7.2.10.4, p. 33).
   relacion: Object.freeze({
-    limite: 0.5,       // |Δ%| > 0.5 → rojo
+    limite: 0.5,
     ymax: 0.6
   }),
-  // Resistencia de devanados — ANSI/NETA ATS §7.2.2.D.8 (IEEE C57.152 método)
-  // Desbalance entre fases ≤ 2% (corregido a temperatura; o vs fábrica)
+  // Resistencia de devanados: desbalance entre fases (%).
+  // NETA D.8 (p. 50): 2 · IEEE §7.2.7 (p. 28): 2, y hasta 5 «satisfactorio».
   resistencia: Object.freeze({
-    limite: 2,         // desbalance% > 2 → rojo (NETA D.8)
-    ymax: 3
+    limite: 2,
+    satisfactorio: 5,
+    ymax: 6
   }),
-  // Resistencia de aislamiento (CC) — NETA / fabricante
-  // Mínimo ≥ 1 GΩ para esta clase de tensión
+  // Resistencia de aislamiento (CC): NETA Tabla 100.5 (p. 240), devanado > 5 kV.
+  // El mínimo por tensión lo da `minNetaGohm`. Índice de polarización: NETA D.2
+  // (p. 50) ≥ 1.0 · IEEE §7.2.13.4 (p. 46–47).
   aislamiento: Object.freeze({
-    minGohm: 1,        // < 1 GΩ → rojo
-    ymax: 4
+    minGohm: 5,
+    ipMinimo: 1.0,
+    ipPobre: 1.1,
+    ipDudoso: 1.25,
+    ymax: 6
   }),
-  // Collar caliente / bujes — Test Data Reference Book
-  // Pérdidas < 100 mW
+  // Aislamiento del núcleo (MΩ): NETA D.11 (p. 50) ≥ 500 · IEEE Tabla 9 (p. 27).
+  nucleo: Object.freeze({
+    minMohm: 500,
+    normalMohm: 100,
+    investigarMohm: 10
+  }),
+  // Reactancia de dispersión: 3 % contra la placa y contra el promedio de las fases
+  // (NETA D.10, p. 50 · IEEE §7.2.12.1.4, p. 41). `sinCambio`: frente al ensayo anterior,
+  // hasta ±2 % no es significativo y más de ±3 % sí (IEEE §7.2.12.5, p. 44).
+  reactancia: Object.freeze({ limite: 3, sinCambio: 2 }),
+  // Collar caliente: 0.1 W = 100 mW (NETA D.5, p. 50 · IEEE §7.3.3, p. 60).
   collar: Object.freeze({
-    limite: 100,       // ≥ 100 mW → rojo
+    limite: 100,       // > 100 mW → investigar
     ymax: 110
   }),
-  // DRM · Resistencia Dinámica del conmutador (OLTC) — IEEE C57.152
-  // Tiempo de transición entre tomas dentro de [40, 70] ms.
+  // DRM · conmutador bajo carga. NI NETA NI IEEE fijan tiempos de transición: esta
+  // ventana es una referencia de fabricante POR CONFIRMAR: se menciona, no califica.
   drm: Object.freeze({
-    min: 40,           // < 40 ms → rojo (transición demasiado rápida)
-    max: 70,           // > 70 ms → rojo (contacto lento / desgaste)
-    guiaBaja: 45,
-    guiaAlta: 65,
+    min: 40,
+    max: 70,
     ymax: 80
   })
 });
+
+/* ─── Resistencia de aislamiento: mínimo de NETA para el transformador ──
+ * ANSI/NETA ATS-2025, Tabla 100.5 (p. 240), columna de aislamiento LÍQUIDO, por
+ * tensión nominal del DEVANADO. Son TRES filas: por encima de 5 kV el mínimo es el
+ * mismo (5 GΩ) a 13.8 que a 110 kV. IEEE C57.152 no da mínimo por clase (p. 46).
+ * La escalera de 15/20/25/30 GΩ que hubo aquí no está en ninguna de las dos ni en el
+ * MO.00418 (99 §285). */
+export const NETA_IR_MIN_GOHM = Object.freeze([
+  { kv: 0.6, gohm: 0.1 }, { kv: 5, gohm: 1 }, { kv: Infinity, gohm: UMBRALES.aislamiento.minGohm }
+]);
+
+/** Mínimo NETA (GΩ) para la tensión nominal de un devanado (kV). null sin tensión. */
+export function minNetaGohm(kv) {
+  const v = typeof kv === 'string' ? Number(kv.replace(',', '.')) : kv;
+  if (esNulo(v) || typeof v !== 'number') return null;
+  return NETA_IR_MIN_GOHM.find((r) => v <= r.kv).gohm;
+}
 
 /* ─── Helpers internos ────────────────────────────────────────── */
 
@@ -99,118 +125,71 @@ function esNulo(v) {
     (typeof v === 'number' && Number.isNaN(v));
 }
 
-/* ─── Calificadores por prueba (núcleo del semáforo) ──────────── */
+/* ─── Calificadores por prueba (un solo valor → estado) ───────────
+ * Resultado MÁS ESTRICTO de las dos normas cuando basta el valor medido. El
+ * veredicto separado por norma lo da `evaluarMultiNorma`; un test vigila que las
+ * dos vías no se separen. */
 
-/**
- * Tangente δ / factor de potencia (%).
- * REGLA DE NEGOCIO (no alterar sin cambiar el tablero):
- *   ≤0.5 → verde (bueno) · 0.5–0.7 → verde (normal) ·
- *   0.7–1.0 → naranja (investigar) · >1.0 → rojo (excesivo).
- * @param {number} pct tan δ en porcentaje
- */
+/** Factor de potencia / tan δ (%): ≤0.5 verde · 0.5–1.0 investigar · >1.0 fuera. */
 export function calificarTanDelta(pct) {
   if (esNulo(pct)) return ESTADOS.NEUTRAL;
-  const u = UMBRALES.tand;
-  if (pct > u.limite) return ESTADOS.ROJO;          // > 1.0 excesivo
-  if (pct > u.normal) return ESTADOS.NARANJA;       // 0.7–1.0 investigar
-  return ESTADOS.VERDE;                              // ≤ 0.7 dentro de norma
+  if (pct > UMBRALES.tand.limite) return ESTADOS.ROJO;
+  return pct > UMBRALES.tand.guia ? ESTADOS.NARANJA : ESTADOS.VERDE;
 }
 
-/**
- * Desbalance de corriente de excitación entre las dos fases mayores.
- * REGLA DE NEGOCIO: el Δ admisible depende de la magnitud de la
- * corriente — si I < 50 mA se admite Δ < 10%; si I ≥ 50 mA, Δ < 5%.
- * @param {number} deltaPct desbalance entre las 2 fases mayores (%)
- * @param {number} corrienteMA corriente de excitación de referencia (mA)
- */
-export function calificarExcitacion(deltaPct, corrienteMA) {
+/** Excitación: diferencia entre fases externas (%); >10 investigar. */
+export function calificarExcitacion(deltaPct) {
   if (esNulo(deltaPct)) return ESTADOS.NEUTRAL;
-  const u = UMBRALES.excitacion;
-  const admisible = (!esNulo(corrienteMA) && corrienteMA >= u.corrienteUmbralMA)
-    ? u.deltaAltaCorriente
-    : u.deltaBajaCorriente;
-  if (deltaPct > admisible) return ESTADOS.ROJO;
-  if (deltaPct > admisible * 0.5) return ESTADOS.AMBAR; // > mitad del margen → vigilar
-  return ESTADOS.VERDE;
+  return deltaPct > UMBRALES.excitacion.limite ? ESTADOS.NARANJA : ESTADOS.VERDE;
 }
 
-/**
- * Relación de transformación: desviación respecto a placa.
- * REGLA DE NEGOCIO: |Δ%| ≤ 0.5 dentro de norma; fuera → rojo.
- * @param {number} desviacionPct desviación respecto a placa (%)
- */
+/** Relación de transformación: |Δ%| ≤ 0.5 dentro de norma; más, fuera. */
 export function calificarRelacion(desviacionPct) {
   if (esNulo(desviacionPct)) return ESTADOS.NEUTRAL;
-  const u = UMBRALES.relacion;
-  const abs = Math.abs(desviacionPct);
-  if (abs > u.limite) return ESTADOS.ROJO;
-  if (abs > u.limite * 0.8) return ESTADOS.AMBAR;   // cerca del límite → vigilar
-  return ESTADOS.VERDE;
+  return Math.abs(desviacionPct) > UMBRALES.relacion.limite ? ESTADOS.ROJO : ESTADOS.VERDE;
 }
 
 /**
- * Resistencia de devanados: desbalance entre fases (%).
- * REGLA DE NEGOCIO: desbalance ≤ 2% dentro de norma (NETA §7.2.2.D.8; el
- * umbral real es UMBRALES.resistencia.limite). Si el dato está
- * marcado como dudoso (flag de digitación), se devuelve ÁMBAR
- * ("verificar") aunque el número caiga en rango — esto replica el
- * caso AT 2020 = 847.22 mΩ del tablero (probable error de digitación).
- * @param {number} desbalancePct desbalance entre fases (%)
- * @param {boolean} [flagVerificar=false] dato sospechoso de digitación
+ * Resistencia de devanados: desbalance entre fases (%). ≤2 verde · 2–5 investigar
+ * (NETA) · >5 fuera (IEEE). Una lectura marcada como dudosa por el informe no puede
+ * quedar en verde (posible error de digitación), pero la duda tampoco tapa un
+ * desbalance que ya está para investigar o fuera.
+ * @param {number} desbalancePct
+ * @param {boolean} [flagVerificar=false]
  */
 export function calificarResistencia(desbalancePct, flagVerificar = false) {
-  if (flagVerificar) return ESTADOS.AMBAR;          // "a verificar" tiene prioridad
-  if (esNulo(desbalancePct)) return ESTADOS.NEUTRAL;
-  const u = UMBRALES.resistencia;
-  if (desbalancePct > u.limite) return ESTADOS.ROJO;
-  if (desbalancePct > u.limite * 0.8) return ESTADOS.AMBAR;
-  return ESTADOS.VERDE;
+  if (desbalancePct > UMBRALES.resistencia.satisfactorio) return ESTADOS.ROJO;
+  if (desbalancePct > UMBRALES.resistencia.limite) return ESTADOS.NARANJA;
+  if (flagVerificar) return ESTADOS.AMBAR;
+  return esNulo(desbalancePct) ? ESTADOS.NEUTRAL : ESTADOS.VERDE;
 }
 
-/**
- * Resistencia de aislamiento (CC).
- * REGLA DE NEGOCIO: ≥ 1 GΩ dentro de norma; sin dato → neutral.
- * @param {number} gohm resistencia de aislamiento (GΩ)
- */
-export function calificarAislamiento(gohm) {
+/** Resistencia de aislamiento (GΩ): bajo el mínimo de NETA → investigar. */
+export function calificarAislamiento(gohm, minimo = UMBRALES.aislamiento.minGohm) {
   if (esNulo(gohm)) return ESTADOS.NEUTRAL;
-  const u = UMBRALES.aislamiento;
-  if (gohm < u.minGohm) return ESTADOS.ROJO;
-  return ESTADOS.VERDE;
+  return gohm < minimo ? ESTADOS.NARANJA : ESTADOS.VERDE;
 }
 
-/**
- * Collar caliente / pérdidas en bujes (mW).
- * REGLA DE NEGOCIO: pérdidas < 100 mW dentro de norma.
- * @param {number} mW pérdidas (miliwatts)
- */
+/** Collar caliente (mW): más de 100 → investigar. */
 export function calificarCollar(mW) {
   if (esNulo(mW)) return ESTADOS.NEUTRAL;
-  const u = UMBRALES.collar;
-  if (mW >= u.limite) return ESTADOS.ROJO;
-  if (mW >= u.limite * 0.8) return ESTADOS.AMBAR;
-  return ESTADOS.VERDE;
+  return mW > UMBRALES.collar.limite ? ESTADOS.NARANJA : ESTADOS.VERDE;
 }
 
 /**
- * DRM · tiempo de transición del conmutador (ms).
- * REGLA DE NEGOCIO: dentro de [40, 70] ms está en norma. Fuera de esa
- * ventana → rojo (transición sospechosa). Cerca de los bordes (guías
- * 45/65 ms) → ámbar (vigilar tendencia). Se evalúa la ventana medida
- * (min/max); el peor extremo define el estado.
+ * DRM · tiempos de transición del conmutador (ms). Ninguna de las dos normas fija una
+ * ventana, así que el número no da veredicto: siempre COMPARATIVO (NETA D.9 pide
+ * comparar con el ensayo anterior y §7.12.3 con el de fábrica).
  * @param {number} tiempoMinMs extremo inferior de la ventana medida
  * @param {number} tiempoMaxMs extremo superior de la ventana medida
  */
 export function calificarDrm(tiempoMinMs, tiempoMaxMs) {
-  const lo = esNulo(tiempoMinMs) ? null : tiempoMinMs;
-  const hi = esNulo(tiempoMaxMs) ? null : tiempoMaxMs;
-  if (lo == null && hi == null) return ESTADOS.NEUTRAL;
-  const u = UMBRALES.drm;
-  const min = lo == null ? hi : lo;
-  const max = hi == null ? lo : hi;
-  if (min < u.min || max > u.max) return ESTADOS.ROJO;
-  if (min < u.guiaBaja || max > u.guiaAlta) return ESTADOS.AMBAR;
-  return ESTADOS.VERDE;
+  return (esNulo(tiempoMinMs) && esNulo(tiempoMaxMs)) ? ESTADOS.NEUTRAL : ESTADOS.COMPARATIVO;
+}
+
+/** ¿La ventana medida se sale de la referencia de fabricante (40–70 ms, por confirmar)? */
+export function drmFueraDeReferencia(tiempoMinMs, tiempoMaxMs) {
+  return [tiempoMinMs, tiempoMaxMs].filter((t) => !esNulo(t)).some((t) => t < UMBRALES.drm.min || t > UMBRALES.drm.max);
 }
 
 /* ─── Mapa de calificadores por clave de prueba ───────────────── */
@@ -226,14 +205,13 @@ export const CALIFICADORES = Object.freeze({
 
 /**
  * Estado global de un informe: el peor estado entre todas sus pruebas
- * (excluyendo neutrales). Replica el criterio del tablero donde el
- * hallazgo dominante (rojo CL 2012/2014) define el estado histórico.
+ * (excluyendo las que no tienen veredicto: sin dato o comparativas).
  * @param {object} estados mapa { claveprueba: estado }
  * @returns {object} el estado de mayor nivel (peor) o NEUTRAL si vacío
  */
 export function estadoGlobal(estados) {
-  const vals = Object.values(estados || {})
-    .filter((e) => e && e.nivel >= 0);
-  if (!vals.length) return ESTADOS.NEUTRAL;
+  const todos = Object.values(estados || {});
+  const vals = todos.filter((e) => e && e.nivel >= 0);
+  if (!vals.length) return todos.includes(ESTADOS.COMPARATIVO) ? ESTADOS.COMPARATIVO : ESTADOS.NEUTRAL;
   return vals.reduce((peor, e) => (e.nivel > peor.nivel ? e : peor), vals[0]);
 }

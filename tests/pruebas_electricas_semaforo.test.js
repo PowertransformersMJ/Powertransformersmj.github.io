@@ -1,7 +1,6 @@
-// Tests del semáforo normativo de Pruebas Eléctricas (Mantenimiento
-// Predictivo). Verifica los valores LÍMITE de cada calificador para
-// que el comportamiento del tablero original quede congelado: cualquier
-// cambio de umbral rompe estos tests a propósito.
+// Semáforo normativo de Pruebas Eléctricas: los valores FRONTERA de cada
+// calificador, con la norma que los respalda (99 §285). Cambiar un número aquí
+// exige cambiar la norma citada: si una prueba se rompe, es a propósito.
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,186 +9,163 @@ import {
   ESTADOS, UMBRALES,
   calificarTanDelta, calificarExcitacion, calificarRelacion,
   calificarResistencia, calificarAislamiento, calificarCollar,
-  calificarDrm,
+  calificarDrm, drmFueraDeReferencia,
   estadoGlobal
 } from '../assets/js/domain/pruebas_electricas_semaforo.js';
+import { evaluarMultiNorma } from '../assets/js/domain/pruebas_electricas_multinorma.js';
 
-describe('calificarTanDelta', () => {
-  test('≤0.5 → verde (bueno)', () => {
-    assert.equal(calificarTanDelta(0).clase, 'b-g');
-    assert.equal(calificarTanDelta(0.5).clase, 'b-g');
+const VERDE = 'b-g', AMBAR = 'b-a', NARANJA = 'b-o', ROJO = 'b-r', NEUTRAL = 'b-n';
+
+describe('calificarTanDelta (NETA Tabla 100.3 · IEEE Tabla 18)', () => {
+  test('hasta 0.5 → dentro de norma', () => {
+    assert.equal(calificarTanDelta(0).clase, VERDE);
+    assert.equal(calificarTanDelta(0.5).clase, VERDE);
   });
-  test('0.5–0.7 → verde (normal, dentro de norma)', () => {
-    assert.equal(calificarTanDelta(0.7).clase, 'b-g');
+  test('0.5–1.0 → investigar (ya no hay banda «normal» hasta 0.7)', () => {
+    assert.equal(calificarTanDelta(0.51).clase, NARANJA);
+    assert.equal(calificarTanDelta(0.7).clase, NARANJA);
+    assert.equal(calificarTanDelta(1.0).clase, NARANJA);
   });
-  test('justo por encima de 0.7 → naranja (investigar)', () => {
-    assert.equal(calificarTanDelta(0.71).clase, 'b-o');
-    assert.equal(calificarTanDelta(1.0).clase, 'b-o');
-  });
-  test('>1.0 → rojo (excesivo)', () => {
-    assert.equal(calificarTanDelta(1.01).clase, 'b-r');
-    assert.equal(calificarTanDelta(2.5).clase, 'b-r');
+  test('más de 1.0 → fuera del límite de servicio', () => {
+    assert.equal(calificarTanDelta(1.01).clase, ROJO);
+    assert.equal(calificarTanDelta(2.5).clase, ROJO);
   });
   test('sin dato → neutral', () => {
-    assert.equal(calificarTanDelta(null).clase, 'b-n');
-    assert.equal(calificarTanDelta(undefined).clase, 'b-n');
-    assert.equal(calificarTanDelta(NaN).clase, 'b-n');
+    for (const v of [null, undefined, NaN]) assert.equal(calificarTanDelta(v).clase, NEUTRAL);
   });
 });
 
-describe('calificarExcitacion (Δ depende de la corriente)', () => {
-  test('I<50 mA: Δ admisible 10% (verde ≤ mitad, ámbar entre, rojo > 10)', () => {
-    assert.equal(calificarExcitacion(5, 30).clase, 'b-g');    // ≤ 5 (mitad) → verde
-    assert.equal(calificarExcitacion(5.1, 30).clase, 'b-a');  // > mitad → vigilar
-    assert.equal(calificarExcitacion(10, 30).clase, 'b-a');   // = límite → aún ámbar
-    assert.equal(calificarExcitacion(10.1, 30).clase, 'b-r'); // > 10 → excede
+describe('calificarExcitacion (IEEE p. 34: 10% entre fases externas)', () => {
+  test('hasta 10 → dentro; más → investigar, nunca rojo', () => {
+    assert.equal(calificarExcitacion(5.1).clase, VERDE);
+    assert.equal(calificarExcitacion(10).clase, VERDE);
+    assert.equal(calificarExcitacion(10.1).clase, NARANJA);
+    assert.equal(calificarExcitacion(40).clase, NARANJA);
   });
-  test('I≥50 mA: Δ admisible 5% (verde ≤ 2.5, ámbar entre, rojo > 5)', () => {
-    assert.equal(calificarExcitacion(2.5, 60).clase, 'b-g');  // ≤ 2.5 (mitad) → verde
-    assert.equal(calificarExcitacion(2.6, 60).clase, 'b-a');  // > mitad → vigilar
-    assert.equal(calificarExcitacion(5, 60).clase, 'b-a');    // = límite → aún ámbar
-    assert.equal(calificarExcitacion(5.1, 60).clase, 'b-r');  // > 5 → excede
+  test('la magnitud de la corriente NO cambia el margen (el corte de 50 mA no está en la norma)', () => {
+    assert.equal(calificarExcitacion(6, 30).clase, VERDE);
+    assert.equal(calificarExcitacion(6, 60).clase, VERDE);
   });
-  test('frontera de corriente exacta (50 mA) usa el margen estricto', () => {
-    // 50 mA ≥ umbral → admisible 5% → 6 > 5 → rojo
-    assert.equal(calificarExcitacion(6, 50).clase, 'b-r');
-  });
-  test('por encima de la mitad del margen → ámbar (vigilar)', () => {
-    assert.equal(calificarExcitacion(6, 30).clase, 'b-a'); // 6 > 5 (mitad de 10)
-  });
-  test('sin dato de Δ → neutral', () => {
-    assert.equal(calificarExcitacion(null, 30).clase, 'b-n');
-  });
-  test('sin corriente → asume margen amplio (10%)', () => {
-    assert.equal(calificarExcitacion(9, null).clase, 'b-a'); // 9 ≤ 10 pero > 5 → vigilar
+  test('sin dato → neutral', () => assert.equal(calificarExcitacion(null).clase, NEUTRAL));
+});
+
+describe('calificarRelacion (±0.5%, NETA p. 50 · IEEE p. 33)', () => {
+  test('hasta 0.5 en valor absoluto → dentro; más → fuera', () => {
+    for (const v of [0, 0.4, -0.4, 0.45, 0.5, -0.5]) assert.equal(calificarRelacion(v).clase, VERDE, String(v));
+    for (const v of [0.51, -0.6, 1.26]) assert.equal(calificarRelacion(v).clase, ROJO, String(v));
   });
 });
 
-describe('calificarRelacion (|Δ| ≤ 0.5%)', () => {
-  test('dentro de norma', () => {
-    assert.equal(calificarRelacion(0).clase, 'b-g');
-    assert.equal(calificarRelacion(0.4).clase, 'b-g');
-    assert.equal(calificarRelacion(-0.4).clase, 'b-g'); // usa valor absoluto
+describe('calificarResistencia (NETA 2% · IEEE hasta 5%)', () => {
+  test('hasta 2 → dentro; 2–5 → investigar (NETA); más de 5 → fuera (IEEE)', () => {
+    assert.equal(calificarResistencia(1.8).clase, VERDE);
+    assert.equal(calificarResistencia(2).clase, VERDE);
+    assert.equal(calificarResistencia(2.1).clase, NARANJA);
+    assert.equal(calificarResistencia(5).clase, NARANJA);
+    assert.equal(calificarResistencia(5.1).clase, ROJO);
   });
-  test('cerca del límite (>80%) → ámbar', () => {
-    assert.equal(calificarRelacion(0.45).clase, 'b-a'); // > 0.4
-    assert.equal(calificarRelacion(0.5).clase, 'b-a');  // = límite
+  test('lectura marcada «verificar» → ámbar aunque el número esté en rango', () => {
+    assert.equal(calificarResistencia(1, true).clase, AMBAR);
+    assert.equal(calificarResistencia(null, true).clase, AMBAR);
   });
-  test('fuera de norma → rojo', () => {
-    assert.equal(calificarRelacion(0.51).clase, 'b-r');
-    assert.equal(calificarRelacion(-0.6).clase, 'b-r');
-  });
+  test('sin dato → neutral', () => assert.equal(calificarResistencia(null).clase, NEUTRAL));
 });
 
-describe('calificarResistencia (desbalance ≤ 2%, NETA §7.2.2.D.8, flag verificar)', () => {
-  test('flag verificar tiene prioridad → ámbar aunque el número esté en rango', () => {
-    assert.equal(calificarResistencia(1, true).clase, 'b-a');
-    assert.equal(calificarResistencia(null, true).clase, 'b-a');
+describe('calificarAislamiento (NETA Tabla 100.5: 5 GΩ en más de 5 kV)', () => {
+  test('5 GΩ exactos cumplen; por debajo → investigar', () => {
+    assert.equal(calificarAislamiento(5).clase, VERDE);
+    assert.equal(calificarAislamiento(4.99).clase, NARANJA);
+    assert.equal(calificarAislamiento(0).clase, NARANJA);
   });
-  test('dentro de norma (≤1.6%)', () => {
-    assert.equal(calificarResistencia(0).clase, 'b-g');
-    assert.equal(calificarResistencia(1.6).clase, 'b-g');
+  test('el mínimo depende de la tensión del devanado', () => {
+    assert.equal(calificarAislamiento(1, 1).clase, VERDE);
+    assert.equal(calificarAislamiento(0.05, 0.1).clase, NARANJA);
   });
-  test('cerca del límite (>1.6%) → ámbar', () => {
-    assert.equal(calificarResistencia(1.8).clase, 'b-a');
-    assert.equal(calificarResistencia(2).clase, 'b-a');
-  });
-  test('fuera de norma (>2%) → rojo', () => {
-    assert.equal(calificarResistencia(2.1).clase, 'b-r');
-  });
-  test('sin dato → neutral', () => {
-    assert.equal(calificarResistencia(null).clase, 'b-n');
-  });
+  test('sin dato → neutral', () => assert.equal(calificarAislamiento(null).clase, NEUTRAL));
 });
 
-describe('calificarAislamiento (≥ 1 GΩ)', () => {
-  test('≥ 1 GΩ → verde', () => {
-    assert.equal(calificarAislamiento(1).clase, 'b-g');
-    assert.equal(calificarAislamiento(3.5).clase, 'b-g');
+describe('calificarCollar (0.1 W = 100 mW, NETA p. 50 · IEEE p. 60)', () => {
+  test('hasta 100 mW → dentro; más → investigar', () => {
+    for (const v of [0, 80, 99, 100]) assert.equal(calificarCollar(v).clase, VERDE, String(v));
+    for (const v of [100.1, 150]) assert.equal(calificarCollar(v).clase, NARANJA, String(v));
   });
-  test('< 1 GΩ → rojo', () => {
-    assert.equal(calificarAislamiento(0.99).clase, 'b-r');
-    assert.equal(calificarAislamiento(0).clase, 'b-r');
-  });
-  test('sin dato → neutral', () => {
-    assert.equal(calificarAislamiento(null).clase, 'b-n');
-  });
+  test('sin dato → neutral', () => assert.equal(calificarCollar(null).clase, NEUTRAL));
 });
 
-describe('calificarCollar (< 100 mW)', () => {
-  test('< 100 mW → verde', () => {
-    assert.equal(calificarCollar(0).clase, 'b-g');
-    assert.equal(calificarCollar(79).clase, 'b-g');
+describe('calificarDrm (ninguna norma fija tiempos: nunca verde ni rojo)', () => {
+  test('dentro de la referencia 40–70 ms → solo comparar', () => {
+    assert.equal(calificarDrm(56, 66), ESTADOS.COMPARATIVO);
+    assert.equal(calificarDrm(40, 70), ESTADOS.COMPARATIVO);
+    assert.equal(calificarDrm(56, null), ESTADOS.COMPARATIVO);
   });
-  test('80–100 mW → ámbar (vigilar)', () => {
-    assert.equal(calificarCollar(80).clase, 'b-a');
-    assert.equal(calificarCollar(99).clase, 'b-a');
-  });
-  test('≥ 100 mW → rojo', () => {
-    assert.equal(calificarCollar(100).clase, 'b-r');
-    assert.equal(calificarCollar(150).clase, 'b-r');
-  });
-  test('sin dato → neutral', () => {
-    assert.equal(calificarCollar(null).clase, 'b-n');
-  });
-});
-
-describe('calificarDrm (ventana de transición 40–70 ms del conmutador)', () => {
-  test('ambos extremos dentro de [45,65] → verde', () => {
-    assert.equal(calificarDrm(56, 66).clase, 'b-a'); // 66 > 65 → ámbar
-    assert.equal(calificarDrm(46, 64).clase, 'b-g');
-    assert.equal(calificarDrm(45, 65).clase, 'b-g'); // guías inclusivas
-  });
-  test('cerca del borde (entre guía y límite) → ámbar', () => {
-    assert.equal(calificarDrm(44, 60).clase, 'b-a'); // 44 < 45
-    assert.equal(calificarDrm(50, 66).clase, 'b-a'); // 66 > 65
-    assert.equal(calificarDrm(40, 70).clase, 'b-a'); // exactamente en los límites
-  });
-  test('fuera de la ventana [40,70] → rojo', () => {
-    assert.equal(calificarDrm(39, 60).clase, 'b-r');
-    assert.equal(calificarDrm(50, 71).clase, 'b-r');
-  });
-  test('un solo extremo conocido se evalúa solo', () => {
-    assert.equal(calificarDrm(56, null).clase, 'b-g'); // 56 dentro de guías
-    assert.equal(calificarDrm(null, 66).clase, 'b-a'); // 66 > 65
+  test('fuera de la referencia → se avisa, pero no cambia el color ni el estado global', () => {
+    assert.equal(calificarDrm(39, 60), ESTADOS.COMPARATIVO);
+    assert.equal(calificarDrm(null, 71), ESTADOS.COMPARATIVO);
+    assert.deepEqual([[39, 60], [null, 71], [40, 70], [null, null]].map(([a, b]) => drmFueraDeReferencia(a, b)), [true, true, false, false]);
   });
   test('sin datos → neutral', () => {
-    assert.equal(calificarDrm(null, null).clase, 'b-n');
-    assert.equal(calificarDrm(undefined, undefined).clase, 'b-n');
+    assert.equal(calificarDrm(null, null).clase, NEUTRAL);
+    assert.equal(calificarDrm(undefined, undefined).clase, NEUTRAL);
   });
 });
 
 describe('estadoGlobal (peor prueba define el estado del informe)', () => {
   test('toma el peor estado, ignorando neutrales', () => {
-    const e = estadoGlobal({
-      tand: ESTADOS.VERDE, relacion: ESTADOS.NARANJA,
-      collar: ESTADOS.NEUTRAL, aislamiento: ESTADOS.VERDE
-    });
-    assert.equal(e.clase, 'b-o');
+    assert.equal(estadoGlobal({ tand: ESTADOS.VERDE, relacion: ESTADOS.NARANJA, collar: ESTADOS.NEUTRAL }).clase, NARANJA);
   });
   test('rojo domina sobre todo', () => {
-    const e = estadoGlobal({
-      tand: ESTADOS.ROJO, relacion: ESTADOS.AMBAR, collar: ESTADOS.VERDE
-    });
-    assert.equal(e.clase, 'b-r');
+    assert.equal(estadoGlobal({ tand: ESTADOS.ROJO, relacion: ESTADOS.AMBAR, collar: ESTADOS.VERDE }).clase, ROJO);
   });
   test('todo neutral o vacío → neutral', () => {
-    assert.equal(estadoGlobal({ a: ESTADOS.NEUTRAL }).clase, 'b-n');
-    assert.equal(estadoGlobal({}).clase, 'b-n');
-    assert.equal(estadoGlobal(null).clase, 'b-n');
+    assert.equal(estadoGlobal({ a: ESTADOS.NEUTRAL }).clase, NEUTRAL);
+    assert.equal(estadoGlobal({}).clase, NEUTRAL);
+    assert.equal(estadoGlobal(null).clase, NEUTRAL);
+  });
+  test('una prueba comparativa no aprueba ni tapa a las que sí califican', () => {
+    assert.equal(estadoGlobal({ drm: ESTADOS.COMPARATIVO }), ESTADOS.COMPARATIVO);
+    assert.equal(estadoGlobal({ drm: ESTADOS.COMPARATIVO, tand: ESTADOS.VERDE }), ESTADOS.VERDE);
+    assert.equal(estadoGlobal({ drm: ESTADOS.COMPARATIVO, tand: ESTADOS.ROJO }), ESTADOS.ROJO);
   });
 });
 
-describe('UMBRALES congelados (regresión de reglas de negocio)', () => {
-  test('los límites del tablero original no cambian', () => {
-    assert.equal(UMBRALES.tand.limite, 1.0);
-    assert.equal(UMBRALES.tand.normal, 0.7);
-    assert.equal(UMBRALES.excitacion.corrienteUmbralMA, 50);
-    assert.equal(UMBRALES.excitacion.deltaBajaCorriente, 10);
-    assert.equal(UMBRALES.excitacion.deltaAltaCorriente, 5);
-    assert.equal(UMBRALES.relacion.limite, 0.5);
-    assert.equal(UMBRALES.resistencia.limite, 2);
-    assert.equal(UMBRALES.aislamiento.minGohm, 1);
-    assert.equal(UMBRALES.collar.limite, 100);
+describe('UMBRALES congelados: cada número, con su norma', () => {
+  test('los límites son los de NETA ATS-2025 e IEEE C57.152-2013', () => {
+    assert.equal(UMBRALES.tand.guia, 0.5);               // NETA 100.3 · IEEE Tabla 18
+    assert.equal(UMBRALES.tand.limite, 1.0);             // IEEE Tabla 18
+    assert.equal(UMBRALES.bushing.dfpPlacaPct, 50);      // NETA D.5
+    assert.equal(UMBRALES.bushing.dc1Pct, 5);            // NETA D.5 · IEEE 7.3.3
+    assert.equal(UMBRALES.bushing.fpRatioInvestigar, 1.5); // IEEE 7.3.3
+    assert.equal(UMBRALES.bushing.fpRatioRetirar, 3);    // IEEE 7.3.3
+    assert.equal(UMBRALES.excitacion.limite, 10);        // IEEE 7.2.11.1.1
+    assert.equal(UMBRALES.relacion.limite, 0.5);         // NETA D.3 · IEEE 7.2.10.4
+    assert.equal(UMBRALES.resistencia.limite, 2);        // NETA D.8 · IEEE 7.2.7
+    assert.equal(UMBRALES.resistencia.satisfactorio, 5); // IEEE 7.2.7
+    assert.equal(UMBRALES.aislamiento.minGohm, 5);       // NETA 100.5
+    assert.equal(UMBRALES.aislamiento.ipMinimo, 1.0);    // NETA D.2 · IEEE 7.2.13.4
+    assert.equal(UMBRALES.collar.limite, 100);           // NETA D.5 · IEEE 7.3.3
   });
+  test('no quedan los números sin norma del tablero viejo', () => {
+    assert.equal(UMBRALES.tand.normal, undefined);
+    assert.equal(UMBRALES.excitacion.corrienteUmbralMA, undefined);
+    assert.equal(UMBRALES.excitacion.deltaAltaCorriente, undefined);
+  });
+});
+
+describe('las dos vías de calificar no se separan', () => {
+  const barrido = (max, n = 400) => Array.from({ length: n + 1 }, (_, i) => +(max * i / n).toFixed(4));
+  const casos = [
+    ['tand', calificarTanDelta, barrido(2), {}],
+    ['excitacion', calificarExcitacion, barrido(20), { forma: 'HLH' }],
+    ['relacion', calificarRelacion, barrido(2), {}],
+    ['resistencia', calificarResistencia, barrido(10), {}],
+    ['aislamiento', calificarAislamiento, barrido(20), {}],
+    ['collar', calificarCollar, barrido(200), {}]
+  ];
+  for (const [familia, calificar, valores, ctx] of casos) {
+    test(`${familia}: el valor suelto da lo mismo que el peor de NETA e IEEE`, () => {
+      for (const v of valores) {
+        assert.equal(calificar(v), evaluarMultiNorma(familia, v, ctx).consolidado, `${familia} ${v}`);
+      }
+    });
+  }
 });

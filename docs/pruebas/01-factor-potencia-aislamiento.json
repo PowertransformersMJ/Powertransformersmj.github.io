@@ -3,15 +3,13 @@
   "nombre": "Tan δ / Factor de potencia · aislamiento del transformador",
   "orden_scorecard": 1,
   "diagnostico_motor": "canónico (veredicto numérico desde el valor medido)",
-
   "_fuente": {
     "datos": "assets/js/domain/pruebas_electricas_schema.js → sanitizarTand() · CONFIGS_TAND",
     "motor_multinorma": "assets/js/domain/pruebas_electricas_multinorma.js → CRITERIOS_MULTINORMA.tand",
     "scorecard": "assets/js/pruebas-electricas-shell.js → FAMILIAS_SCORE[0]",
     "skill": "skills/pruebas-electricas/factor-potencia-aislamiento/",
-    "_nota": "El CÓDIGO manda. Esta ficha es el mapa de comunicación; si cambia el código, refrescar esta ficha (Reflejo de Frescura)."
+    "_nota": "El código manda: `normas_multinorma` se genera de ese catálogo y una prueba automática vigila que coincidan."
   },
-
   "datos_que_extrae_la_IA": {
     "_descripcion": "Se mide por SECCIÓN de aislamiento (no por fase). Array de secciones.",
     "secciones": [
@@ -19,38 +17,54 @@
         "code": "CH | CHL | CL | CLT | CT | CHT",
         "entre": "ej. 'AT ↔ tierra' (CH), 'AT ↔ MT' (CHL)…",
         "valor_pct": "número (tan δ %)",
-        "calif": "bueno | normal | investigar | excesivo (derivada, no de la IA)"
+        "calif": "bueno | investigar | excesivo | n/d (derivada, no de la IA)"
       }
     ],
     "_codigos_seccion": {
-      "CH": "AT ↔ tierra", "CHL": "AT ↔ MT", "CL": "MT ↔ tierra",
-      "CLT": "MT ↔ BT", "CT": "BT ↔ tierra", "CHT": "AT ↔ BT"
+      "CH": "AT ↔ tierra",
+      "CHL": "AT ↔ MT",
+      "CL": "MT ↔ tierra",
+      "CLT": "MT ↔ BT",
+      "CT": "BT ↔ tierra",
+      "CHT": "AT ↔ BT"
     }
   },
-
   "criterio_y_umbrales": {
     "metrica_peor_caso": "máx(valor_pct) entre todas las secciones",
-    "criterio_scorecard": "FP ≤ 1% (IEEE 62)",
-    "formula": "tan δ % = pérdidas / (V·I) × 100, por sección de aislamiento",
-    "veredicto_scorecard": "= consolidado multi-norma (el MÁS conservador). Por eso 0.51% sale 'investigar' (supera el 0.5% de NETA aunque pase el 1% de IEEE).",
+    "criterio_scorecard": "NETA: FP a 20 °C ≤ 0.5% (aceite mineral) — IEEE: ≤ 0.5% normal · 0.5–1.0% investigar · > 1.0% fuera del límite de servicio",
+    "formula": "FP % = pérdidas / (V·I) × 100, por sección de aislamiento, referido a 20 °C",
     "umbral_vigente": {
-      "≤0.5%": "bueno",
-      "0.5–0.7%": "normal",
-      "0.7–1%": "investigar",
-      ">1%": "excesivo",
-      "_codigo": "calificarTand()"
+      "≤ 0.5%": "cumple NETA e IEEE",
+      "0.4–0.5% en 230 kV o más": "investigar (IEEE)",
+      "0.5–1.0%": "investigar (NETA e IEEE)",
+      "> 1.0%": "fuera del límite de servicio (IEEE)"
     },
     "normas_multinorma": [
-      { "norma": "ANSI/NETA ATS Tabla 100.3", "umbral": "≤0.5% (aceite mineral)", "tipo": "cuantitativo" },
-      { "norma": "IEEE 62 / C57.152", "umbral": "≤1% (0.5–1 investigar)", "tipo": "guía + tendencia" }
+      {
+        "norma": "ANSI/NETA ATS-2025 §7.2.2.D.4 · Tabla 100.3 · p. 50 y 236",
+        "umbral": "FP a 20 °C ≤ 0.5% (aceite mineral)",
+        "tipo": "califica"
+      },
+      {
+        "norma": "IEEE C57.152-2013 §7.2.14.8 · Tabla 18 · p. 51",
+        "umbral": "≤ 0.5% normal · 0.5–1.0% investigar · > 1.0% fuera del límite de servicio",
+        "tipo": "califica"
+      },
+      {
+        "norma": "IEEE C57.152-2013 §7.2.14.1.2 · p. 48",
+        "umbral": "Capacitancia del devanado frente al primer ensayo: hasta 5% de cambio · 5–10% investigar · más de 10%, no regresar a servicio",
+        "tipo": "solo compara"
+      }
     ],
     "pendiente_de_validar": {
-      "_estado": "umbrales estables; sin ⚠️ abierto para esta prueba"
+      "temperatura": "El informe no trae la temperatura del ensayo: el valor se compara sin corregir a 20 °C."
     }
   },
-
   "notas": [
-    "El veredicto SIEMPRE sale del valor medido vs norma, NUNCA del texto de la IA (L-36).",
-    "Prueba INDEPENDIENTE del FP de bujes (C1) — no fusionar."
+    "El veredicto sale del valor medido contra la norma, nunca del texto de la IA.",
+    "El aumento con la tensión de prueba (tip-up) y la subida entre informes se muestran como práctica de campo: ninguna de las dos normas les pone un número.",
+    "La capacitancia de los devanados no se compara entre informes: los laboratorios usan esquemas de medida distintos. Con el mismo esquema, IEEE (p. 48) acepta hasta 5% de cambio.",
+    "Prueba independiente del FP de bujes (C1): no se fusionan.",
+    "Los criterios se muestran separados: NETA (recepción en campo) e IEEE (diagnóstico en campo). El resultado toma el más estricto."
   ]
 }

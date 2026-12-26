@@ -21,6 +21,7 @@ import {
   confirmarSerie, detectarAno, CONFIGS_TAND, TIPOS_PRUEBA, normalizarSerie
 } from '../assets/js/domain/pruebas_electricas_schema.js';
 import { calificarPrueba } from '../assets/js/ui/pruebas/semaforo.js';
+import { ESTADOS } from '../assets/js/domain/pruebas_electricas_semaforo.js';
 import { informesSeed } from '../assets/js/data/pruebas_electricas_seed.js';
 
 /* ─── Fixture de informes para los tests ──────────────────────────── */
@@ -170,26 +171,23 @@ describe('calificarPrueba aislamiento NETA por clase de tensión (opts.minNeta)'
   });
 });
 
-describe('aislamiento usa la CLASE del PROPIO informe (placa congelada · trafo móvil)', () => {
-  // Mismo serie, 2 configs: 110 kV (clase 115 → 30 GΩ) vs 63.5 kV (clase 69 → 25 GΩ).
-  test('config 110 kV (Wye): 18 GΩ < 30 → investigar', () => {
-    const inf = { aislamiento: [{ gohm: 18 }], identidad: { tensiones: '110 / 34.5 / 13.8 kV' } };
-    assert.equal(calificarPrueba('aislamiento', inf).estado.clase, 'b-o');
+describe('aislamiento usa la TENSIÓN del PROPIO informe (placa congelada · trafo móvil)', () => {
+  // NETA 100.5: más de 5 kV → 5 GΩ, sin escalera por clase. Hasta 5 kV → 1 GΩ.
+  test('110 kV: 18 GΩ cumple; 4.9 GΩ → investigar', () => {
+    const inf = (gohm) => ({ aislamiento: [{ gohm }], identidad: { tensiones: '110 / 34.5 / 13.8 kV' } });
+    assert.equal(calificarPrueba('aislamiento', inf(18)).estado.clase, 'b-g');
+    assert.equal(calificarPrueba('aislamiento', inf(4.9)).estado.clase, 'b-o');
   });
-  test('config 63.5 kV (Delta): 18 GΩ < 25 → investigar (clase 69, no 115)', () => {
-    const inf = { aislamiento: [{ gohm: 18 }], identidad: { tensiones: '63.5 / 13.8 kV' } };
-    assert.equal(calificarPrueba('aislamiento', inf).estado.clase, 'b-o');
+  test('la misma lectura da igual a 63.5 que a 110 kV', () => {
+    const inf = (tensiones) => ({ aislamiento: [{ gohm: 6 }], identidad: { tensiones } });
+    assert.equal(calificarPrueba('aislamiento', inf('63.5 / 13.8 kV')).estado.clase, 'b-g');
+    assert.equal(calificarPrueba('aislamiento', inf('110 / 34.5 / 13.8 kV')).estado.clase, 'b-g');
   });
-  test('config 63.5 kV: 26 GΩ ≥ 25 → dentro de norma (pero a 110 kV sería investigar)', () => {
-    const inf63 = { aislamiento: [{ gohm: 26 }], identidad: { tensiones: '63.5 / 13.8 kV' } };
-    const inf110 = { aislamiento: [{ gohm: 26 }], identidad: { tensiones: '110 / 34.5 / 13.8 kV' } };
-    assert.equal(calificarPrueba('aislamiento', inf63).estado.clase, 'b-g');  // ≥25
-    assert.equal(calificarPrueba('aislamiento', inf110).estado.clase, 'b-o'); // <30
-  });
-  test('la identidad del informe MANDA sobre opts.minNeta (clase de la unidad)', () => {
-    // Informe 63.5 kV (25 GΩ) aunque la unidad esté en 110 kV (opts 30): usa 25.
-    const inf = { aislamiento: [{ gohm: 26 }], identidad: { tensiones: '63.5 / 13.8 kV' } };
-    assert.equal(calificarPrueba('aislamiento', inf, { minNeta: 30 }).estado.clase, 'b-g');
+  test('la identidad del informe MANDA sobre opts.minNeta (tensión de la unidad)', () => {
+    // Informe de 4.16 kV (1 GΩ) aunque la unidad esté en 110 kV (opts 5): usa 1.
+    const inf = { aislamiento: [{ gohm: 2 }], identidad: { tensiones: '4.16 / 0.48 kV' } };
+    assert.equal(calificarPrueba('aislamiento', inf, { minNeta: 5 }).estado.clase, 'b-g');
+    assert.equal(calificarPrueba('aislamiento', { aislamiento: [{ gohm: 2 }] }, { minNeta: 5 }).estado.clase, 'b-o');
   });
 });
 
@@ -344,8 +342,10 @@ describe('informesSeed · informe real 2025 (DRM + TTR + R)', () => {
     assert.equal(r2025.pdf.downloadURL, '');
     assert.equal(r2025.pdf.storagePath, '');
   });
-  test('DRM 56–66 ms → ámbar (66 > guía 65)', () => {
-    assert.equal(calificarPrueba('drm', r2025).estado.clase, 'b-a');
+  test('DRM 56–66 ms → solo comparar: ninguna norma fija tiempos', () => {
+    const r = calificarPrueba('drm', r2025);
+    assert.equal(r.estado.etiqueta, ESTADOS.COMPARATIVO.etiqueta);
+    assert.ok(r.estado.nivel < 0);
   });
   test('relación TTR 0.40% dentro de ±0.5% (= 80% del límite) → verde', () => {
     assert.equal(calificarPrueba('relacion', r2025).estado.clase, 'b-g');

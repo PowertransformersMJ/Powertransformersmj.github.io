@@ -14,15 +14,21 @@
 
 import {
   ESTADOS,
+  UMBRALES,
   calificarDrm,
+  drmFueraDeReferencia,
   estadoGlobal
 } from '../../domain/pruebas_electricas_semaforo.js';
-import { evaluarMultiNorma, metricaPrueba, corrienteExcitacionMax } from '../../domain/pruebas_electricas_multinorma.js';
+import {
+  evaluarMultiNorma, metricaPrueba, contextoPrueba, segmentarPorCuerpo, leidoSinConfirmar
+} from '../../domain/pruebas_electricas_multinorma.js';
 import { minNetaGohm, kvAT } from '../../domain/pruebas_electricas_schema.js';
+import { ordenarInformes, informeVigente } from '../../domain/pruebas_electricas_bloques.js';
+import { esc, insigniaCuerpo } from './normas-html.js';
 
-// Mínimo NETA de aislamiento por CLASE para un informe: prioriza la placa
-// CONGELADA del propio informe (config móvil — cada despliegue su tensión), y
-// cae a `opts.minNeta` (kv de la unidad) si el informe no trae identidad.
+// Mínimo NETA de aislamiento de un informe: prioriza la placa CONGELADA del propio
+// informe (config móvil — cada despliegue su tensión), y cae a `opts.minNeta` (kv
+// de la unidad) si el informe no trae identidad.
 function minNetaDe(inf, opts) {
   if (inf && inf.identidad && inf.identidad.tensiones) {
     const m = minNetaGohm(kvAT(inf.identidad.tensiones));
@@ -31,88 +37,127 @@ function minNetaDe(inf, opts) {
   return (opts && typeof opts.minNeta === 'number') ? opts.minNeta : null;
 }
 
-/* ─── Definición de filas de la matriz (orden del tablero) ────── */
-// `criterio` es el texto de la columna "Criterio" (igual al tablero).
+/* ─── Definición de filas de la matriz (orden del tablero) ──────
+ * El criterio de cada fila NO se escribe aquí: sale del catálogo multi-norma. */
 const FILAS = [
-  { key: 'tand',        label: 'Tangente δ (devanados)',         criterio: '≤1% (CL)' },
-  { key: 'bushing',     label: 'Factor de potencia de bujes (C1)', criterio: 'tan δ ≤1%' },
-  { key: 'excitacion',  label: 'Corriente de excitación',        criterio: 'Δfases <10%' },
-  { key: 'relacion',    label: 'Relación de transformación',     criterio: '±0.5%' },
-  { key: 'resistencia', label: 'Resistencia de devanados',       criterio: 'Δfases ≤2%' },
-  { key: 'aislamiento', label: 'Resistencia de aislamiento (CC)', criterio: '≥1 GΩ' },
-  { key: 'collar',      label: 'Collar caliente / bujes',         criterio: '<100 mW' },
-  { key: 'drm',         label: 'DRM · conmutador (OLTC)',         criterio: '40–70 ms' }
+  { key: 'tand',        label: 'Tangente δ (devanados)' },
+  { key: 'bushing',     label: 'Factor de potencia de bujes (C1)' },
+  { key: 'excitacion',  label: 'Corriente de excitación' },
+  { key: 'relacion',    label: 'Relación de transformación' },
+  { key: 'resistencia', label: 'Resistencia de devanados' },
+  { key: 'aislamiento', label: 'Resistencia de aislamiento (CC)' },
+  { key: 'nucleo',      label: 'Aislamiento del núcleo', soloConDato: true },
+  { key: 'reactancia',  label: 'Reactancia de dispersión', soloConDato: true },
+  { key: 'collar',      label: 'Collar caliente / bujes' },
+  { key: 'drm',         label: 'DRM · conmutador (OLTC)' }
 ];
 
 /* ─── Calificación de un informe por tipo de prueba ───────────── */
-// Devuelve { estado, texto }. El veredicto es el CONSOLIDADO multi-norma (el más
-// conservador entre todas las normas aplicables) sobre la métrica peor-caso —
-// NUNCA la calificación textual del laboratorio/IA (L-36 / ADR-012). El detalle
-// por norma se obtiene aparte con `evaluarMultiNorma` (panel del bloque).
-// `opts.minNeta` (GΩ): mínimo de aislamiento por clase de tensión (óptica "por clase").
-function textoMetrica(key, m, estado) {
+// Devuelve { estado, texto, cuerpos }. `estado` es el CONSOLIDADO (el más estricto
+// de los criterios NETA e IEEE) sobre la métrica peor-caso — NUNCA la calificación
+// textual del laboratorio/IA (L-36 / ADR-012). `cuerpos` es lo mismo separado por
+// norma (`segmentarPorCuerpo`).
+// Hasta 3 decimales: 0.504 no puede salir como «0.50» al lado de un «investigar».
+const cifra = (v) => String(+v.toFixed(3));
+export const UNIDAD_LEIDO = { tand: '%', excitacion: '%', relacion: '%', resistencia: '%', aislamiento: ' GΩ', collar: ' mW' };
+function textoBuje(m, ctx) {
+  const partes = [];
+  if (ctx.fpRatioPlacaMax != null) partes.push(`FP ${ctx.fpRatioPlacaMax.toFixed(2)}× la placa`);
+  else partes.push(m == null ? 'sin FP' : `${cifra(m)}% · sin FP de placa`);
+  if (ctx.sinFpPlaca) partes.push(`${ctx.sinFpPlaca} sin FP de placa`);
+  if (ctx.dc1MaxPct == null) partes.push('sin C1 de placa');
+  else if (ctx.dc1MaxPct > UMBRALES.bushing.dc1Pct) partes.push(`ΔC1 ${ctx.dc1MaxPct.toFixed(1)}%`);
+  if (ctx.sinC1Placa) partes.push(`${ctx.sinC1Placa} sin C1 de placa`);
+  return partes.join(' · ');
+}
+// La relación puede cumplir contra la calculada y no entre fases: se dice cuál falló.
+function textoRelacion(m, ctx) {
+  if (m > UMBRALES.relacion.limite && !ctx.sinCalculada) return `${cifra(m)}%`;
+  return `${cifra(Math.max(ctx.entreFasesPct ?? 0, ctx.externasPct ?? 0))}% entre fases`;
+}
+// Más de 3 % contra la placa o entre fases, o un cambio frente al ensayo anterior (IEEE, p. 44).
+function textoReactancia(m, ctx) {
+  const { limite, sinCambio } = UMBRALES.reactancia;
+  const cambio = ctx.cambioPct > sinCambio ? `cambió ${ctx.cambio > 0 ? '+' : ''}${cifra(ctx.cambio)}% desde el ensayo anterior` : null;
+  return [m != null && (m > limite || !cambio) ? `${cifra(m)}%` : null, cambio].filter(Boolean).join(' · ');
+}
+function textoMetrica(key, m, estado, ctx) {
   if (estado === ESTADOS.VERDE) return 'OK';
-  if (key === 'aislamiento') return `${m.toFixed(2)}GΩ`;
-  if (key === 'collar') return `${m.toFixed(0)}mW`;
-  return `${m.toFixed(2)}%`;
+  if (key === 'bushing') return textoBuje(m, ctx);
+  if (key === 'relacion') return textoRelacion(m, ctx);
+  if (key === 'nucleo') return `${cifra(m)} MΩ`;
+  if (key === 'aislamiento') return [m != null ? `${cifra(m)}GΩ` : null, ctx.ipMin != null ? `IP ${ctx.ipMin}` : null].filter(Boolean).join(' · ');
+  if (key === 'collar') return `${cifra(m)}mW`;
+  if (key === 'reactancia') return textoReactancia(m, ctx);
+  return `${cifra(m)}%${key === 'excitacion' && ctx.forma && ctx.forma !== 'HLH' ? ' · patrón atípico' : ''}`;
 }
 
 function calificarPrueba(key, inf, opts = {}) {
-  if (!inf) return { estado: ESTADOS.NEUTRAL, texto: 'n/d' };
-  // DRM conserva su lógica de ventana de tiempos (no es un umbral multi-norma simple).
+  if (!inf) return { estado: ESTADOS.NEUTRAL, texto: 'n/d', cuerpos: segmentarPorCuerpo(evaluarMultiNorma(key, null)) };
+  const base = { minClase: minNetaDe(inf, opts), anoUnidad: opts.anoUnidad ?? null, ...(opts.kvs ? { kvs: opts.kvs } : {}) };
+  const ctx = contextoPrueba(key, inf, base);
+  const m = metricaPrueba(key, inf, base);
+  const mn = evaluarMultiNorma(key, m, ctx);
+  const cuerpos = segmentarPorCuerpo(mn);
+  // DRM: ni NETA ni IEEE fijan tiempos. Se muestra lo medido contra la referencia
+  // del fabricante, sin veredicto de norma.
   if (key === 'drm') {
     const d = inf.drm || {};
-    if (d.tiempo_min_ms == null && d.tiempo_max_ms == null) return { estado: ESTADOS.NEUTRAL, texto: 'n/d' };
+    if (d.tiempo_min_ms == null && d.tiempo_max_ms == null) return { estado: ESTADOS.NEUTRAL, texto: 'n/d', cuerpos };
     const e = calificarDrm(d.tiempo_min_ms, d.tiempo_max_ms);
     const lo = d.tiempo_min_ms, hi = d.tiempo_max_ms;
-    const texto = (lo != null && hi != null && lo !== hi)
+    const ms = (lo != null && hi != null && lo !== hi)
       ? `${lo.toFixed(0)}–${hi.toFixed(0)}ms`
       : `${(hi ?? lo).toFixed(0)}ms`;
-    return { estado: e, texto };
+    const { min, max } = UMBRALES.drm;
+    return { estado: e, texto: drmFueraDeReferencia(lo, hi) ? `${ms} · fuera de la referencia ${min}–${max} ms (por confirmar)` : ms, cuerpos };
   }
-  // Resistencia con lectura marcada `verificar` por el informe/IA: dato a
-  // confirmar → ámbar (señal de calidad de dato), se preserva sobre el valor.
-  if (key === 'resistencia' && Array.isArray(inf.resistencia) && inf.resistencia.some((r) => r && r.verificar)) {
-    return { estado: ESTADOS.AMBAR, texto: 'verificar' };
-  }
-  const m = metricaPrueba(key, inf);
-  if (m == null) return { estado: ESTADOS.NEUTRAL, texto: 'n/d' };
-  // Aislamiento: clase de tensión del PROPIO informe (placa congelada) → cada
-  // ensayo de un trafo móvil se evalúa contra SU clase (63.5 kV vs 110 kV).
-  // Excitación: la óptica IEEE necesita la corriente (mA) para elegir el margen
-  // (Δ<10% si I<50 mA · Δ<5% si I≥50 mA). Sin corriente cae al 10% (sin regresión).
-  const ctx = { minClase: minNetaDe(inf, opts) };
-  if (key === 'excitacion') ctx.corrienteMA = corrienteExcitacionMax(inf);
-  // TODO-15a: la óptica ΔC1 del buje lee la capacitancia vs placa del canónico.
-  if (key === 'bushing') ctx.dc1MaxPct = inf.bushing && inf.bushing.dc1_max_pct;
-  const mn = evaluarMultiNorma(key, m, ctx);
   const estado = (mn && mn.consolidado) ? mn.consolidado : ESTADOS.NEUTRAL;
-  return { estado, texto: textoMetrica(key, m, estado) };
+  // Lectura marcada `verificar` por el informe/IA (posible error de digitación): nunca
+  // un verde, pero la duda tampoco tapa un desbalance que ya hay que investigar.
+  if (key === 'resistencia' && Array.isArray(inf.resistencia) && inf.resistencia.some((r) => r && r.verificar)) {
+    return estado.nivel > ESTADOS.AMBAR.nivel
+      ? { estado, texto: `${textoMetrica(key, m, estado, ctx)} · dato por verificar`, cuerpos }
+      : { estado: ESTADOS.AMBAR, texto: 'verificar', cuerpos };
+  }
+  // Lo que leyó el lector local sin IA no aprueba una prueba hasta que alguien lo confirme.
+  const leido = leidoSinConfirmar(inf, key);
+  if (leido != null && estado.nivel < ESTADOS.AMBAR.nivel) return { estado: ESTADOS.AMBAR, texto: `se leyó ${cifra(leido)}${UNIDAD_LEIDO[key]} sin IA, confírmalo en «Editar datos»`, cuerpos };
+  if (estado === ESTADOS.NEUTRAL) return { estado, texto: 'n/d', cuerpos };
+  // Sin el detalle (tomas, bujes, núcleo) el resumen solo no aprueba una prueba.
+  if (inf.sin_detalle && estado.nivel < ESTADOS.AMBAR.nivel) return { estado: ESTADOS.AMBAR, texto: 'falta leer el detalle del informe', cuerpos };
+  return { estado, texto: textoMetrica(key, m, estado, ctx), cuerpos };
+}
+
+// Criterio de una fila en una línea por norma (el principal de cada una).
+function criterioFila(key, minNeta, kvs) {
+  return segmentarPorCuerpo(evaluarMultiNorma(key, null, { minClase: minNeta, kvAT: (kvs || [])[0] ?? null }))
+    .map((c) => `<div class="mn-linea">${insigniaCuerpo(c.id)} ${esc(c.opticas[0].umbral)}</div>`).join('');
 }
 
 function cellHtml(estado, texto) {
-  return `<span class="cellbox ${estado.clase}"><span class="dot ${estado.dot}"></span>${texto}</span>`;
+  return `<span class="cellbox ${estado.clase}"><span class="dot ${estado.dot}"></span>${esc(texto)}</span>`;
 }
 
 /**
  * Renderiza la matriz de calificación a partir de los informes.
  * @param {HTMLElement} cont contenedor (.matrix)
- * @param {Array} informes informes ordenados por año asc
+ * @param {Array} informes informes de la unidad (se ordenan por fecha)
  */
 export function renderMatriz(cont, informes, opts = {}) {
   if (!cont) return;
-  const docs = (informes || []).slice().sort((a, b) => (a.ano || 0) - (b.ano || 0));
+  const docs = ordenarInformes(informes);
   const anos = docs.map((d) => d.ano);
   const head = `<tr><th>Tipo de prueba</th>${anos.map((a) => `<th>${a}</th>`).join('')}<th>Criterio</th></tr>`;
   const minNeta = (opts && typeof opts.minNeta === 'number') ? opts.minNeta : null;
-  const body = FILAS.map((fila) => {
+  // Núcleo y reactancia se hacen poco: su fila sale solo si algún informe las trae.
+  const filas = FILAS.filter((f) => !f.soloConDato || docs.some((inf) => calificarPrueba(f.key, inf, opts).estado.nivel >= 0));
+  const body = filas.map((fila) => {
     const celdas = docs.map((inf) => {
       const { estado, texto } = calificarPrueba(fila.key, inf, opts);
       return `<td>${cellHtml(estado, texto)}</td>`;
     }).join('');
-    // Criterio de aislamiento dinámico: mínimo NETA por clase de tensión.
-    const crit = (fila.key === 'aislamiento' && minNeta != null) ? `≥ ${minNeta} GΩ` : fila.criterio;
-    return `<tr><td class="cfg">${fila.label}</td>${celdas}<td class="muted small">${crit}</td></tr>`;
+    return `<tr><td class="cfg">${fila.label}</td>${celdas}<td class="muted small mn-crit">${criterioFila(fila.key, minNeta, opts && opts.kvs)}</td></tr>`;
   }).join('');
   cont.innerHTML = `<table><thead>${head}</thead><tbody>${body}</tbody></table>`;
 }
@@ -131,32 +176,31 @@ export function estadoInforme(inf, opts = {}) {
 }
 
 /**
- * Estado global del informe más reciente (para el chip "vigente").
+ * Estado global del informe vigente (para el chip): el último, por fecha, con alguna
+ * prueba calificable. Es el mismo que muestra la tabla de calificación.
  * @param {Array} informes
- * @param {object} [opts] {minNeta} mínimo NETA de aislamiento por clase
+ * @param {object} [opts] {minNeta} mínimo NETA de aislamiento de la unidad
  * @returns {object} estado del dominio (peor prueba del último informe)
  */
 export function estadoVigente(informes, opts = {}) {
-  const docs = (informes || []).slice().sort((a, b) => (a.ano || 0) - (b.ano || 0));
-  return estadoInforme(docs[docs.length - 1], opts);
+  return estadoInforme(informeVigente(informes), opts);
 }
 
 /**
  * Cronología de informes para la franja-timeline de la pestaña Tendencia.
  * Cada nodo lleva su estado global (peor prueba) y un marcador de vigente.
- * Función pura (sin DOM): ordena por año ascendente.
+ * Función pura (sin DOM): ordena por fecha ascendente.
  * @param {Array} informes
  * @returns {Array<{ano:(number|null), fecha:(string|null), estado:object, vigente:boolean}>}
  */
 export function lineaTiempoInformes(informes, opts = {}) {
-  const docs = (informes || []).filter(Boolean)
-    .slice().sort((a, b) => (a.ano || 0) - (b.ano || 0));
-  const ultimo = docs.length - 1;
-  return docs.map((inf, i) => ({
+  const docs = ordenarInformes(informes);
+  const vigente = informeVigente(docs);
+  return docs.map((inf) => ({
     ano: (inf.ano != null) ? inf.ano : null,
     fecha: inf.fecha ? String(inf.fecha) : null,
     estado: estadoInforme(inf, opts),
-    vigente: i === ultimo
+    vigente: inf === vigente
   }));
 }
 

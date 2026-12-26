@@ -7,8 +7,8 @@
 //   · un año concreto   → TABLA COMPLETA con TODOS los valores (todas las
 //     posiciones de TAP / mediciones), discriminada por NIVEL DE TENSIÓN /
 //     devanado / configuración.
-// Cada grupo cierra con "Diagnóstico conforme a norma" (sellos NETA/IEEE +
-// criterio/umbral + veredicto por norma + consolidado) y "Análisis y
+// Cada grupo cierra con "Diagnóstico conforme a norma" (NETA e IEEE por separado:
+// criterio, cláusula y veredicto de cada una + el resultado más estricto) y "Análisis y
 // recomendación según resultados" (peor caso + tendencia + acción CBM).
 //
 // El VEREDICTO sale del VALOR vs NORMA, nunca del texto del laboratorio (L-36).
@@ -18,17 +18,23 @@
 // el scorecard ni los paneles tan δ / excitación. Helpers puros → node --test.
 // ══════════════════════════════════════════════════════════════
 
-import { familiaMA, derivarTablaTAP, quitarColumnasVeredicto } from '../../domain/pruebas_electricas_bloques.js';
-import { evaluarMultiNorma } from '../../domain/pruebas_electricas_multinorma.js';
+import {
+  familiaMA, derivarTablaTAP, quitarColumnasVeredicto, etiquetaFecha, ordenInforme
+} from '../../domain/pruebas_electricas_bloques.js';
+import { seriesDeHoy } from '../../domain/pruebas_electricas_rotulos.js';
+import { medirBloque, medirBloques, seriesFp, esA20, soloAislamiento, soloCollar, conAno, tandSinOtroEnsayo } from '../../domain/pruebas_electricas_medicion.js';
+import { ESTADOS, UMBRALES } from '../../domain/pruebas_electricas_semaforo.js';
+import { evaluarMultiNorma, segmentarPorCuerpo } from '../../domain/pruebas_electricas_multinorma.js';
 import { accionPrueba } from '../../domain/pruebas_electricas_recomendaciones.js';
+import { esc, insigniaCuerpo, citaHtml, sinVeredicto } from './normas-html.js';
 import { nivelDe, perdidasDe } from './excitacion-panel.js';
 
 const num = (v) => (typeof v === 'number' && isFinite(v)) ? v
   : (v != null && v !== '' && isFinite(Number(v)) ? Number(v) : null);
 const round = (v, d = 2) => (v == null ? null : Math.round(v * 10 ** d) / 10 ** d);
-const fmt = (v) => (v == null ? '—' : round(v, 2));
+// Tres decimales por debajo de 1: un 0.504 no puede leerse «0.5» junto a «Investigar».
+const fmt = (v) => (v == null ? '—' : round(v, Math.abs(v) < 1 ? 3 : 2));
 const avg = (a) => { const x = a.filter((v) => v != null); return x.length ? x.reduce((p, c) => p + c, 0) / x.length : null; };
-const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
 const ORDEN = ['tand', 'bushing', 'excitacion', 'relacion', 'resistencia', 'aislamiento', 'collar'];
 
@@ -42,57 +48,67 @@ const NOMBRE = {
   collar: 'Collar caliente / pérdidas en bujes'
 };
 
-const NORMA = {
-  excitacion: { franja: '<b>NETA</b> §7.2.2.D.6 · patrón 2+1 &nbsp;·&nbsp; <b>IEEE</b> Std 62 / C57.152 · Δ ext ≤ 5–10%', chips: ['NETA', 'IEEE'] },
-  relacion: { franja: '<b>NETA</b> §7.2.2.D.3 &nbsp;·&nbsp; <b>IEEE</b> C57.152 §7.2.10 · ±0.5% vs placa', chips: ['NETA', 'IEEE'] },
-  resistencia: { franja: '<b>NETA</b> ATS §7.2.2.D.8 · Δ entre fases ≤ 2%', chips: ['NETA'] },
-  aislamiento: { franja: '<b>NETA</b> Tabla 100.5 · ≥ mínimo por CLASE de tensión (⚠️ verificar) · piso 5 GΩ', chips: ['NETA'] },
-  bushing: { franja: '<b>NETA</b> §7.2.2.D.5 &nbsp;·&nbsp; <b>IEEE</b> C57.19.100 · tan δ ≤ 1%', chips: ['NETA', 'IEEE'] },
-  tand: { franja: '<b>NETA</b> 100.3 · ≤1% (aceite mineral) &nbsp;·&nbsp; <b>IEEE</b> C57.12.90 · ≤0.5% nuevo', chips: ['NETA', 'IEEE'] },
-  collar: { franja: '<b>Doble</b> TDRB · &lt; 100 mW (práctica, set 10 kV)', chips: ['DOBLE'] }
-};
+// Franja de la tarjeta: el criterio que DECIDIÓ en cada norma (el principal, si no hay
+// veredicto), con su cita y el límite de ESE informe. Sale del catálogo multi-norma
+// (99 §285): aquí no se escribe ningún umbral.
+const queDecide = (c) => (c.estado.nivel >= 0 && c.opticas.find((o) => o.estado === c.estado)) || c.opticas[0];
+const franjaHtml = (ev) => segmentarPorCuerpo(ev).map((c) => [c, queDecide(c)])
+  .map(([c, o]) => `${insigniaCuerpo(c.id)} ${esc(o.umbral)} ${citaHtml(o)}`)
+  .join(' &nbsp;·&nbsp; ');
 
-// kind: 'desb' (desbalance entre fases) | 'max' (valor ≤ umbral) | 'min' (valor ≥ umbral)
+// Cómo se mide el peor caso de cada familia: 'desb' (desbalance entre fases) |
+// 'max' (peor = el mayor) | 'min' (peor = el menor). El veredicto lo da el motor.
 const CRIT = {
-  excitacion: { kind: 'desb', limite: 10 },
-  relacion: { kind: 'desb', limite: 0.5 },
-  resistencia: { kind: 'desb', limite: 2 },
-  aislamiento: { kind: 'min', min: 5, unidad: 'GΩ' },
-  bushing: { kind: 'max', guia: 0.5, limite: 1, unidad: '%' },
-  tand: { kind: 'max', guia: 0.5, limite: 1, unidad: '%' },
-  collar: { kind: 'max', guia: 100, limite: 100, unidad: 'mW' }
+  excitacion: { kind: 'desb' },
+  relacion: { kind: 'desb' },
+  resistencia: { kind: 'desb' },
+  aislamiento: { kind: 'min', unidad: 'GΩ' },
+  bushing: { kind: 'max', unidad: '%' },
+  tand: { kind: 'max', unidad: '%' },
+  collar: { kind: 'max', unidad: 'mW' }
 };
 
-const RANK = { na: -1, ok: 0, warn: 1, bad: 2 };
+// Estado de una fila a partir del consolidado del motor (una sola regla para tabla,
+// mosaicos y diagnóstico).
+const RANK = { na: -1, ok: 0, warn: 1, inv: 2, bad: 3 };
 const peorEstado = (a, b) => (RANK[b] > RANK[a] ? b : a);
-const EST_TXT = { ok: 'Cumple', warn: 'Vigilar', bad: 'No cumple', na: 's/d' };
-
-const estadoDesb = (d, lim) => (d == null ? 'na' : Math.abs(d) <= lim ? 'ok' : Math.abs(d) <= lim * 2 ? 'warn' : 'bad');
-const estadoMax = (v, guia, lim) => (v == null ? 'na' : v <= guia ? 'ok' : v <= lim ? 'warn' : 'bad');
-const estadoMin = (v, mn) => (v == null ? 'na' : v >= mn ? 'ok' : v >= mn * 0.5 ? 'warn' : 'bad');
+const EST_TXT = { ok: 'Cumple', warn: 'Vigilar', inv: 'Investigar', bad: 'No cumple', na: 's/d' };
+const estadoDe = (e) => (!e || e.nivel < 0 ? 'na' : ['ok', 'warn', 'inv', 'bad'][Math.min(e.nivel, 3)]);
+const colorDe = (e) => ({ ok: 'ok', warn: 'warn', inv: 'warn', bad: 'bad' })[e] || '';
+const claseCon = (prefijo, e) => (colorDe(e) ? prefijo + colorDe(e) : '');
 
 // Color de celda en las tablas de DETALLE: cataloga en ROJO el VALOR de tan δ que,
-// según la norma, NO cumple (d-bad, > límite IEEE 1% — rojo negrita) o que recomienda
-// INVESTIGAR (d-inv, > guía NETA 0.5% — rojo). Pedido del director. Acotado a 'tand'
-// (módulo FP) y SOLO a la columna del propio tan δ (no Cap/Tensión/Desv). Devuelve el
-// atributo `class` listo para interpolar (o '' si el valor está dentro de norma).
-function claseCeldaTand(familia, header, v) {
+// según la norma, NO cumple (d-bad, > 1.0 % — rojo negrita) o que pide INVESTIGAR
+// (d-inv, > 0.5 % — rojo). Pedido del director. Acotado a 'tand' (módulo FP) y SOLO a
+// la columna del propio tan δ (no Cap/Tensión/Desv). Devuelve el atributo `class`
+// listo para interpolar (o '' si el valor está dentro de norma).
+function claseCeldaTand(familia, header, v, bloque) {
   if (familia !== 'tand' || typeof v !== 'number') return '';
-  if (!/^(tan\s*δ|valor)/i.test(String(header))) return '';
-  const crit = CRIT[familia];
-  if (crit.limite != null && v > crit.limite) return ' class="d-bad" title="No cumple — supera el límite IEEE 62/C57.152 (≤1%)"';
-  if (crit.guia != null && v > crit.guia) return ' class="d-inv" title="Investigar — supera la guía NETA 100.3 (≤0.5%)"';
-  return '';
+  // Se pinta lo que se califica: ni la capacitancia, ni el valor sin corregir cuando el
+  // informe trae el corregido a 20 °C (en otra serie o en una columna aparte).
+  const h = String(header), fp = seriesFp(bloque.soloHoy || bloque);
+  const comoMedidas = fp.filter((s) => !s.puntos.some((p) => p && p.a20));
+  const deHoy = seriesDeHoy(bloque, comoMedidas);
+  const califica = (fp.length && esA20(h))
+    || (/^valor/i.test(h) ? comoMedidas.length === (bloque.series || []).length : deHoy.some((s) => s.nombre === h));
+  if (!califica) return '';
+  const kvAT = ((bloque.informe && bloque.informe.kvs) || [])[0];
+  const e = evaluarMultiNorma('tand', v, { kvAT }).consolidado;
+  if (e === ESTADOS.ROJO) return ' class="d-bad" title="No cumple — supera el límite de servicio de 1.0% (IEEE C57.152, Tabla 18)"';
+  if (e.nivel <= 0) return '';
+  return v > UMBRALES.tand.guia
+    ? ' class="d-inv" title="Investigar — supera 0.5% (NETA Tabla 100.3 · IEEE C57.152 Tabla 18)"'
+    : ' class="d-inv" title="Investigar — supera 0.4%, lo normal desde 230 kV (IEEE C57.152, Tabla 18)"';
 }
 
 // Etiqueta de discriminación (nivel de tensión / devanado / configuración) a
 // partir del título del bloque. Cae al título limpio si no reconoce el patrón.
-export function grupoDe(familia, titulo, config) {
+export function grupoDe(familia, titulo, config, kvs) {
   const t = String(titulo || '');
   if (familia === 'excitacion') {
     // Nivel REAL del devanado (AT 66/110 · MT 34.5 · BT 13.8) — NO la tensión de
-    // ensayo del título. Reusa `nivelDe` de producción (config = estrella/delta).
-    return nivelDe(t, config).label;
+    // ensayo del título. Reusa `nivelDe` de producción (placa del informe).
+    return nivelDe(t, config, kvs).label;
   }
   if (familia === 'relacion') {
     const m = t.match(/\b(AT|MT|BT)\s*\/\s*(AT|MT|BT)\b/);
@@ -121,8 +137,8 @@ function analizarBloque(bloque) {
     const colVals = (i) => tabla.filas.map((f) => num(f[1 + i])).filter((v) => v != null);
     const faseAvg = faseNames.map((_, i) => round(avg(colVals(i))));
     // Valores REALES (mín/máx medidos por fase) — no promedios.
-    const faseMin = faseNames.map((_, i) => { const v = colVals(i); return v.length ? round(Math.min(...v)) : null; });
-    const faseMax = faseNames.map((_, i) => { const v = colVals(i); return v.length ? round(Math.max(...v)) : null; });
+    const faseMin = faseNames.map((_, i) => { const v = colVals(i); return v.length ? Math.min(...v) : null; });
+    const faseMax = faseNames.map((_, i) => { const v = colVals(i); return v.length ? Math.max(...v) : null; });
     const di = tabla.columnas.indexOf('Desv. %');
     let desvMax = null;
     if (di >= 0) for (const f of tabla.filas) {
@@ -139,117 +155,83 @@ function analizarBloque(bloque) {
 /* ─── Render helpers (reusan clases pe-fus-* / pe-tabla) ───────── */
 const badgeEstado = (e) => {
   const b = document.createElement('span');
-  b.className = 'pe-tabla-badge is-' + (e === 'na' ? 'warn' : e);
+  b.className = 'pe-tabla-badge is-' + (colorDe(e) || 'warn');
   b.textContent = EST_TXT[e] || e;
   return b;
 };
 // Chip de veredicto POR NORMA según el nivel del semáforo (ESTADOS):
 //   0 VERDE → ✓ cumple (is-ok) · 1-2 ÁMBAR/NARANJA → ⚠ investigar/vigilar (is-warn,
 //   NO "no cumple") · ≥3 ROJO → ✕ fuera de norma (is-bad) · <0 informativa (is-na).
-const chipNorma = (acron, nivel) => {
+const chipNorma = (acron, nivel, que = '') => {
   const c = document.createElement('span');
   const cls = nivel === 0 ? 'is-ok' : nivel >= 3 ? 'is-bad' : nivel < 0 ? 'is-na' : 'is-warn';
   const sym = nivel === 0 ? '✓' : nivel >= 3 ? '✕' : nivel < 0 ? '·' : '⚠';
-  const txt = nivel === 0 ? 'cumple' : nivel >= 3 ? 'no cumple (fuera de norma)' : nivel < 0 ? 'sin dato / cualitativa' : 'investigar / vigilar';
+  const txt = nivel === 0 ? 'cumple' : nivel >= 3 ? 'no cumple (fuera de norma)' : nivel < 0 ? 'solo compara o falta el dato' : nivel === 1 ? 'vigilar' : 'investigar';
   c.className = 'pe-fus-chip ' + cls;
   c.textContent = sym + ' ' + acron;
-  c.title = acron + ' — ' + txt;
+  c.title = acron + ' — ' + txt + que;
   return c;
 };
-const nivelDeEstadoStr = (e) => (e === 'ok' ? 0 : e === 'bad' ? 3 : e === 'na' ? -1 : 2);
-// Veredicto por norma del MISMO motor multi-norma que el diagnóstico de abajo
-// (L-36/L-37: cada prueba se evalúa contra CADA norma; NUNCA un estado único para
-// todas). Antes los chips usaban el consolidado para ambas → marcaban ✕ IEEE en un
-// tan δ de 0.51% que SÍ cumple IEEE (≤1%). Si una óptica es informativa (sin
-// veredicto numérico), cae al estado consolidado de la fila.
-// Corriente de excitación de referencia (máx mA entre fases) de una o varias
-// filas → la óptica IEEE elige el margen (Δ<10% si I<50 · Δ<5% si I≥50). Sin
-// mA → null (calificador cae al 10%, sin regresión). `faseMax` sólo existe en
-// filas modo 'fases' (excitación se mide por fase).
-const corrienteExcMax = (...filas) => {
-  const vals = filas.flatMap((f) => (f && Array.isArray(f.faseMax)) ? f.faseMax : [])
-    .filter((v) => typeof v === 'number' && Number.isFinite(v));
-  return vals.length ? Math.max(...vals) : null;
-};
-const ctxExcitacion = (familia, ...filas) =>
-  familia === 'excitacion' ? { corrienteMA: corrienteExcMax(...filas) } : undefined;
-
-const chipsCriterio = (familia, fila) => {
+// Un chip por NORMA con SU veredicto (el peor de sus criterios), nunca el consolidado
+// repetido (L-36/L-37): que NETA mande a investigar y IEEE acepte es información.
+const chipsCriterio = (fila) => {
   const w = document.createElement('div'); w.className = 'pe-fus-chips';
-  const ev = evaluarMultiNorma(familia, metricaFila(familia, fila), ctxExcitacion(familia, fila));
-  (NORMA[familia].chips || ['NETA']).forEach((acron) => {
-    const op = ev && ev.opticas && ev.opticas.find((o) => selloDe(o.norma).acron === acron && o.estado && o.estado.nivel >= 0);
-    w.appendChild(chipNorma(acron, op ? op.estado.nivel : nivelDeEstadoStr(fila.estado)));
+  segmentarPorCuerpo(fila.ev).forEach((c) => {
+    // Una norma puede aceptar solo una parte (IEEE, el índice de polarización y no los GΩ).
+    const parte = c.opticas.length > 1 && c.estado.nivel >= 0 && c.opticas.some((o) => o.estado.nivel < 0);
+    w.appendChild(chipNorma(c.id, c.estado.nivel, parte ? ` · con ${c.opticas.filter((o) => o.estado.nivel >= 0).map((o) => o.umbral).join(' · ')}` : ''));
   });
   return w;
 };
 const tile = (v, u, l, cls) =>
-  `<div class="pe-fus-tile ${cls || ''}"><div class="pe-fus-v">${v}<small>${u}</small></div><div class="pe-fus-l">${l}</div></div>`;
-
-// Desbalance entre fases en bloques tipo ÍTEM: se calcula POR DEVANADO (prefijo
-// antes de '-', ej. MT-A/MT-B/MT-C vs BT-A/BT-B/BT-C), nunca cruzando devanados.
-function desvItems(items) {
-  const groups = new Map();
-  items.forEach((i) => {
-    const k = String(i.label).split(/[-–—]/)[0].trim();
-    if (!groups.has(k)) groups.set(k, []);
-    if (i.value != null) groups.get(k).push(i.value);
-  });
-  let worst = null;
-  for (const arr of groups.values()) {
-    if (arr.length >= 2) {
-      const m = avg(arr);
-      const d = m ? Math.max(...arr.map((v) => Math.abs((v - m) / m * 100))) : null;
-      if (d != null && (worst == null || d > worst)) worst = d;
-    }
-  }
-  return worst;
-}
+  `<div class="pe-fus-tile ${cls || ''}"><div class="pe-fus-v">${v}<small>${esc(u)}</small></div><div class="pe-fus-l">${l}</div></div>`;
 
 /* ─── Diagnóstico conforme a norma (motor REAL `evaluarMultiNorma`) ───
  * No deja nada suelto: por cada grupo muestra la métrica peor-caso, el
  * veredicto de CADA norma (con su umbral), el consolidado conservador y
  * una conclusión accionable. Reusa el mismo motor que el scorecard (L-37). */
 const DESC_METRICA = {
-  excitacion: 'desbalance Δ ext entre fases laterales',
-  relacion: 'desviación máxima vs placa',
+  excitacion: 'diferencia entre las fases externas',
+  relacion: 'desviación máxima vs la relación calculada',
   resistencia: 'desbalance máximo entre fases',
   tand: 'tan δ máximo medido',
-  bushing: 'tan δ de buje máximo',
-  aislamiento: 'resistencia de aislamiento mínima',
+  bushing: 'FP de buje máximo',
+  aislamiento: 'la lectura más comprometida frente al mínimo de su devanado',
   collar: 'pérdida de collar máxima'
 };
-const unidadMetrica = (familia, filas) => {
+const unidadMetrica = (familia) => {
   if (CRIT[familia].kind === 'desb') return '%';
   if (familia === 'aislamiento') return 'GΩ';
   if (familia === 'collar') return 'mW';
-  return (filas[0] && filas[0].unidad) || '%';
+  return '%';
 };
-const metricaGrupo = (familia, filas) => {
-  const crit = CRIT[familia];
-  const todos = filas.flatMap((f) => f.valores).filter((v) => v != null);
-  if (crit.kind === 'desb') {
-    const d = filas.reduce((m, f) => (f.desvMax != null && (m == null || Math.abs(f.desvMax) > Math.abs(m)) ? f.desvMax : m), null);
-    return d == null ? null : Math.abs(d);
-  }
-  if (crit.kind === 'min') return todos.length ? Math.min(...todos) : null;
-  return todos.length ? Math.max(...todos) : null;
+// El buje se juzga contra SU placa: se dice qué tanto se aparta, no solo el FP.
+const detalleBuje = (ctx) => {
+  const n = (v, d) => +v.toFixed(d);
+  return [
+    ctx.fpRatioPlacaMax != null ? `FP ${n(ctx.fpRatioPlacaMax, 2)} veces la placa` : 'sin FP de placa en el informe',
+    ctx.sinFpPlaca ? `${ctx.sinFpPlaca} sin FP de placa` : null,
+    ctx.dc1MaxPct != null ? `C1 a ${n(ctx.dc1MaxPct, 2)}% de la placa` : 'sin capacitancia de placa en el informe',
+    ctx.sinC1Placa ? `${ctx.sinC1Placa} sin capacitancia de placa` : null
+  ].filter(Boolean).join(' · ');
 };
-const diagBadge = (e) => {
-  if (!e || e.nivel < 0) return `<span class="pe-vp-diag-badge">${e ? esc(e.etiqueta) : 'sin dato'}</span>`;
+const diagBadge = (e, sinDato = 'sin dato') => {
+  if (!e || e.nivel < 0) return `<span class="pe-vp-diag-badge">${esc(sinDato)}</span>`;
   const cls = e.nivel === 0 ? 'is-ok' : e.nivel >= 3 ? 'is-bad' : 'is-warn';
   return `<span class="pe-vp-diag-badge ${cls}">${esc(e.etiqueta)}</span>`;
 };
 const conclusionDiag = (cons) => {
   const n = cons ? cons.nivel : -1;
   if (n < 0) return 'Sin métrica evaluable para emitir veredicto normativo en este conjunto.';
-  if (n === 0) return 'Dentro de norma en todas las ópticas evaluables — sin acción requerida; mantener seguimiento de tendencia.';
+  if (n === 0) return 'Cumple los criterios de NETA y de IEEE que se pueden evaluar; seguir comparando con el ensayo anterior.';
   if (n === 1) return 'Vigilar: alguna norma pide verificación/tendencia. Comparar con ensayos previos y placa de fábrica antes de concluir.';
-  if (n === 2) return 'Investigar: el valor supera el criterio de al menos una norma — repetir/ampliar el ensayo y revisar la causa probable.';
+  if (n === 2) return 'Investigar: el valor no cumple el criterio de al menos una norma — repetir/ampliar el ensayo y revisar la causa probable.';
   return 'Fuera de norma: el peor caso excede el límite. Acción correctiva / análisis de causa raíz recomendado.';
 };
 // Métrica peor-caso de UNA fila (para tendencia y peor caso del grupo).
 export function metricaFila(familia, f) {
+  if (f.entreFases) return f.desvMax; // relación: reprobó la diferencia entre fases
+  if (f.metrica !== undefined) return f.metrica; // la que calificó el motor
   const crit = CRIT[familia];
   const vals = (f.valores || []).filter((v) => v != null);
   if (crit.kind === 'desb') return f.desvMax != null ? Math.abs(f.desvMax) : null;
@@ -259,7 +241,7 @@ export function metricaFila(familia, f) {
 // Tendencia año-a-año (primer vs último informe). Para 'min' (aislamiento) bajar = empeorar.
 export function tendenciaFilas(familia, filas) {
   const crit = CRIT[familia];
-  const ord = filas.slice().sort((a, b) => (a.ano || 0) - (b.ano || 0))
+  const ord = filas.slice().sort((a, b) => (a.orden ?? (a.ano || 0) * 10000) - (b.orden ?? (b.ano || 0) * 10000))
     .map((f) => metricaFila(familia, f)).filter((m) => m != null);
   if (ord.length < 2 || !ord[0]) return { tendencia: 'estable', delta: 0 };
   const first = ord[0], last = ord[ord.length - 1];
@@ -268,14 +250,16 @@ export function tendenciaFilas(familia, filas) {
   const tendencia = Math.abs(delta) < 5 ? 'estable' : (peor ? 'empeora' : 'mejora');
   return { tendencia, delta };
 }
-// Fila con el peor caso del grupo.
+// Fila con el peor caso del grupo: manda el veredicto; a igual veredicto, el valor.
 export function peorCasoFila(familia, filas) {
   const crit = CRIT[familia];
   let best = null, bestM = null;
   filas.forEach((f) => {
     const m = metricaFila(familia, f);
     if (m == null) return;
-    const worse = bestM == null || (crit.kind === 'min' ? m < bestM : m > bestM);
+    const nivel = (x) => (x && x.ev ? x.ev.consolidado.nivel : 0);
+    const masGrave = nivel(f) - nivel(best);
+    const worse = bestM == null || masGrave > 0 || (masGrave === 0 && (crit.kind === 'min' ? m < bestM : m > bestM));
     if (worse) { bestM = m; best = f; }
   });
   return { fila: best, metrica: bestM };
@@ -307,32 +291,35 @@ export function selloDe(norma) {
 }
 
 function bloqueDiagnostico(familia, filas) {
-  const metrica = metricaGrupo(familia, filas);
-  const ev = evaluarMultiNorma(familia, metrica, ctxExcitacion(familia, ...(filas || [])));
+  const pc = peorCasoFila(familia, filas);
+  const fila = pc.fila || filas[0];
+  const ev = fila && fila.ev;
   const wrap = document.createElement('div'); wrap.className = 'pe-vp-diag';
   let html = '<div class="pe-vp-diag-h">Diagnóstico conforme a norma</div>';
-  html += `<div class="pe-vp-diag-metric">Métrica peor caso: <b>${fmt(metrica)} ${esc(unidadMetrica(familia, filas))}</b> · ${esc(DESC_METRICA[familia] || 'métrica peor caso')}</div>`;
+  html += `<div class="pe-vp-diag-metric">Métrica peor caso: <b>${fmt(pc.metrica)} ${esc(unidadMetrica(familia))}</b> · ${esc(fila && fila.entreFases ? 'diferencia máxima entre fases' : DESC_METRICA[familia] || 'métrica peor caso')}${familia === 'bushing' && fila ? ` · ${esc(detalleBuje(fila.ctx))}` : ''}</div>`;
   if (ev) {
-    html += '<table class="pe-vp-diag-tbl"><thead><tr><th>Norma</th><th>Criterio / umbral</th><th>Veredicto</th></tr></thead><tbody>';
-    ev.opticas.forEach((o) => {
-      const s = selloDe(o.norma);
-      const sello = `<span style="display:inline-flex;align-items:center;gap:8px">${selloSVG(s.color, s.acron)}<b>${esc(o.norma)}</b></span>`;
-      html += `<tr><td>${sello}</td><td>${esc(o.umbral)}${o.nota ? ` <span class="pe-vp-diag-nota">(${esc(o.nota)})</span>` : ''}</td><td>${diagBadge(o.estado)}</td></tr>`;
+    html += '<table class="pe-vp-diag-tbl"><thead><tr><th>Criterio de cada norma</th><th>Veredicto</th></tr></thead><tbody>';
+    segmentarPorCuerpo(ev).forEach((c) => {
+      const s = selloDe(c.nombre);
+      html += `<tr class="pe-vp-diag-cuerpo"><td><span style="display:inline-flex;align-items:center;gap:8px">${selloSVG(s.color, s.acron)}<b>${esc(c.nombre)}</b> <span class="pe-vp-diag-nota">${esc(c.alcance)}</span></span></td><td>${diagBadge(c.estado, sinVeredicto(c))}</td></tr>`;
+      c.opticas.forEach((o) => {
+        html += `<tr><td class="pe-vp-diag-crit">${esc(o.umbral)} ${citaHtml(o)}${o.nota ? ` <span class="pe-vp-diag-nota">(${esc(o.nota)})</span>` : ''}</td><td>${diagBadge(o.estado, !o.evaluable ? 'solo compara' : fila.deOtro ? 'otro ensayo' : fila.sinCorregir ? 'sin corregir a 20 °C' : 'falta el dato')}</td></tr>`;
+      });
     });
     html += '</tbody></table>';
-    html += `<div class="pe-vp-diag-cons">Consolidado (criterio conservador): ${diagBadge(ev.consolidado)}${ev.divergen ? ' <span class="pe-vp-diag-nota">· las normas divergen (esa divergencia ES información)</span>' : ''}</div>`;
-    html += `<div class="pe-vp-diag-concl">${esc(conclusionDiag(ev.consolidado))}</div>`;
+    html += `<div class="pe-vp-diag-cons">Resultado (la más estricta): ${diagBadge(ev.consolidado)}${ev.divergen ? ' <span class="pe-vp-diag-nota">· una norma acepta el valor y la otra no</span>' : ''}</div>`;
+    html += `<div class="pe-vp-diag-concl">${esc(fila.deOtro ? 'Son de otro ensayo, no se califican: el informe ya trae la lectura de hoy de esas secciones.' : fila.sinCorregir ? `${fila.sinCorregir} lectura(s) sin corregir a 20 °C, no se califican: el informe ya trae esas secciones corregidas a otra tensión.` : conclusionDiag(ev.consolidado))}</div>`;
     // ── ANÁLISIS conforme a norma SEGÚN LOS RESULTADOS (capa de recomendación, ADR-012) ──
     const { tendencia, delta } = tendenciaFilas(familia, filas);
-    const pc = peorCasoFila(familia, filas);
-    const acc = accionPrueba(familia, { estado: ev.consolidado, divergen: ev.divergen, tendencia, delta });
-    const u = unidadMetrica(familia, filas);
-    const trendTxt = tendencia === 'estable' ? 'estable' : `${tendencia} (${delta > 0 ? '+' : ''}${delta}% del 1.º al último informe)`;
+    const acc = accionPrueba(familia, { estado: ev.consolidado, divergen: ev.divergen, tendencia, delta, sinCalculada: fila.ctx && fila.ctx.sinCalculada });
+    const u = unidadMetrica(familia);
+    const conMetrica = filas.filter((f) => metricaFila(familia, f) != null).length;
+    const trendTxt = conMetrica < 2 ? 'sin histórico' : tendencia === 'estable' ? 'estable' : `${tendencia} (${delta > 0 ? '+' : ''}${delta}% del 1.º al último informe)`;
     html += '<div class="pe-vp-diag-h" style="margin-top:12px">Análisis y recomendación (según resultados)</div>';
     html += `<div class="pe-vp-diag-metric">Resultados: <b>${filas.length}</b> informe(s) evaluado(s) · peor caso <b>${fmt(pc.metrica)} ${esc(u)}</b>${pc.fila ? ` en ${esc(pc.fila.label)}${pc.fila.config ? ' (' + esc(pc.fila.config) + ')' : ''}` : ''} · tendencia <b>${esc(trendTxt)}</b>.</div>`;
     html += `<div style="margin-top:6px"><span class="pe-vp-diag-badge ${ACC_CLS[acc.clase] || ''}">${esc(acc.etiqueta)}</span> <span style="font-size:12px;color:#0f172a">${esc(acc.texto)}</span></div>`;
     if (familia === 'excitacion') {
-      html += '<div class="pe-vp-diag-nota" style="margin-top:6px">Pérdidas (W): componente resistiva del ensayo (I_exc = magnetizante + pérdidas) — se evalúan por <b>COMPARACIÓN</b> (vs fábrica / ensayos previos / fases hermanas), sin umbral % duro propio (NETA/IEEE comparativo, L-53).</div>';
+      html += '<div class="pe-vp-diag-nota" style="margin-top:6px">Pérdidas (W): componente resistiva del ensayo (I_exc = magnetizante + pérdidas) — se evalúan por <b>COMPARACIÓN</b> (vs fábrica / ensayos previos / fases hermanas), ni NETA ni IEEE les ponen un límite.</div>';
     }
   } else {
     html += '<div class="pe-vp-diag-concl">Prueba comparativa — sin umbral pasa/no-pasa; se interpreta vs huella/baseline.</div>';
@@ -348,39 +335,53 @@ function bloqueDiagnostico(familia, filas) {
  *     (todas las posiciones de TAP / todas las mediciones del año).
  * ══════════════════════════════════════════════════════════════ */
 
-function gruposDe(familia, informes) {
+// Lo que se califica de un bloque, en la unidad de la norma. La tabla de detalle muestra
+// el bloque ORIGINAL, con su unidad y todas sus series.
+const enUnidadDeNorma = (familia, b) => (familia === 'aislamiento' ? soloAislamiento(b) : familia === 'collar' ? soloCollar(b) : b);
+const ordenDe = (inf) => ordenInforme(etiquetaFecha(inf.fecha, inf.ano), inf.ano);
+
+export function gruposDe(familia, informes) {
   const grupos = new Map();
   informes.forEach((inf) => {
+    // Lo que otro bloque del mismo informe aporta (el IP aparte, la placa del buje).
+    const { bushing, ip_min, medido } = medirBloques(conAno(inf.bloques, inf.ano));
+    const informe = { bushing, ip_min, a20: (medido.tand && medido.tand.a20) || [], ...(inf.kvs ? { kvs: inf.kvs } : {}), ...(inf.equipoNuevo ? { equipoNuevo: true } : {}), ...(inf.ano != null ? { ano: inf.ano } : {}) };
+    const soloHoy = familia === 'tand' ? tandSinOtroEnsayo(inf.bloques, inf.ano) : new Map();
     (inf.bloques || []).forEach((b) => {
       const fam = familiaMA(b);
       if (!fam || fam.key !== familia) return;
-      const a = analizarBloque(b);
+      const a = analizarBloque(enUnidadDeNorma(familia, b));
       if (!a) return;
-      const g = grupoDe(familia, b.titulo, inf.config);
+      const g = grupoDe(familia, b.titulo, inf.config, inf.kvs);
       if (!grupos.has(g)) grupos.set(g, []);
-      grupos.get(g).push({ inf, bloque: b, a });
+      grupos.get(g).push({ inf, bloque: { ...b, informe, ...(soloHoy.has(b) ? { soloHoy: { ...soloHoy.get(b), informe } } : {}) }, a });
     });
   });
   return grupos;
 }
 
-function filaDe(familia, inf, a, bloque) {
+export function filaDe(familia, inf, a, bloque) {
   const crit = CRIT[familia];
   let valores, desvMax = null, faseNames = null, faseAvg = null, faseMin = null, faseMax = null, colLabels = null, valoresRaw = null;
   if (a.mode === 'fases') {
     faseNames = a.faseNames; faseAvg = a.faseAvg; faseMin = a.faseMin; faseMax = a.faseMax;
     // KPI y diagnóstico se calculan sobre los EXTREMOS REALES medidos (no promedios).
     valores = (a.faseMin || []).concat(a.faseMax || []);
-    desvMax = a.desvMax;
   } else {
     colLabels = a.items.map((i) => i.label); valores = a.items.map((i) => i.value); valoresRaw = a.items;
-    if (crit.kind === 'desb') desvMax = desvItems(a.items);
   }
-  const vnum = valores.filter((v) => v != null);
-  let estado;
-  if (crit.kind === 'desb') estado = estadoDesb(desvMax, bloque.limite_desbalance != null ? bloque.limite_desbalance : crit.limite);
-  else if (crit.kind === 'min') estado = estadoMin(vnum.length ? Math.min(...vnum) : null, crit.min);
-  else estado = estadoMax(vnum.length ? Math.max(...vnum) : null, crit.guia, crit.limite);
+  // El ensayo anterior en su propio bloque se muestra, pero no se califica: la tarjeta tampoco lo cuenta.
+  const { valor: metrica, ctx, mn: ev } = medirBloque(bloque.soloHoy || bloque, { minClase: inf.minNeta ?? null });
+  // La desviación que se muestra es la que se calificó (con su signo, si la tabla lo trae).
+  if (crit.kind === 'desb') desvMax = a.desvMax != null && metrica != null && Math.abs(Math.abs(a.desvMax) - metrica) < 0.01 ? a.desvMax : metrica;
+  // Relación: puede cumplir contra la calculada y no entre fases. El número que se señala
+  // es el que reprobó.
+  let entreFases = familia === 'relacion' && !!ctx.sinCalculada;
+  if (familia === 'relacion' && !(metrica > UMBRALES.relacion.limite)) {
+    const entre = Math.max(ctx.entreFasesPct ?? 0, ctx.externasPct ?? 0);
+    if (entre > UMBRALES.relacion.limite) { desvMax = entre; entreFases = true; }
+  }
+  const estado = estadoDe(ev && ev.consolidado);
   // Σ pérdidas (W) — solo excitación. Reusa `perdidasDe` de producción (promedio
   // de W por fase a lo largo de los TAP); Σ = A+B+C. La potencia es la componente
   // resistiva del ensayo (I_exc = magnetizante + pérdidas), L-53.
@@ -390,7 +391,10 @@ function filaDe(familia, inf, a, bloque) {
     const wv = ['A', 'B', 'C'].map((k) => (typeof w[k] === 'number' ? w[k] : null)).filter((v) => v != null);
     sumW = wv.length ? round(wv.reduce((a, b) => a + b, 0)) : null;
   }
-  return { mode: a.mode, label: inf.label, config: inf.config, ano: inf.ano, unidad: bloque.unidad, faseNames, faseAvg, faseMin, faseMax, colLabels, valores, valoresRaw, desvMax, sumW, estado };
+  const lecturasFp = familia === 'bushing' || familia === 'tand' ? seriesFp(bloque).flatMap((s) => s.puntos || []).filter((p) => p && p.y != null).length : null;
+  const sinCorregir = familia === 'tand' && metrica == null ? seriesFp(bloque, true).flatMap((s) => s.puntos).filter((p) => p.sinCorregir).length : 0;
+  const deOtro = !!bloque.soloHoy && metrica == null;
+  return { sinCorregir, deOtro, lecturasFp, mode: a.mode, label: inf.label, config: inf.config, ano: inf.ano, orden: ordenDe(inf), metrica, unidad: bloque.unidad, faseNames, faseAvg, faseMin, faseMax, colLabels, valores, valoresRaw, desvMax, entreFases, sumW, ctx, ev, estado };
 }
 
 // Resumen "Todos los años" con VALORES REALES: rango mín–máx medido por fase
@@ -433,8 +437,7 @@ function cardResumen(familia, grupo, entradas) {
         for (let i = 0; i < nFase; i++) cells += `<td${i === 1 ? ' class="col-b"' : ''}>—</td>`;
       }
       if (mostrarDesv) {
-        const dcls = f.desvMax == null ? '' : Math.abs(f.desvMax) > crit.limite ? 'd-bad' : Math.abs(f.desvMax) > crit.limite * 0.7 ? 'd-warn' : 'd-ok';
-        cells += `<td class="${dcls}">${fmt(f.desvMax)}</td>`;
+        cells += `<td class="${f.desvMax == null ? '' : claseCon('d-', f.estado)}">${fmt(f.desvMax)}</td>`;
       }
       if (conPerd) cells += `<td>${fmt(f.sumW)}</td>`;
     } else {
@@ -442,7 +445,7 @@ function cardResumen(familia, grupo, entradas) {
       headCols.forEach((l) => { cells += `<td>${fmt(byLabel.has(l) ? byLabel.get(l) : null)}</td>`; });
     }
     tr.innerHTML = cells;
-    const td = document.createElement('td'); td.appendChild(chipsCriterio(familia, f)); tr.appendChild(td);
+    const td = document.createElement('td'); td.appendChild(chipsCriterio(f)); tr.appendChild(td);
     tb.appendChild(tr);
   });
   tbl.appendChild(tb); scroll.appendChild(tbl); card.appendChild(scroll);
@@ -462,21 +465,28 @@ function cabeceraCard(familia, grupo, filas) {
   if (crit.kind === 'desb') {
     const valMax = round(Math.max(...todos));
     const desvMax = filas.reduce((m, f) => (f.desvMax != null && (m == null || Math.abs(f.desvMax) > Math.abs(m)) ? f.desvMax : m), null);
-    const dc = desvMax == null ? '' : Math.abs(desvMax) > crit.limite ? 'is-bad' : Math.abs(desvMax) > crit.limite * 0.7 ? 'is-warn' : 'is-ok';
+    const dc = desvMax == null ? '' : claseCon('is-', estadoGrupo);
     // Σ pérdidas (W) — solo excitación (potencia = componente resistiva del ensayo).
     const sumW = filas.some((f) => f.sumW != null) ? round(filas.reduce((a, f) => a + (f.sumW || 0), 0)) : null;
     const perdTile = (familia === 'excitacion' && sumW != null) ? tile(fmt(sumW), ' W', 'Σ pérdidas') : '';
-    tiles.innerHTML = tile(fmt(valMax), ' ' + (filas[0].unidad || ''), 'Valor máx') + tile(fmt(desvMax), ' %', 'Δ / desv. máx', dc) + perdTile + tile(filas.length, '', 'Informes');
+    tiles.innerHTML = tile(fmt(valMax), ' ' + (filas[0].unidad || ''), 'Valor máx') + tile(fmt(desvMax), ' %', filas.some((f) => f.entreFases && f.desvMax === desvMax) ? 'Δ entre fases, máx' : 'Δ / desv. máx', dc) + perdTile + tile(filas.length, '', 'Informes');
   } else if (crit.kind === 'min') {
-    const mn = Math.min(...todos);
-    tiles.innerHTML = tile(fmt(mn), ' ' + crit.unidad, 'Mínimo', estadoMin(mn, crit.min) === 'ok' ? 'is-ok' : 'is-warn') + tile(fmt(Math.max(...todos)), ' ' + crit.unidad, 'Máximo') + tile(filas.length, '', 'Informes');
+    // El color va en la lectura que se calificó: con devanados de tensiones distintas no
+    // siempre es la menor (0.9 GΩ en 480 V cumple; 3 GΩ en 34.5 kV no).
+    const mn = todos.length ? Math.min(...todos) : null, peor = peorCasoFila(familia, filas).metrica;
+    const color = claseCon('is-', estadoGrupo);
+    tiles.innerHTML = (peor == null || peor === mn
+      ? tile(fmt(mn), ' ' + crit.unidad, 'Mínimo', peor == null ? '' : color)
+      : tile(fmt(peor), ' ' + crit.unidad, 'Lectura más comprometida', color) + tile(fmt(mn), ' ' + crit.unidad, 'Mínimo'))
+      + tile(fmt(todos.length ? Math.max(...todos) : null), ' ' + crit.unidad, 'Máximo') + tile(filas.length, '', 'Informes');
   } else {
-    const mx = Math.max(...todos); const dc = mx > crit.limite ? 'is-bad' : mx > crit.guia ? 'is-warn' : 'is-ok';
-    tiles.innerHTML = tile(fmt(mx), ' ' + crit.unidad, 'Máximo', dc) + tile(filas.length, '', 'Informes') + tile(todos.length, '', 'Mediciones');
+    // El máximo (y la cuenta) es de la magnitud calificada, no de la capacitancia ni de la placa.
+    const medidas = filas.reduce((n, f) => n + (f.lecturasFp || 0), 0);
+    tiles.innerHTML = tile(fmt(peorCasoFila(familia, filas).metrica), ' ' + crit.unidad, 'Máximo', claseCon('is-', estadoGrupo)) + tile(filas.length, '', 'Informes') + tile(medidas || todos.length, '', 'Mediciones');
   }
   card.appendChild(tiles);
   const vr = document.createElement('div'); vr.className = 'pe-fus-verdict';
-  vr.innerHTML = `<span class="pe-fus-norma">${NORMA[familia].franja}</span>`;
+  vr.innerHTML = `<span class="pe-fus-norma">${franjaHtml((peorCasoFila(familia, filas).fila || filas[0]).ev)}</span>`;
   const vb = document.createElement('span'); vb.className = 'pe-fus-vb'; vb.appendChild(badgeEstado(estadoGrupo)); vr.appendChild(vb); card.appendChild(vr);
   return card;
 }
@@ -490,7 +500,7 @@ function tablaDetalleFases(bloque, familia) {
   const tb = document.createElement('tbody');
   t.filas.forEach((f) => {
     const tr = document.createElement('tr');
-    tr.innerHTML = f.map((v, i) => `<td${claseCeldaTand(familia, t.columnas[i], v)}>${v === '' || v == null ? '—' : (typeof v === 'number' ? round(v, 3) : esc(v))}</td>`).join('');
+    tr.innerHTML = f.map((v, i) => `<td${claseCeldaTand(familia, t.columnas[i], v, bloque)}>${v === '' || v == null ? '—' : (typeof v === 'number' ? round(v, 3) : esc(v))}</td>`).join('');
     tb.appendChild(tr);
   });
   tbl.appendChild(tb); scroll.appendChild(tbl); return scroll;
@@ -511,10 +521,16 @@ function tablaDetalleItems(bloque, a, familia) {
   const tb = document.createElement('tbody');
   limpia.filas.forEach((f) => {
     const tr = document.createElement('tr');
-    tr.innerHTML = f.map((v, i) => `<td${claseCeldaTand(familia, limpia.columnas[i], v)}>${v == null || v === '' ? '—' : (typeof v === 'number' ? round(v, 3) : esc(v))}</td>`).join('');
+    tr.innerHTML = f.map((v, i) => `<td${claseCeldaTand(familia, limpia.columnas[i], v, bloque)}>${v == null || v === '' ? '—' : (typeof v === 'number' ? round(v, 3) : esc(v))}</td>`).join('');
     tb.appendChild(tr);
   });
   tbl.appendChild(tb); scroll.appendChild(tbl); return scroll;
+}
+
+// Tabla completa del bloque tal como lo trae el informe (su unidad, todas sus series).
+function tablaDetalle(bloque, familia) {
+  const a = analizarBloque(bloque);
+  return a.mode === 'fases' ? tablaDetalleFases(bloque, familia) : tablaDetalleItems(bloque, a, familia);
 }
 
 function cardDetalle(familia, grupo, entradas) {
@@ -527,7 +543,7 @@ function cardDetalle(familia, grupo, entradas) {
       cap.textContent = e.inf.label + (e.inf.config ? ' · ' + e.inf.config : '');
       card.appendChild(cap);
     }
-    card.appendChild(e.a.mode === 'fases' ? tablaDetalleFases(e.bloque, familia) : tablaDetalleItems(e.bloque, e.a, familia));
+    card.appendChild(tablaDetalle(e.bloque, familia));
   });
   card.appendChild(bloqueDiagnostico(familia, filas));
   return card;
@@ -551,7 +567,7 @@ export function montarPanelPrueba(cont, familia, informes) {
   }
 
   [...grupos.entries()].sort((a, b) => a[0].localeCompare(b[0])).forEach(([nivel, entradas], idx) => {
-    entradas.sort((a, b) => (a.inf.ano || 0) - (b.inf.ano || 0));
+    entradas.sort((a, b) => ordenDe(a.inf) - ordenDe(b.inf));
     const estadoNivel = entradas
       .map((e) => filaDe(familia, e.inf, e.a, e.bloque).estado)
       .reduce((acc, s) => peorEstado(acc, s), 'na');
@@ -589,7 +605,7 @@ export function montarPanelPrueba(cont, familia, informes) {
             capn.style.cssText = 'font-size:12px;font-weight:700;color:#334155;margin:12px 0 4px';
             capn.textContent = e.inf.label + (e.inf.config ? ' · ' + e.inf.config : '');
             det.appendChild(capn);
-            det.appendChild(e.a.mode === 'fases' ? tablaDetalleFases(e.bloque, familia) : tablaDetalleItems(e.bloque, e.a, familia));
+            det.appendChild(tablaDetalle(e.bloque, familia));
             // Evaluación conforme a norma de ESE informe/año (veredicto multi-norma
             // del propio ensayo) — pedido del director: una evaluación por cada año.
             det.appendChild(bloqueDiagnostico(familia, [filaDe(familia, e.inf, e.a, e.bloque)]));

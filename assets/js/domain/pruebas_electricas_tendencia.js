@@ -15,54 +15,29 @@
 // Funciones puras, sin DOM ni Firestore. Testeable con node --test.
 // ══════════════════════════════════════════════════════════════
 
-import { evaluarMultiNorma } from './pruebas_electricas_multinorma.js';
+import { UMBRALES } from './pruebas_electricas_semaforo.js';
+import { evaluarMultiNorma, metricaPrueba, contextoPrueba, leidoSinConfirmar, conDuda } from './pruebas_electricas_multinorma.js';
+import { ordenarInformes, etiquetaFecha, configInforme } from './pruebas_electricas_bloques.js';
+import { tensionesKv } from './pruebas_electricas_rotulos.js';
 import { recomendarPrueba, accionPrueba } from './pruebas_electricas_recomendaciones.js';
 
-const numOrNull = (v) => (typeof v === 'number' && Number.isFinite(v)) ? v : null;
+/* Escalar representativo de una prueba en UN informe: el MISMO del scorecard. */
+const escalar = metricaPrueba;
 
-/* Escalar representativo de una prueba en UN informe (mismo criterio que el
- * scorecard: el peor caso de cada ensayo). Devuelve número o null. */
-function escalar(key, inf) {
-  if (!inf) return null;
-  switch (key) {
-    case 'tand': {
-      const a = (Array.isArray(inf.tand) ? inf.tand : []).map((t) => numOrNull(t.valor_pct)).filter((v) => v != null);
-      return a.length ? Math.max(...a) : null;
-    }
-    case 'bushing':
-      return numOrNull(inf.bushing && inf.bushing.fp_max_pct);
-    case 'excitacion':
-      return numOrNull(inf.excitacion && inf.excitacion.delta_ext_pct);
-    case 'relacion': {
-      const a = (Array.isArray(inf.relacion) ? inf.relacion : []).map((r) => numOrNull(r.desviacion_pct)).filter((v) => v != null);
-      return a.length ? Math.max(...a.map(Math.abs)) : null;
-    }
-    case 'resistencia': {
-      const a = (Array.isArray(inf.resistencia) ? inf.resistencia : [])
-        .filter((r) => !r.no_medido).map((r) => numOrNull(r.delta_max_pct)).filter((v) => v != null);
-      return a.length ? Math.max(...a) : null;
-    }
-    case 'aislamiento': {
-      const a = (Array.isArray(inf.aislamiento) ? inf.aislamiento : []).map((x) => numOrNull(x.gohm)).filter((v) => v != null);
-      return a.length ? Math.min(...a) : null; // el mínimo es el peor caso
-    }
-    case 'collar':
-      return numOrNull(inf.collar && inf.collar.max_mw);
-    default:
-      return null;
-  }
-}
-
-/* Métricas tendenciables: una por familia, con su umbral normativo y dirección
- * (invertir=true cuando el límite es un MÍNIMO, p.ej. aislamiento ≥ 1 GΩ). */
+/* Métricas tendenciables: una por familia, con su límite y dirección (invertir=true
+ * cuando el límite es un MÍNIMO). Los números salen de UMBRALES. `limite: null` = la
+ * norma no da un valor absoluto: el FP de un buje se juzga contra SU placa (99 §285).
+ * `guia` = desde dónde las normas mandan a investigar, cuando es antes del límite. */
 export const METRICAS_TENDENCIA = Object.freeze([
-  { key: 'tand',        prueba: 'tand',        titulo: 'Tangente δ máxima',                 unidad: '%',  limite: 1 },
-  { key: 'bushing',     prueba: 'bushing',     titulo: 'FP de bujes (C1) máximo',           unidad: '%',  limite: 1 },
-  { key: 'excitacion',  prueba: 'excitacion',  titulo: 'Desbalance de corriente de excitación', unidad: '%',  limite: 10 },
-  { key: 'relacion',    prueba: 'relacion',    titulo: 'Desviación de relación (máxima)',    unidad: '%',  limite: 0.5 },
-  { key: 'resistencia', prueba: 'resistencia', titulo: 'Desbalance de resistencia (máximo)', unidad: '%',  limite: 2 },
-  { key: 'aislamiento', prueba: 'aislamiento', titulo: 'Aislamiento mínimo (1 min)',         unidad: 'GΩ', limite: 1, invertir: true },
-  { key: 'collar',      prueba: 'collar',      titulo: 'Collar caliente (pérdida máxima)',   unidad: 'mW', limite: 100 }
+  { key: 'tand',        prueba: 'tand',        titulo: 'Tangente δ máxima',                 unidad: '%',  guia: UMBRALES.tand.guia, limite: UMBRALES.tand.limite },
+  { key: 'bushing',     prueba: 'bushing',     titulo: 'FP de bujes (C1) máximo',           unidad: '%',  limite: null },
+  { key: 'excitacion',  prueba: 'excitacion',  titulo: 'Desbalance de corriente de excitación', unidad: '%',  limite: UMBRALES.excitacion.limite },
+  { key: 'relacion',    prueba: 'relacion',    titulo: 'Desviación de relación (máxima)',    unidad: '%',  limite: UMBRALES.relacion.limite },
+  { key: 'resistencia', prueba: 'resistencia', titulo: 'Desbalance de resistencia (máximo)', unidad: '%',  limite: UMBRALES.resistencia.limite },
+  { key: 'aislamiento', prueba: 'aislamiento', titulo: 'Aislamiento mínimo (1 min)',         unidad: 'GΩ', limite: UMBRALES.aislamiento.minGohm, invertir: true },
+  { key: 'nucleo',      prueba: 'nucleo',      titulo: 'Aislamiento del núcleo (mínimo)',    unidad: 'MΩ', limite: UMBRALES.nucleo.minMohm, invertir: true },
+  { key: 'reactancia',  prueba: 'reactancia',  titulo: 'Reactancia de dispersión (diferencia máxima con la placa o entre fases)', unidad: '%', limite: UMBRALES.reactancia.limite },
+  { key: 'collar',      prueba: 'collar',      titulo: 'Collar caliente (pérdida máxima)',   unidad: 'mW', limite: UMBRALES.collar.limite }
 ]);
 
 /* X temporal de un informe: usa el año; cae a la fecha textual si no hay año. */
@@ -72,34 +47,108 @@ function ejeX(inf) {
   return '';
 }
 
+/* Rótulo ÚNICO por informe: el año; si se repite, la fecha; si también se repite, la
+ * conexión. Con dos ensayos del mismo año, un solo rótulo escondía uno de los dos. */
+function rotulosX(docs) {
+  const repetido = (xs) => (x) => xs.filter((o) => String(o) === String(x)).length > 1;
+  const anos = docs.map(ejeX), r1 = repetido(anos);
+  const fechas = anos.map((x, i) => (r1(x) ? etiquetaFecha(docs[i].fecha, docs[i].ano) : x)), r2 = repetido(fechas);
+  const conf = fechas.map((x, i) => (r2(x) ? [x, configInforme(docs[i])].filter(Boolean).join(' · ') : x));
+  const vistos = {};
+  return conf.map((x) => { const k = String(x); vistos[k] = (vistos[k] || 0) + 1; return vistos[k] > 1 ? `${k} (${vistos[k]})` : x; });
+}
+
+/* Límite y guía de la métrica para ESTE informe: el aislamiento, el mínimo del devanado
+ * que manda; la tan δ, la guía de su tensión (0.4 % desde 230 kV, IEEE Tabla 18). */
+function limitesDe(m, ctx) {
+  const u = UMBRALES.tand;
+  return {
+    limite: m.key === 'aislamiento' ? (ctx.minClase ?? m.limite) : m.limite,
+    guia: m.key === 'tand' && ctx.kvAT >= u.kvAlta ? u.guiaAlta : (m.guia ?? null)
+  };
+}
+
+const valoresReactancia = (inf) => (inf && inf.medido && inf.medido.reactancia && inf.medido.reactancia.valores) || {};
+
+/* La serie de una métrica: los informes que la traen, sus puntos y el contexto vigente.
+ * Con `todos` entra también la reactancia medida sin placa ni tres fases: no tiene número
+ * que graficar (y = null), pero sí se compara con el ensayo anterior. */
+function serieDe(m, docs, base, todos = false) {
+  const conValor = (inf) => todos && ((m.key === 'reactancia' && Object.keys(valoresReactancia(inf)).length > 0)
+    || evaluarMultiNorma(m.key, null, contextoPrueba(m.key, inf, base)).consolidado.nivel >= 0);
+  const conDato = docs.filter((inf) => escalar(m.key, inf, base) != null || conValor(inf));
+  if (!conDato.length) return null;
+  const x = rotulosX(conDato);
+  const vigente = conDato[conDato.length - 1];
+  // Un informe más nuevo trae esta prueba leída sin IA y sin confirmar: el verde de antes ya no vale.
+  const pendiente = docs.slice(docs.indexOf(vigente) + 1).find((inf) => leidoSinConfirmar(inf, m.key) != null) || vigente;
+  return {
+    conDato, vigente, pendiente, ctx: contextoPrueba(m.key, vigente, base),
+    puntos: conDato.map((inf, i) => { const y = escalar(m.key, inf, base); return { x: x[i], y: y == null ? null : +y.toFixed(4) }; })
+  };
+}
+
+/* Reactancia: IEEE §7.2.12.5 (p. 44) compara el valor MEDIDO con el del ensayo anterior,
+ * en la misma toma. Restar dos desviaciones contra la placa no es eso. Devuelve el mayor
+ * cambio (%, con su signo) entre las tomas y fases que traen los dos informes, o null. */
+function cambioReactancia(docs, i) {
+  const c = Object.entries(cambiosReactancia(docs, i)).map(([k, o]) => ({ ...o, fase: k.split('|')[3] || null }));
+  return c.length ? c.reduce((p, q) => (Math.abs(q.d) > Math.abs(p.d) ? q : p)) : null;
+}
+// La impedancia en % depende de la conexión: el móvil a 110 kV no se compara con él mismo a 66.
+const kvDe = (inf) => tensionesKv(inf && inf.identidad && inf.identidad.tensiones)[0];
+const mismaConexion = (a, b) => { const p = kvDe(a), q = kvDe(b); return p == null || q == null || Math.abs(p - q) <= 0.05 * Math.max(p, q); };
+/** Cada medida del informe `i` contra el ÚLTIMO anterior que la trae en la misma conexión: {clave: {d, desde}}. */
+function cambiosReactancia(docs, i) {
+  const b = valoresReactancia(docs[i]), out = {};
+  for (const k of Object.keys(b)) {
+    const desde = docs.slice(0, i).findLastIndex((o) => valoresReactancia(o)[k] && mismaConexion(o, docs[i]));
+    if (desde >= 0) out[k] = { d: +((b[k] / valoresReactancia(docs[desde])[k] - 1) * 100).toFixed(2), desde };
+  }
+  return out;
+}
+
+/**
+ * Le anota a cada informe cuánto cambió su reactancia frente al ensayo anterior
+ * (`medido.reactancia.cambios`), para que la tarjeta y el detalle lo califiquen igual que
+ * la tendencia. Se hace en memoria, con los informes ya completados con sus bloques.
+ */
+export function anotarCambios(informes) {
+  const con = ordenarInformes(informes).filter((inf) => Object.keys(valoresReactancia(inf)).length > 0);
+  con.forEach((inf, i) => {
+    const { cambios: _viejos, ...resto } = inf.medido.reactancia;
+    const cambios = Object.fromEntries(Object.entries(cambiosReactancia(con, i)).map(([k, o]) => [k, o.d]));
+    inf.medido = { ...inf.medido, reactancia: { ...resto, ...(Object.keys(cambios).length ? { cambios } : {}) } };
+  });
+}
+
 /**
  * Construye los bloques de TENDENCIA (uno por métrica) a partir de los informes
  * de un transformador. Cada bloque es una serie temporal vs su umbral, en el
  * contrato del render genérico (mountBloques/renderBloque).
  * @param {Array} informes  informes del transformador (con campos canónicos)
+ * @param {object} [base]  {minClase, kvs} mínimo NETA (GΩ) y tensiones de la unidad
  * @returns {Array} bloques graficables (vacío si no hay >=1 punto)
  */
-export function bloquesTendencia(informes) {
-  const docs = (Array.isArray(informes) ? informes : []).filter(Boolean)
-    .slice().sort((a, b) => (a.ano || 0) - (b.ano || 0));
-  if (!docs.length) return [];
-
-  return METRICAS_TENDENCIA.map((m) => {
-    const puntos = docs.map((inf) => {
-      const y = escalar(m.key, inf);
-      return y == null ? null : { x: ejeX(inf), y: +y.toFixed(4) };
-    }).filter(Boolean);
-    return { m, puntos };
-  }).filter((e) => e.puntos.length).map(({ m, puntos }) => ({
-    prueba: m.prueba,
-    titulo: `Tendencia — ${m.titulo}`,
-    unidad: m.unidad,
-    eje_x: 'Informe (año)',
-    grafica: 'linea',
-    limite: m.limite,
-    invertir: m.invertir === true,
-    series: [{ nombre: m.titulo, puntos }]
-  }));
+export function bloquesTendencia(informes, base = {}) {
+  const docs = ordenarInformes(informes);
+  return METRICAS_TENDENCIA.map((m) => ({ m, s: serieDe(m, docs, base) })).filter((e) => e.s).map(({ m, s }) => {
+    const { puntos, vigente, ctx } = s;
+    const ultimo = puntos[puntos.length - 1];
+    return {
+      prueba: m.prueba,
+      titulo: `Tendencia — ${m.titulo}`,
+      unidad: m.unidad,
+      eje_x: 'Informe (año)',
+      grafica: 'linea',
+      ...limitesDe(m, ctx),
+      invertir: m.invertir === true,
+      series: [{ nombre: m.titulo, puntos }],
+      // Qué se califica en esta gráfica: el informe VIGENTE, con su contexto (la
+      // placa del buje, la forma del patrón…), no el peor de la historia.
+      evaluado: { inf: vigente, pendiente: s.pendiente, familia: m.key, valor: ultimo.y, rotulo: String(ultimo.x) }
+    };
+  });
 }
 
 /**
@@ -109,15 +158,19 @@ export function bloquesTendencia(informes) {
  * temporal {x,y}. Devuelve [] si no hay >=2 puntos en NINGUNA métrica (sin
  * tendencia que narrar). Función pura (sin DOM ni red).
  * @param {Array} informes
- * @returns {Array<{metrica:string, unidad:string, limite:number, invertir:boolean, puntos:Array<{x:(number|string), y:number}>}>}
+ * @param {object} [base]  lo mismo que `bloquesTendencia`
+ * @returns {Array<{metrica:string, unidad:string, limite:(number|null), guia?:number, invertir:boolean, puntos:Array<{x:(number|string), y:number}>}>}
  */
-export function resumenTendenciaParaIA(informes) {
-  const bloques = bloquesTendencia(informes);
-  const conSerie = bloques
+export function resumenTendenciaParaIA(informes, base = {}) {
+  const bloques = bloquesTendencia(informes, base);
+  // La reactancia no se narra: su evolución se mide toma por toma contra el ensayo anterior
+  // (IEEE §7.2.12.5), y estos puntos solo dicen cuánto se aparta de la placa.
+  const conSerie = bloques.filter((b) => b.prueba !== 'reactancia')
     .map((b) => ({
       metrica: String(b.titulo).replace(/^Tendencia\s*—\s*/, ''),
       unidad: b.unidad || '',
       limite: b.limite,
+      ...(b.guia != null ? { guia: b.guia } : {}),
       invertir: b.invertir === true,
       puntos: ((b.series && b.series[0] && b.series[0].puntos) || [])
     }))
@@ -133,32 +186,41 @@ export function resumenTendenciaParaIA(informes) {
  * dirección de la tendencia (empeora/mejora/estable) y el Δ vs el informe previo.
  * Es el insumo del diagnóstico de la unidad (no solo "una línea contra un umbral").
  * @param {Array} informes
- * @param {object} [ctx] {minClase} mínimo de aislamiento por clase de tensión
+ * @param {object} [ctx] {minClase, kvs} mínimo NETA de aislamiento (GΩ) y tensiones de la unidad
  * @returns {Array<object>}
  */
 export function analisisTendencia(informes, ctx = {}) {
-  const docs = (Array.isArray(informes) ? informes : []).filter(Boolean)
-    .slice().sort((a, b) => (a.ano || 0) - (b.ano || 0));
+  const docs = ordenarInformes(informes);
   if (!docs.length) return [];
-  const minClase = (ctx && typeof ctx.minClase === 'number') ? ctx.minClase : null;
+  const base = ctx || {};
   return METRICAS_TENDENCIA.map((m) => {
-    const puntos = docs.map((inf) => {
-      const y = escalar(m.key, inf);
-      return y == null ? null : { x: ejeX(inf), y: +y.toFixed(4) };
-    }).filter(Boolean);
-    if (!puntos.length) return null;
+    const s = serieDe(m, docs, base, true);
+    if (!s) return null;
+    const { conDato, puntos, ctx: ctxVigente } = s;
     // Cambios AÑO A AÑO (todo el historial, no solo el último) + PROYECCIÓN de la
     // tendencia (ajuste lineal → años hasta cruzar el límite al ritmo actual).
-    const cambios = cambiosAnoAno(puntos, m.invertir === true);
-    const limProy = m.key === 'aislamiento' ? minClase : LIM_PROY[m.key];
-    const proyeccion = proyectarTendencia(puntos, limProy != null ? limProy : null, m.invertir === true);
+    const reactancia = m.key === 'reactancia' ? conDato.map((_, i) => cambioReactancia(conDato, i)) : null;
+    const medidos = reactancia && reactancia.map((c) => (c ? c.d : null));
+    const conY = puntos.filter((p) => p.y != null);
+    const cambios = medidos ? cambiosMedidos(puntos, reactancia) : cambiosAnoAno(conY, m.invertir === true);
     const vigente = puntos[puntos.length - 1].y;
-    const previo = puntos.length > 1 ? puntos[puntos.length - 2].y : null;
-    const mn = evaluarMultiNorma(m.key, vigente, { minClase });
-    const estado = mn ? mn.consolidado : null;
-    const recomendacion = recomendarPrueba(m.key, { estado, divergen: mn && mn.divergen });
+    const previo = vigente != null && conY.length > 1 ? conY[conY.length - 2].y : null;
+    const mn = evaluarMultiNorma(m.key, vigente, ctxVigente);
+    // Igual que en la tarjeta: lo que se leyó sin IA y nadie confirmó no sale en verde.
+    const porConfirmar = leidoSinConfirmar(s.pendiente, m.key) != null;
+    const estado = mn ? conDuda(m.key, s.pendiente, mn.consolidado) : null;
+    const { limite, guia } = limitesDe(m, ctxVigente);
+    // La recta se ajusta contra el AÑO, no contra el rótulo (que puede ser una fecha).
+    const porAno = puntos.map((p, i) => ({ x: ejeX(conDato[i]), y: p.y })).filter((p) => p.y != null);
+    const proyeccion = medidos ? proyeccionReactancia(reactancia[reactancia.length - 1], conDato.length)
+      : proyectarTendencia(porAno, limite, m.invertir === true, { estado, guia });
+    const { sinCalculada } = ctxVigente;
+    const recomendacion = recomendarPrueba(m.key, { estado, divergen: mn && mn.divergen, sinCalculada });
     let delta = null, deltaRel = null, tendencia = null;
-    if (previo != null) {
+    if (medidos) {
+      delta = deltaRel = medidos[medidos.length - 1];
+      if (delta != null) tendencia = Math.abs(delta) <= UMBRALES.reactancia.sinCambio ? 'estable' : 'empeora';
+    } else if (previo != null) {
       delta = +(vigente - previo).toFixed(4);
       deltaRel = previo !== 0 ? +(delta / previo * 100).toFixed(2) : null; // % relativo informe→informe
       const estable = Math.abs(delta) <= Math.abs(previo) * 0.02; // ±2% relativo
@@ -170,18 +232,35 @@ export function analisisTendencia(informes, ctx = {}) {
     }
     // Acción de mantenimiento CLASIFICADA (predictiva/preventiva/correctiva/
     // diagnóstica), sensible a la tendencia (verde que empeora fuerte → predictiva).
-    const accion = accionPrueba(m.key, { estado, tendencia, delta: deltaRel, divergen: !!(mn && mn.divergen) });
+    const accion = accionPrueba(m.key, { estado, tendencia, delta: deltaRel, divergen: !!(mn && mn.divergen), sinCalculada });
     return {
       key: m.key, titulo: m.titulo, unidad: m.unidad, invertir: m.invertir === true,
       puntos, vigente, previo, delta, deltaRel, tendencia, cambios, proyeccion,
-      estado, divergen: !!(mn && mn.divergen), opticas: mn ? mn.opticas : [],
+      estado, porConfirmar, divergen: !!(mn && mn.divergen), opticas: mn ? mn.opticas : [],
       recomendacion, accion, relevante: accion.relevante
     };
   }).filter(Boolean);
 }
 
-// Límite "titular" por métrica para la proyección (aislamiento usa minClase).
-const LIM_PROY = Object.freeze({ tand: 1, bushing: 1, excitacion: 10, relacion: 0.5, resistencia: 2, collar: 100 });
+// Cambios de la reactancia medida entre informes seguidos (los que se pueden comparar).
+// Un cambio, para arriba o para abajo, es posible movimiento: nunca una mejora.
+function cambiosMedidos(puntos, medidos) {
+  return medidos.map((c, i) => (c == null ? null : {
+    de: puntos[c.desde].x, a: puntos[i].x, delta: c.d, deltaRel: c.d,
+    dir: Math.abs(c.d) <= UMBRALES.reactancia.sinCambio ? 'estable' : 'empeora'
+  })).filter(Boolean);
+}
+function proyeccionReactancia(cambio, n) {
+  const { limite, sinCambio } = UMBRALES.reactancia;
+  const d = cambio && cambio.d;
+  const fase = cambio && cambio.fase ? ` (fase ${cambio.fase.toUpperCase()})` : '';
+  const texto = n < 2 ? 'Un solo informe: aún no hay tendencia (solo una foto).'
+    : d == null ? 'No se puede comparar con el ensayo anterior: ninguno anterior trae la misma toma y conexión.'
+      : `Mayor cambio frente al ensayo anterior: ${d > 0 ? '+' : ''}${d}%${fase}. ` + (Math.abs(d) <= sinCambio ? 'No es significativo (IEEE C57.152, p. 44: hasta 2%).'
+        : Math.abs(d) > limite ? 'IEEE C57.152 (p. 44) lo considera significativo: posible movimiento del devanado; confirmar con SFRA y con el mismo montaje.'
+          : 'Está entre 2% y 3% (IEEE C57.152, p. 44); en la práctica conviene repetir la medición para confirmarlo.');
+  return { texto, pendiente: null, anosACruzar: null, yaFuera: false };
+}
 
 /**
  * Cambios AÑO A AÑO de una serie: por cada par consecutivo, Δ absoluto y relativo
@@ -207,11 +286,14 @@ export function cambiosAnoAno(puntos, invertir) {
  * PROYECCIÓN de la tendencia: ajuste lineal (mínimos cuadrados) sobre (año, valor)
  * → pendiente por año y, si se acerca al límite, ESTIMA cuántos años faltan para
  * cruzarlo al ritmo actual. Devuelve {texto, pendiente, anosACruzar, yaFuera}.
+ * Pasar el umbral no siempre es estar «fuera de norma»: en casi todas las pruebas la
+ * norma manda a INVESTIGAR. El texto sigue al veredicto (`estado`), no solo al número.
  * @param {Array<{x:*, y:number}>} puntos
  * @param {number|null} limite  límite normativo (null si no aplica)
  * @param {boolean} invertir    true = el límite es un MÍNIMO (bajar es malo)
+ * @param {{estado?:object, guia?:number}} [opts]  veredicto vigente y umbral de «investigar»
  */
-export function proyectarTendencia(puntos, limite, invertir) {
+export function proyectarTendencia(puntos, limite, invertir, { estado = null, guia = null } = {}) {
   const ps = Array.isArray(puntos) ? puntos : [];
   if (ps.length < 2) return { texto: 'Un solo informe: aún no hay tendencia (solo una foto).', pendiente: null, anosACruzar: null, yaFuera: false };
   const xs = [], ys = [];
@@ -230,9 +312,18 @@ export function proyectarTendencia(puntos, limite, invertir) {
     const a = (limite - ult) / m;
     if (a >= 0) anosACruzar = +a.toFixed(1);
   }
+  const nivel = estado && estado.nivel != null ? estado.nivel : (yaFuera ? 3 : -1);
+  const pasoGuia = guia != null && (invertir ? ult < guia : ult > guia);
+  const aGuia = guia != null && !pasoGuia && haciaLimite && Math.abs(m) > 1e-9 ? +((guia - ult) / m).toFixed(1) : null;
+  const ritmo = `Al ritmo actual (~${Math.abs(+m.toFixed(3))}/año)`;
   let texto;
-  if (yaFuera) texto = 'Ya fuera de norma — priorizar la acción correctiva.';
-  else if (anosACruzar != null) texto = `Al ritmo actual (~${Math.abs(+m.toFixed(3))}/año) cruzaría el límite en ~${anosACruzar} año(s).`;
+  if (limite == null) texto = 'Sin límite absoluto en la norma: se compara con la placa y con el ensayo anterior.';
+  else if (nivel >= 3) texto = 'Ya fuera de norma — priorizar la acción correctiva.';
+  else if (yaFuera || pasoGuia) {
+    texto = 'Ya pasó el valor desde el que la norma manda a investigar: confirmar la medición y buscar la causa.'
+      + (anosACruzar != null ? ` ${ritmo} llegaría al límite de ${limite} en ~${anosACruzar} año(s).` : '');
+  } else if (aGuia != null) texto = `${ritmo} llegaría al valor de investigar (${guia}) en ~${aGuia} año(s) y al límite de ${limite} en ~${anosACruzar}.`;
+  else if (anosACruzar != null) texto = `${ritmo} cruzaría el límite en ~${anosACruzar} año(s).`;
   else if (haciaLimite) texto = 'Se acerca lentamente al límite; mantener vigilancia.';
   else texto = 'Tendencia estable o favorable; sin proyección de cruce.';
   return { texto, pendiente: +m.toFixed(4), anosACruzar, yaFuera };

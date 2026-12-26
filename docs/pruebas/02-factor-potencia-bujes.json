@@ -2,42 +2,65 @@
   "prueba": "bushing",
   "nombre": "Factor de potencia de bujes (C1)",
   "orden_scorecard": 2,
-  "diagnostico_motor": "canónico (FP de bujes DISCRIMINADO del FP del transformador, ADR-013)",
-
+  "diagnostico_motor": "canónico (cada buje contra SU placa)",
   "_fuente": {
     "datos": "assets/js/domain/pruebas_electricas_schema.js → sanitizarBushing()",
     "motor_multinorma": "assets/js/domain/pruebas_electricas_multinorma.js → CRITERIOS_MULTINORMA.bushing",
     "scorecard": "assets/js/pruebas-electricas-shell.js → FAMILIAS_SCORE[1]",
     "skill": "skills/pruebas-electricas/factor-potencia-aislamiento/ (cubre bujes C1)",
-    "_nota": "El CÓDIGO manda. Refrescar esta ficha si cambia el código."
+    "_nota": "El código manda: `normas_multinorma` se genera de ese catálogo y una prueba automática vigila que coincidan."
   },
-
   "datos_que_extrae_la_IA": {
-    "_descripcion": "La IA emite el bloque 'bushing'; el shell deriva el PEOR tan δ y la PEOR ΔC1 vs placa al guardar. null si el informe no trae bujes.",
-    "fp_max_pct": "número (peor tan δ de buje %, derivado)",
-    "dc1_max_pct": "número (peor variación de capacitancia C1 vs placa %)"
+    "_descripcion": "La IA emite el bloque 'bushing' con el FP y la capacitancia medidos y los de placa; el tablero deriva los peores casos. null si el informe no trae bujes.",
+    "fp_max_pct": "número (mayor FP medido, %; informativo)",
+    "dc1_max_pct": "número (mayor diferencia de C1 frente a la placa, %)",
+    "dfp_placa_max_pct": "número (mayor diferencia del FP frente a la placa, %)",
+    "fp_ratio_placa_max": "número (mayor FP medido ÷ FP de placa)",
+    "dc1_aumento_max_pct": "número (mayor AUMENTO de C1 frente a la placa, %, con signo)",
+    "bujes_sin_fp_placa": "número (bujes medidos cuyo FP de placa no trae el informe)",
+    "bujes_sin_c1_placa": "número (bujes medidos cuya capacitancia de placa no trae el informe)"
   },
-
   "criterio_y_umbrales": {
-    "metrica_peor_caso": "fp_max_pct (peor tan δ de buje)",
-    "criterio_scorecard": "tan δ ≤ 1% (IEEE 62 / C57.19.100)",
-    "formula": "tan δ del buje % · Capacitancia C1 medida vs valor de placa",
+    "metrica_peor_caso": "El buje que más se aparta de su placa, en FP y en capacitancia",
+    "criterio_scorecard": "NETA: FP: investigar si se aparta más de 50% de la placa — IEEE: FP: desde 1.5 veces el inicial, ensayar más seguido o retirar · 3 veces, retirar de servicio",
+    "formula": "FP del buje ÷ FP de placa · Δ% de capacitancia C1 = (medida − placa) / placa × 100",
     "umbral_vigente": {
-      "tan δ < 1%": "aceptable",
-      "Cap C1": "dentro de ±5–10% de placa",
-      "_codigo": "maxBanda(0.5, 1) en la óptica NETA"
+      "FP entre 0.5 y menos de 1.5 veces la placa": "cumple NETA e IEEE",
+      "FP por debajo de 0.5 veces la placa": "investigar (NETA)",
+      "FP desde 1.5 veces la placa": "investigar (NETA e IEEE)",
+      "FP desde 3 veces la placa": "retirar de servicio (IEEE)",
+      "Capacitancia a más de 5% de la placa": "investigar",
+      "Sin datos de placa en el informe": "verificar: no se puede calificar"
     },
     "normas_multinorma": [
-      { "norma": "ANSI/NETA §7.2.2.D.5", "umbral": "tan δ ≤1% · vs placa: FP>50% / C1>5%", "tipo": "cuantitativo" },
-      { "norma": "IEEE C57.19.01 / Doble", "umbral": "≤0.5% bueno · 0.5–1 investigar · >1 crítico", "tipo": "orientativa; ΔC1 vs placa manda en seguridad" }
+      {
+        "norma": "ANSI/NETA ATS-2025 §7.2.2.D.5 · p. 50",
+        "umbral": "FP: investigar si se aparta más de 50% de la placa",
+        "tipo": "califica"
+      },
+      {
+        "norma": "ANSI/NETA ATS-2025 §7.2.2.D.5 · p. 50",
+        "umbral": "Capacitancia: investigar si se aparta más de 5% de la placa",
+        "tipo": "califica"
+      },
+      {
+        "norma": "IEEE C57.152-2013 §7.3.3 · p. 60",
+        "umbral": "FP: desde 1.5 veces el inicial, ensayar más seguido o retirar · 3 veces, retirar de servicio",
+        "tipo": "califica"
+      },
+      {
+        "norma": "IEEE C57.152-2013 §7.3.3 · p. 60",
+        "umbral": "Capacitancia: investigar si AUMENTA 5% o más sobre la placa",
+        "tipo": "califica"
+      }
     ],
     "pendiente_de_validar": {
-      "⚠️_banda_C1": "La banda C1 vs placa (±5–10%) sigue 'verificar' (TODO-04, lobe 49)."
+      "placa": "Si el informe no trae el FP y la C1 de placa, hay que tomarlos del buje."
     }
   },
-
   "notas": [
-    "Prueba INDEPENDIENTE del collar caliente (#7) y del FP del transformador (#1) — no fusionar.",
-    "ΔC1 vs placa es el criterio de SEGURIDAD (señal de daño), por encima del tan δ."
+    "Un FP absoluto no aprueba ni rechaza un buje: las dos normas lo comparan con su placa.",
+    "Prueba independiente del collar caliente y del FP del transformador: no se fusionan.",
+    "Los criterios se muestran separados: NETA (recepción en campo) e IEEE (diagnóstico en campo). El resultado toma el más estricto."
   ]
 }

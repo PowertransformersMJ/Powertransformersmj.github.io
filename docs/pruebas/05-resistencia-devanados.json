@@ -3,15 +3,13 @@
   "nombre": "Resistencia óhmica de devanados",
   "orden_scorecard": 5,
   "diagnostico_motor": "canónico (desbalance entre fases)",
-
   "_fuente": {
     "datos": "assets/js/domain/pruebas_electricas_schema.js → sanitizarResistencia()",
     "motor_multinorma": "assets/js/domain/pruebas_electricas_multinorma.js → CRITERIOS_MULTINORMA.resistencia",
     "scorecard": "assets/js/pruebas-electricas-shell.js → FAMILIAS_SCORE[4]",
     "skill": "skills/pruebas-electricas/ (resistencia)",
-    "_nota": "El CÓDIGO manda. Refrescar esta ficha si cambia el código."
+    "_nota": "El código manda: `normas_multinorma` se genera de ese catálogo y una prueba automática vigila que coincidan."
   },
-
   "datos_que_extrae_la_IA": {
     "_descripcion": "Filas AT/MT/BT con fases en mΩ. Conserva marcas 'verificar' y 'no_medido'.",
     "filas": [
@@ -20,7 +18,14 @@
         "devanado": "AT | MT | BT",
         "conexion": "ej. 'fase–N', 'fase–fase (Δ)'",
         "unidad": "mΩ",
-        "fases": [{ "fase": "A", "valor": "número (mΩ)", "term": "string", "verificar": "bool" }],
+        "fases": [
+          {
+            "fase": "A",
+            "valor": "número (mΩ)",
+            "term": "string",
+            "verificar": "bool"
+          }
+        ],
         "delta_max_pct": "número (desbalance máx entre fases %)",
         "verificar": "bool (dato a confirmar)",
         "no_medido": "bool (no se midió ese devanado)",
@@ -28,30 +33,40 @@
       }
     ]
   },
-
   "criterio_y_umbrales": {
-    "metrica_peor_caso": "máx(delta_max_pct) excluyendo filas no_medido",
-    "criterio_scorecard": "Δ fases ≤ 2% (NETA ATS §7.2.2.D.8)",
-    "formula": "Δ% entre fases = (R_máx − R_mín) / R_prom × 100 (corregida a temperatura Ts)",
+    "metrica_peor_caso": "El mayor desbalance entre fases de un mismo devanado (sin las filas no medidas)",
+    "criterio_scorecard": "NETA: ≤ 2% entre fases — IEEE: ≤ 2% entre fases · hasta 5%, usualmente satisfactorio",
+    "formula": "Δ% entre fases = (R máx − R mín) / R promedio × 100, a la misma temperatura",
     "umbral_vigente": {
-      "≤ 2% entre fases": "OK (NETA ATS)",
-      "≤ 3%": "sanity-check industria (Doble/Megger)",
-      "_nota_codigo": "El scorecard usa el consolidado multi-norma (≤2% NETA es el que manda)."
+      "≤ 2% entre fases": "cumple NETA e IEEE",
+      "2–5%": "investigar (NETA) · usualmente satisfactorio (IEEE)",
+      "> 5%": "fuera de lo aceptado por IEEE"
     },
     "normas_multinorma": [
-      { "norma": "ANSI/NETA ATS §7.2.2.D.8", "umbral": "≤2% entre fases / vs fábrica", "tipo": "cuantitativo (manda)" },
-      { "norma": "Práctica industria (Doble/Megger)", "umbral": "≤3%", "tipo": "sanity-check" },
-      { "norma": "IEEE C57.152 / C57.12.90", "umbral": "método (I≤10% In) + tendencia", "tipo": "sin % duro" },
-      { "norma": "MO.00418 por clase", "umbral": "⚠️ verificar (edición del director)", "tipo": "verificar" }
+      {
+        "norma": "ANSI/NETA ATS-2025 §7.2.2.D.8 · p. 50",
+        "umbral": "≤ 2% entre fases",
+        "tipo": "califica"
+      },
+      {
+        "norma": "ANSI/NETA ATS-2025 §7.12.3.D.3 · p. 145",
+        "umbral": "Con cambiador bajo carga: consultar al fabricante si varía más de 1% entre devanados adyacentes",
+        "tipo": "solo compara"
+      },
+      {
+        "norma": "IEEE C57.152-2013 §7.2.7 · p. 28",
+        "umbral": "≤ 2% entre fases · hasta 5%, usualmente satisfactorio",
+        "tipo": "califica"
+      }
     ],
     "pendiente_de_validar": {
-      "⚠️_MO00418": "Umbral por clase MO.00418 sigue 'verificar' (TODO-04).",
-      "⚠️_correccion_temperatura": "La corrección a Ts depende de tener T del ensayo; sin T → declarar, no inventar."
+      "temperatura": "El tablero compara las fases entre sí, dentro del mismo ensayo. Compararlas con fábrica o con el ensayo anterior exige corregirlas a la misma temperatura, y se hace a mano."
     }
   },
-
   "notas": [
-    "Filas con no_medido NO entran a la métrica peor-caso (no falsear como 0%).",
-    "Prueba INDEPENDIENTE — no fusionar."
+    "Las filas marcadas «no medido» no entran al peor caso.",
+    "Se comparan las fases de un mismo devanado, toma por toma: nunca un devanado con otro.",
+    "Prueba independiente: no se fusiona.",
+    "Los criterios se muestran separados: NETA (recepción en campo) e IEEE (diagnóstico en campo). El resultado toma el más estricto."
   ]
 }

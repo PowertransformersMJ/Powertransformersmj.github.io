@@ -43,24 +43,17 @@ describe('analizarTand · veredicto multi-norma sobre datos reales', () => {
   });
   test('todo ≤0.5% → cumple ambas normas (NETA y IEEE)', () => {
     const r = analizarTand([rep('a', '2021', [['CH', 0.2], ['CL', 0.35]])], ['CH', 'CL'], tens);
-    const neta = r.porNorma.find((p) => p.nm.id === 'neta');
-    const ieee = r.porNorma.find((p) => p.nm.id === 'ieee');
-    assert.equal(neta.cumplen, 2); assert.equal(neta.superan, 0);
-    assert.equal(ieee.cumplen, 2); assert.equal(ieee.superan, 0);
+    assert.deepEqual(r.porNorma.map((n) => [n.id, n.cumplen, n.investigar, n.fuera]), [['NETA', 2, 0, 0], ['IEEE', 2, 0, 0]]);
     assert.equal(r.peor.y, 0.35);
   });
-  test('valor en 0.5–1% → cumple IEEE pero supera NETA (zona de investigación)', () => {
+  test('valor en 0.5–1% → las DOS normas piden investigar', () => {
     const r = analizarTand([rep('a', '2022', [['CH', 0.7], ['CL', 0.3]])], ['CH', 'CL'], tens);
-    const neta = r.porNorma.find((p) => p.nm.id === 'neta');
-    const ieee = r.porNorma.find((p) => p.nm.id === 'ieee');
-    assert.equal(neta.superan, 1); // 0.7 > 0.5
-    assert.equal(ieee.superan, 0); // 0.7 ≤ 1
+    assert.deepEqual(r.porNorma.map((n) => [n.id, n.cumplen, n.investigar, n.fuera]), [['NETA', 1, 1, 0], ['IEEE', 1, 1, 0]]);
     assert.equal(r.peor.sec, 'CH');
   });
-  test('valor >1% → supera AMBAS normas', () => {
+  test('valor >1% → NETA investiga; IEEE lo saca de servicio', () => {
     const r = analizarTand([rep('a', '2023', [['CH', 1.4]])], ['CH'], tens);
-    assert.equal(r.porNorma.find((p) => p.nm.id === 'ieee').superan, 1);
-    assert.equal(r.porNorma.find((p) => p.nm.id === 'neta').superan, 1);
+    assert.deepEqual(r.porNorma.map((n) => [n.id, n.investigar, n.fuera]), [['NETA', 1, 0], ['IEEE', 0, 1]]);
   });
   test('tendencia del peor caso entre informes (cronológico)', () => {
     const r = analizarTand([rep('a', '2021', [['CH', 0.2]]), rep('b', '2023', [['CH', 0.6]])], ['CH'], tens);

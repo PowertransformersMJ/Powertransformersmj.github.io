@@ -27,6 +27,10 @@
 // Funciones puras, sin DOM ni Firestore. Testeable con node --test.
 // ══════════════════════════════════════════════════════════════
 
+import { UMBRALES, NETA_IR_MIN_GOHM, minNetaGohm } from './pruebas_electricas_semaforo.js';
+import { esNucleo, tensionesKv, kvDevanado, devanadoDe } from './pruebas_electricas_rotulos.js';
+import { evaluarMultiNorma, segmentarPorCuerpo } from './pruebas_electricas_multinorma.js';
+
 const str = (v) => (v == null) ? '' : String(v).trim();
 const num = (v) => {
   if (v === '' || v == null) return null;
@@ -68,129 +72,113 @@ export const CONFIGS_TAND = Object.freeze([
   { code: 'CHT', entre: 'AT ↔ BT'     }
 ]);
 
-/* ─── Criterios de evaluación (normativos · §criterios del tablero) ─ */
-
-export const CRITERIOS = Object.freeze({
-  tand:        '≤0.5% bueno · 0.5–0.7 normal · 0.7–1 investigar · >1 excesivo',
-  excitacion:  'I<50 mA → Δ<10% · I>50 mA → Δ<5% (2 fases mayores)',
-  relacion:    'Desviación ≤ ±0.5% respecto a placa',
-  resistencia: 'Desbalance entre fases ≤ 2% (NETA §7.2.2.D.8, corregido por temperatura)',
-  aislamiento: 'Mínimo según clase de tensión (≥1 GΩ en este equipo)',
-  collar:      'Pérdidas < 100 mW',
-  drm:         'Tiempo de transición del conmutador 40–70 ms · sin discontinuidades'
+/* ─── Criterio VERIFICABLE por prueba (fórmula + umbral + norma) ───
+ * Lo muestra la tabla «Criterios de calificación» y cada bloque, para que se pueda
+ * CONFIRMAR por qué una prueba recibe su veredicto. Aquí solo se escribe la fórmula:
+ * los umbrales y las citas salen del catálogo multi-norma, separados por cuerpo
+ * (`normas`), y así no puede haber dos versiones del mismo criterio (99 §285). */
+const FORMULAS = Object.freeze({
+  tand:        'FP % = pérdidas / (V·I) × 100, por sección de aislamiento, referido a 20 °C',
+  bushing:     'FP del buje ÷ FP de placa · Δ% de capacitancia C1 = (medida − placa) / placa × 100',
+  excitacion:  'Δ% = |I fase A − I fase C| / la mayor × 100 (fases externas)',
+  relacion:    '%DIF = (relación medida − relación teórica) / relación teórica × 100',
+  resistencia: 'Δ% entre fases = (R máx − R mín) / R promedio × 100, a la misma temperatura',
+  aislamiento: 'R a 1 min, la menor de las conexiones · índice de polarización = R 10 min / R 1 min',
+  nucleo:      'R núcleo–tierra a 500 V CC, en MΩ (con la puesta a tierra del núcleo desconectada)',
+  reactancia:  'Δ% = |X medida − X de placa| / X de placa × 100 · por fase, contra el promedio de las tres',
+  collar:      'Pérdida del collar caliente por buje (mW)',
+  drm:         'Tiempo de transición del conmutador por paso (ms)'
 });
-
-/* ─── Criterio VERIFICABLE por familia (fórmula + umbral + norma) ───
- * Lo consume el tablero de bloques (grafico-generico) para que el cliente
- * pueda CONFIRMAR por qué cada prueba recibe su calificación: muestra la
- * fórmula aplicada, el umbral usado por el scorecard y la norma de respaldo.
- * Fuente: normas citadas en los informes + UMBRALES del semáforo. El umbral
- * coincide a propósito con el que evalúa el scorecard (consistencia). */
-export const CRITERIOS_NORMA = Object.freeze({
-  tand:        { formula: 'tan δ % = pérdidas / (V·I) × 100, por sección de aislamiento', umbral: '≤1% (≤0.5 bueno · 0.5–0.7 normal · 0.7–1 investigar)', norma: 'IEEE 62 · ANSI/IEEE C57.12.90' },
-  excitacion:  { formula: 'Δ% = (I_lateral_mayor − I_lateral_menor) / I_lateral_menor × 100', umbral: 'Δ<10% (I<50 mA) · Δ<5% (I≥50 mA)', norma: 'IEEE C57.152 (comparativo, Δ ext <10%) · corte 50 mA→5%: práctica de campo (TODO-15c)' },
-  relacion:    { formula: '%DIF = (relación medida − relación teórica) / relación teórica × 100', umbral: '±0.5% respecto a placa', norma: 'IEEE C57.152-2013 §7.2.10' },
-  resistencia: { formula: 'Δ% entre fases = (R_máx − R_mín) / R_prom × 100 (corregida a Ts)', umbral: '≤2% entre fases (o vs fábrica)', norma: 'ANSI/NETA ATS §7.2.2.D.8 · IEEE C57.152 (método)' },
-  aislamiento: { formula: 'R_aisl a 1 min ≥ mínimo por clase de tensión · DAR = R(1 min)/R(30 s)', umbral: 'mín. por clase: 13.8 kV → 5 GΩ · 34.5 kV → 15 GΩ · 110 kV → 30 GΩ', norma: 'Criterio por clase ⚠️ verificar vs MO.00418 (piso público NETA Tabla 100.5: ≥5 GΩ >5 kV líquido)' },
-  bushing:     { formula: 'tan δ del buje % · Capacitancia medida vs valor de placa', umbral: 'tan δ <1% · Cap dentro de ±5–10% de placa', norma: 'IEEE C57.19.100' },
-  collar:      { formula: 'Pérdida del collar caliente por buje (mW)', umbral: '<100 mW', norma: 'Test Data Reference Book' },
-  drm:         { formula: 'Tiempo de transición del conmutador por paso (ms)', umbral: '40–70 ms (banda de cordura) · sin discontinuidades', norma: 'Fabricante (Reinhausen ~40–60 ms) · IEEE C57.152: método comparativo, sin ventana fija (TODO-15c)' }
+/* El número que dibujan las curvas entre fases (`UMBRAL_DESBALANCE`) sale de estas cláusulas:
+ * la línea cita solo su norma, no la de todos los criterios de la prueba. */
+const CLAUSULAS_LIMITE = Object.freeze({
+  excitacion: ['§7.2.11.1.1'], relacion: ['§7.2.2.D.3', '§7.2.10.4'], resistencia: ['§7.2.2.D.8', '§7.2.7']
 });
+const citaLimite = (cuerpos, key) => cuerpos.map((c) => [c, c.opticas.find((o) => (CLAUSULAS_LIMITE[key] || []).includes(o.clausula))])
+  .filter(([, o]) => o).map(([c, o]) => `${c.nombre} ${o.clausula}, ${o.pagina}`).join(' · ');
+const criterioNorma = (key) => {
+  const cuerpos = segmentarPorCuerpo(evaluarMultiNorma(key, null));
+  const cita = (o) => [o.clausula, o.pagina].filter(Boolean).join(', ');
+  return Object.freeze({
+    formula: FORMULAS[key],
+    umbral: cuerpos.map((c) => `${c.id}: ${c.opticas.map((o) => o.umbral).join(' · ')}`).join(' — '),
+    norma: cuerpos.filter((c) => c.opticas.some((o) => o.clausula))
+      .map((c) => `${c.nombre} ${[...new Set(c.opticas.map(cita).filter(Boolean))].join('; ')}`).join(' · '),
+    norma_limite: citaLimite(cuerpos, key),
+    normas: cuerpos
+  });
+};
+export const CRITERIOS_NORMA = Object.freeze(
+  Object.fromEntries(Object.keys(FORMULAS).map((k) => [k, criterioNorma(k)]))
+);
 
 /* ─── Umbral de desbalance entre fases por familia (% MÁXIMO) ───────
- * Criterio normativo del desbalance entre fases en las curvas por TAP. Es
- * DOMINIO (no se delega a la IA): el shell lo adjunta a cada bloque como
- * `limite_desbalance` si la IA no lo emitió, para que el tablero grafique la
- * desviación contra su límite y derive la columna Evaluación. excitación 10%
- * (I<50 mA), relación ±0.5%, resistencia ≤2% (NETA ATS §7.2.2.D.8). */
+ * Límite que dibujan las curvas por TAP. Es DOMINIO (no se delega a la IA): el
+ * shell lo adjunta a cada bloque como `limite_desbalance`. */
 export const UMBRAL_DESBALANCE = Object.freeze({
-  excitacion: 10,
-  relacion: 0.5,
-  resistencia: 2
+  excitacion: UMBRALES.excitacion.limite,
+  relacion: UMBRALES.relacion.limite,
+  resistencia: UMBRALES.resistencia.limite
 });
 
-/* ─── Resistencia de aislamiento: mínimo NETA por clase de tensión ──────
- * ANSI/NETA MTS tabla 100.5: el mínimo recomendado de resistencia de aislamiento
- * ESCALA con la tensión nominal del devanado. El genérico ≥1 GΩ solo aplica a
- * clases bajas; para 110 kV el mínimo es del orden de decenas de GΩ → por eso un
- * transformador de 110 kV con 5–6 GΩ se considera POBRE (no "aceptable"). Valores
- * (GΩ) de la tabla estándar por clase de tensión nominal (kV). */
-export const NETA_IR_MIN_GOHM = Object.freeze([
-  { kv: 1, gohm: 0.1 }, { kv: 2.5, gohm: 0.5 }, { kv: 5, gohm: 1 },
-  { kv: 8, gohm: 2 }, { kv: 15, gohm: 5 }, { kv: 25, gohm: 10 },
-  { kv: 34.5, gohm: 15 }, { kv: 46, gohm: 20 }, { kv: 69, gohm: 25 }, { kv: 115, gohm: 30 }
-]);
+/* ─── Mínimo de aislamiento y tensión de placa ───────────────────
+ * Viven en el semáforo (números) y en los rótulos (lectura); se exportan también
+ * desde aquí porque medio módulo los importa del esquema. */
+export { NETA_IR_MIN_GOHM, minNetaGohm };
 
-/** Mínimo NETA (GΩ) para una tensión nominal (kV). El equipo se clasifica por su
- * CLASE: se redondea hacia ARRIBA al escalón ≥ kv (un devanado de 13.8 kV es
- * clase 15 kV; uno de 110 kV es clase 115 kV). */
-export function minNetaGohm(kv) {
-  const v = num(kv);
-  if (v == null) return null;
-  for (const r of NETA_IR_MIN_GOHM) if (v <= r.kv) return r.gohm;
-  return NETA_IR_MIN_GOHM[NETA_IR_MIN_GOHM.length - 1].gohm; // por encima del máximo tabulado
-}
+/** Tensión AT (kV, la mayor) de "110 / 34.5 / 13.8 kV" o "480 / 208 V". */
+export const kvAT = (tensiones) => tensionesKv(tensiones)[0] ?? null;
 
-/** Extrae la tensión AT (kV, el primer/mayor valor) de "110 / 34.5 / 13.8 kV". */
-export function kvAT(tensiones) {
-  const nums = String(tensiones == null ? '' : tensiones).match(/\d+(?:\.\d+)?/g);
-  if (!nums || !nums.length) return null;
-  return Math.max(...nums.map(Number));
-}
+/* ─── Etiqueta corta que se guarda con cada medición ─────────────
+ * Es un rótulo del dato, NO el veredicto: el veredicto lo recalcula siempre el
+ * motor multi-norma (L-36). Usa los mismos números para no contradecirlo. */
 
-/* ─── Calificadores puros (devuelven una etiqueta de semáforo) ───── */
-
-/** tan δ (%) → bueno | normal | investigar | excesivo */
+/** tan δ (%) → bueno | investigar | excesivo */
 export function calificarTand(valor_pct) {
   const v = num(valor_pct);
   if (v == null) return 'n/d';
-  if (v <= 0.5) return 'bueno';
-  if (v <= 0.7) return 'normal';
-  if (v <= 1.0) return 'investigar';
-  return 'excesivo';
+  if (v <= UMBRALES.tand.guia) return 'bueno';
+  return v <= UMBRALES.tand.limite ? 'investigar' : 'excesivo';
 }
 
-/** desbalance de excitación (%) → normal | revisar; depende de I < 50 mA */
-export function calificarExcitacion(delta_pct, corriente_max_ma) {
+/** diferencia entre fases externas (%) → normal | revisar */
+export function calificarExcitacion(delta_pct) {
   const d = num(delta_pct);
   if (d == null) return 'n/d';
-  const i = num(corriente_max_ma);
-  const limite = (i != null && i > 50) ? 5 : 10;
-  return d < limite ? 'normal' : 'revisar';
+  return d <= UMBRALES.excitacion.limite ? 'normal' : 'revisar';
 }
 
 /** desviación de relación (%) → OK | fuera */
 export function calificarRelacion(desviacion_pct) {
   const d = num(desviacion_pct);
   if (d == null) return 'n/d';
-  return Math.abs(d) <= 0.5 ? 'OK' : 'fuera';
+  return Math.abs(d) <= UMBRALES.relacion.limite ? 'OK' : 'fuera';
 }
 
 /** desbalance de resistencia (%) → OK | verificar */
 export function calificarResistencia(delta_max_pct) {
   const d = num(delta_max_pct);
   if (d == null) return 'n/d';
-  return d <= 5 ? 'OK' : 'verificar';
+  return d <= UMBRALES.resistencia.limite ? 'OK' : 'verificar';
 }
 
-/** aislamiento (GΩ) → OK | bajo */
-export function calificarAislamiento(gohm) {
+/** aislamiento (GΩ) → OK | bajo, contra el mínimo de NETA de la unidad */
+export function calificarAislamiento(gohm, minimo = UMBRALES.aislamiento.minGohm) {
   const v = num(gohm);
   if (v == null) return 'n/d';
-  return v >= 1 ? 'OK' : 'bajo';
+  return v >= minimo ? 'OK' : 'bajo';
 }
 
 /** pérdida collar (mW) → OK | alto */
 export function calificarCollar(mw) {
   const v = num(mw);
   if (v == null) return 'n/d';
-  return v < 100 ? 'OK' : 'alto';
+  return v <= UMBRALES.collar.limite ? 'OK' : 'alto';
 }
 
-/* Rango normal del tiempo de transición del conmutador (ms). El DRM
- * (resistencia dinámica) valida que el paso entre tomas sea limpio y
- * dentro de ventana; fuera de [40, 70] ms hay riesgo de contacto. */
-export const DRM_TIEMPO_MS = Object.freeze({ min: 40, max: 70 });
+/* Referencia de fabricante POR CONFIRMAR para el tiempo de transición (ms): ni
+ * NETA ni IEEE fijan una ventana. Fuera de ella se verifica, no se condena. */
+export const DRM_TIEMPO_MS = Object.freeze({ min: UMBRALES.drm.min, max: UMBRALES.drm.max });
 
 /** tiempo de transición DRM (ms) → OK | fuera */
 export function calificarDrmTiempo(ms) {
@@ -202,7 +190,7 @@ export function calificarDrmTiempo(ms) {
 /**
  * Calificación global del DRM a partir de la ventana de tiempos de
  * transición medida (min/max). Si cualquier extremo cae fuera de
- * [40,70] ms → 'fuera'; si no hay datos → 'n/d'.
+ * [40,70] ms (referencia de fabricante, no de norma) → 'fuera'; sin datos → 'n/d'.
  */
 export function calificarDrm(tiempo_min_ms, tiempo_max_ms) {
   const lo = num(tiempo_min_ms);
@@ -306,15 +294,13 @@ function sanitizarExcitacion(input) {
   const src = input || {};
   const fases = Array.isArray(src.fases) ? src.fases.map(sanitizarFase) : [];
   const delta_ext_pct = num(src.delta_ext_pct ?? src.delta_pct);
-  const corrienteMax = fases.reduce((mx, f) =>
-    (f.valor != null && f.valor > mx) ? f.valor : mx, 0);
   return {
     devanado:      str(src.devanado) || 'AT',
     ref:           str(src.ref),       // "N (H0)"
     tap:           str(src.tap),
     fases,
     delta_ext_pct,
-    calif:         str(src.calif) || calificarExcitacion(delta_ext_pct, corrienteMax)
+    calif:         str(src.calif) || calificarExcitacion(delta_ext_pct)
   };
 }
 
@@ -343,7 +329,7 @@ function sanitizarRelacion(input) {
 
 /**
  * 4) Resistencia de devanados — filas AT/MT/BT con fases en mΩ. El
- * criterio es el desbalance entre fases ≤ 5%. Conserva la marca
+ * criterio es el desbalance entre fases (NETA ≤ 2% · IEEE hasta 5%). Conserva la marca
  * `verificar` (§dato a verificar) y `no_medido`.
  */
 function sanitizarResistencia(input) {
@@ -375,24 +361,31 @@ function sanitizarResistencia(input) {
 
 /**
  * 5) Resistencia de aislamiento (CC) — por par de devanados / a
- * tierra en GΩ. Mínimo aceptable 1 GΩ.
+ * tierra en GΩ. El mínimo sale de la placa del informe (NETA Tabla 100.5); la fila del
+ * núcleo se compara con el suyo (NETA D.11).
  */
-function sanitizarAislamiento(input) {
+function sanitizarAislamiento(input, tensiones) {
   if (!Array.isArray(input)) return [];
+  const kvs = tensionesKv(tensiones);
+  const rotulos = input.map((a) => [str(a.devanado), str(a.asociado)].join('-'));
   return input.map((a) => {
     const gohm = num(a.gohm);
+    const rotulo = [str(a.devanado), str(a.asociado)].join('-');
+    // Cada devanado, contra el mínimo de SU tensión; el núcleo tiene el suyo.
+    const minimo = esNucleo(rotulo) ? UMBRALES.nucleo.minMohm / 1000
+      : minNetaGohm(kvDevanado(devanadoDe(rotulo), kvs, rotulos)) ?? minNetaGohm(kvs[0]);
     return {
       devanado:  str(a.devanado),
       asociado:  str(a.asociado),     // "Tierra", "MT", "BT"
       gohm,
-      calif:     str(a.calif) || calificarAislamiento(gohm)
+      calif:     str(a.calif) || calificarAislamiento(gohm, minimo ?? undefined)
     };
   }).filter((a) => a.devanado);
 }
 
 /**
  * 6) Collar caliente / bujes — pérdida máxima del año + detalle por
- * buje (I de salida µA + pérdida mW + fase + devanado). Límite 100 mW.
+ * buje (I de salida µA + pérdida mW + fase + devanado). Límite 100 mW (NETA e IEEE).
  */
 function sanitizarCollar(input) {
   const src = input || {};
@@ -426,8 +419,9 @@ function sanitizarCollar(input) {
 /**
  * 6b) Factor de potencia de BUJES (C1) — métrica canónica para que el FP de los
  * bujes aparezca DISCRIMINADO del FP del transformador en matriz/scorecard/
- * tendencia. La IA lo emite en el bloque "bushing"; el shell deriva el peor
- * tan δ y la peor ΔC1 vs placa al guardar. `null` si el informe no trae bujes.
+ * tendencia. Lo arma `derivarBushing` (medicion.js) desde el bloque "bushing": el peor
+ * FP medido y, contra la PLACA, la peor variación de FP y de capacitancia. Los
+ * campos contra placa son opcionales (99 §285): faltan si el informe no la trae.
  */
 /**
  * Identidad/placa CONGELADA en el informe (no solo en la unidad): un transformador
@@ -458,9 +452,14 @@ function sanitizarIdentidad(input) {
 function sanitizarBushing(input) {
   const src = input || {};
   const fp_max_pct = num(src.fp_max_pct);
-  const dc1_max_pct = num(src.dc1_max_pct); // peor variación de capacitancia vs placa
+  const dc1_max_pct = num(src.dc1_max_pct); // peor variación ABSOLUTA de capacitancia vs placa
   if (fp_max_pct == null && dc1_max_pct == null) return null;
-  return { fp_max_pct, dc1_max_pct };
+  const out = { fp_max_pct, dc1_max_pct };
+  for (const k of ['dc1_aumento_max_pct', 'dfp_placa_max_pct', 'fp_ratio_placa_max', 'bujes_sin_fp_placa', 'bujes_sin_c1_placa']) {
+    const v = num(src[k]);
+    if (v != null) out[k] = v;
+  }
+  return out;
 }
 
 /**
@@ -512,6 +511,10 @@ function sanitizarDrm(input) {
   };
 }
 
+// Relación (%), resistencia (%), aislamiento (GΩ) y collar (mW) leídos sin IA.
+const sanitizarSinConfirmar = (s) => Object.fromEntries(['relacion', 'resistencia', 'aislamiento', 'collar']
+  .map((k) => [k, num(s[k])]).filter(([, v]) => v != null));
+
 /* ─── Informe individual (un año / una visita) ────────────────── */
 
 /**
@@ -547,7 +550,7 @@ export function sanitizarInforme(input) {
   const excitacion  = sanitizarExcitacion(src.excitacion);
   const relacion    = sanitizarRelacion(src.relacion);
   const resistencia = sanitizarResistencia(src.resistencia);
-  const aislamiento = sanitizarAislamiento(src.aislamiento);
+  const aislamiento = sanitizarAislamiento(src.aislamiento, src.identidad && src.identidad.tensiones);
   const collar      = sanitizarCollar(src.collar);
   const bushing     = sanitizarBushing(src.bushing);
   const identidad   = sanitizarIdentidad(src.identidad);
@@ -574,6 +577,11 @@ export function sanitizarInforme(input) {
     resistencia,
     aislamiento,
     collar,
+    // Lo que una persona corrigió en «Editar datos» («collar», «resistencia:AT»…): su valor
+    // manda sobre el de la IA.
+    ...(Array.isArray(src.editados) ? { editados: [...new Set(src.editados.map(str).filter(Boolean))] } : {}),
+    // Lo que leyó el lector local sin saber de qué devanado es: se muestra, no se califica.
+    ...(src.sin_confirmar ? { sin_confirmar: sanitizarSinConfirmar(src.sin_confirmar) } : {}),
     ...(bushing ? { bushing } : {}),
     ...(identidad ? { identidad } : {}), // placa CONGELADA del informe (config móvil)
     drm,

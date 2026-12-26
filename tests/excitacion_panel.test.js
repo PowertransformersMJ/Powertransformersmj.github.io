@@ -2,7 +2,7 @@
 // Mismo enfoque que tand_panel.test.js: se prueban las funciones de dominio sin DOM.
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { nivelDe, fasesDe, perdidasDe, tapsDe, evaluarPatron, analizarExcitacion } from '../assets/js/ui/pruebas/excitacion-panel.js';
+import { lecturaCambio, nivelDe, fasesDe, perdidasDe, tapsDe, evaluarPatron, analizarExcitacion } from '../assets/js/ui/pruebas/excitacion-panel.js';
 
 // Bloque de excitación: 3 series (Fase A/B/C), cada punto {x:TAP, y:mA, extra:{"P (W)":w}}.
 // taps = [[tap, A, B, C, [wA, wB, wC]?], …]
@@ -65,12 +65,11 @@ describe('evaluarPatron · patrón 2+1 + simetría de externas', () => {
     assert.equal(ev.ok, true);
     assert.equal(ev.patron, 'HLH'); // central B la menor
   });
-  test('central la menor en delta también es forma OK (geometría manda, dir informativa)', () => {
+  test('central la menor en delta también es forma OK (manda el núcleo, no la conexión)', () => {
     const ev = evalDe(28, 22, 28, 'delta');
     assert.equal(ev.ok, true);
     assert.equal(ev.patron, 'HLH');
-    assert.equal(ev.dirEsperada, 'LHL'); // libro dice LHL en delta…
-    assert.equal(ev.dirCoincide, false); // …pero NO entra al criterio
+    assert.equal(ev.mn.consolidado.clase, 'b-g');
   });
   test('externas desbalanceadas → roto (posible espira)', () => {
     const ev = evalDe(30, 22, 24, 'estrella'); // Δ ext = |30-24|/27 ≈ 22%
@@ -99,8 +98,7 @@ describe('analizarExcitacion · veredicto + tendencia + pérdidas', () => {
   test('todo sano → 0 fuera de criterio en ambas normas', () => {
     const m = [med(r2021, 'AT · 66 kV', 1, { A: 28, B: 22, C: 28 }, evalDe(28, 22, 28, 'delta'))];
     const d = analizarExcitacion(m);
-    assert.equal(d.porNorma[1].superan, 0); // IEEE
-    assert.equal(d.porNorma[0].superan, 0); // NETA patrón
+    assert.deepEqual(d.porNorma.map((n) => [n.id, n.cumplen, n.investigar + n.vigilar + n.fuera]), [['NETA', 1, 0], ['IEEE', 1, 0]]);
     assert.equal(d.hallazgos.length, 0);
   });
   test('peor caso = mayor Δ externas', () => {
@@ -131,5 +129,19 @@ describe('analizarExcitacion · veredicto + tendencia + pérdidas', () => {
     const t = analizarExcitacion(m).tendencias.find((x) => x.nivel === 'AT · 66 kV');
     assert.equal(t.hayW, false);
     assert.equal(t.dW, null);
+  });
+});
+
+describe('lecturaCambio: qué dice el cambio entre informes', () => {
+  test('una bajada de las tres fases no es «estable»', () => {
+    assert.match(lecturaCambio({ dA: -21.94, dB: -28.59, dC: -19.97 }), /^las 3 fases bajan/);
+  });
+  test('sin cambios de más de 15% → estable', () => {
+    assert.equal(lecturaCambio({ dA: -0.49, dB: -4.02, dC: 0.53 }), 'estable');
+  });
+  test('dos fases, una fase o las tres parejo', () => {
+    assert.match(lecturaCambio({ dA: 20, dB: -18, dC: 1 }), /^cambian A, B/);
+    assert.match(lecturaCambio({ dA: 20, dB: 1, dC: 1, unaFase: 'A' }), /^solo A/);
+    assert.match(lecturaCambio({ dA: 20, dB: 21, dC: 22, uniforme: true }), /suben parejo/);
   });
 });

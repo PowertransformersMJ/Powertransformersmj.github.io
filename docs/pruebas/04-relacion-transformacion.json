@@ -3,15 +3,13 @@
   "nombre": "Relación de transformación (TTR)",
   "orden_scorecard": 4,
   "diagnostico_motor": "canónico (desviación vs placa)",
-
   "_fuente": {
     "datos": "assets/js/domain/pruebas_electricas_schema.js → sanitizarRelacion()",
     "motor_multinorma": "assets/js/domain/pruebas_electricas_multinorma.js → CRITERIOS_MULTINORMA.relacion",
     "scorecard": "assets/js/pruebas-electricas-shell.js → FAMILIAS_SCORE[3]",
     "skill": "skills/pruebas-electricas/relacion-transformacion/",
-    "_nota": "El CÓDIGO manda. Refrescar esta ficha si cambia el código."
+    "_nota": "El código manda: `normas_multinorma` se genera de ese catálogo y una prueba automática vigila que coincidan."
   },
-
   "datos_que_extrae_la_IA": {
     "_descripcion": "Filas por par de devanados. Cada fila trae 3 fases o un valor global (ej. 2020 reporta global por par).",
     "filas": [
@@ -19,7 +17,14 @@
         "devanado": "AT (default)",
         "asociado": "ej. 'MT', 'BT (Terc.)', 'MT (YNyn0)'",
         "tap": "string",
-        "fases": [{ "fase": "A", "valor": "número (relación)", "term": "string", "verificar": "bool" }],
+        "fases": [
+          {
+            "fase": "A",
+            "valor": "número (relación)",
+            "term": "string",
+            "verificar": "bool"
+          }
+        ],
         "global": "número (relación global cuando no hay 3 fases)",
         "global_term": "ej. 'H–X (global)'",
         "desviacion_pct": "número (desviación vs teórica/placa %)",
@@ -27,27 +32,45 @@
       }
     ]
   },
-
   "criterio_y_umbrales": {
-    "metrica_peor_caso": "máx(|desviacion_pct|) entre filas",
-    "criterio_scorecard": "±0.5% vs placa (IEEE C57.152 §7.2.10 / NETA 7.2.2)",
+    "metrica_peor_caso": "La mayor desviación frente a la relación calculada; si el informe no la trae, la mayor diferencia entre fases",
+    "criterio_scorecard": "NETA: ± 0.5% de la relación calculada — IEEE: ± 0.5% de la tensión de placa, en todas las tomas",
     "formula": "%DIF = (relación medida − relación teórica) / relación teórica × 100",
     "umbral_vigente": {
-      "|desviación| ≤ 0.5%": "OK",
-      "|desviación| > 0.5%": "fuera",
-      "_codigo": "calificarRelacion() · UMBRAL_DESBALANCE.relacion = 0.5"
+      "Desviación ≤ 0.5% de la relación calculada": "cumple NETA e IEEE",
+      "Desviación > 0.5%": "fuera de norma",
+      "Más de 0.5% entre bobinas adyacentes": "fuera de norma (NETA)",
+      "Más de 0.5% entre las fases externas": "fuera de norma (IEEE)"
     },
     "normas_multinorma": [
-      { "norma": "ANSI/NETA §7.2.2.D.3", "umbral": "≤0.5% vs teórica/placa", "tipo": "cuantitativo" },
-      { "norma": "IEEE C57.152 §7.2.10", "umbral": "±0.5% (coincide con NETA)", "tipo": "mismo umbral; énfasis en tendencia" }
+      {
+        "norma": "ANSI/NETA ATS-2025 §7.2.2.D.3 · p. 50",
+        "umbral": "± 0.5% de la relación calculada",
+        "tipo": "califica"
+      },
+      {
+        "norma": "ANSI/NETA ATS-2025 §7.2.2.D.3 · p. 50",
+        "umbral": "± 0.5% entre bobinas adyacentes (fases de la misma toma)",
+        "tipo": "califica"
+      },
+      {
+        "norma": "IEEE C57.152-2013 §7.2.10.4 · p. 33",
+        "umbral": "± 0.5% de la tensión de placa, en todas las tomas",
+        "tipo": "califica"
+      },
+      {
+        "norma": "IEEE C57.152-2013 §7.2.10.4 · p. 33",
+        "umbral": "Fases externas: no más de 0.5% de diferencia entre sí",
+        "tipo": "califica"
+      }
     ],
     "pendiente_de_validar": {
-      "_estado": "umbral estable; sin ⚠️ abierto"
+      "calculada": "Sin la relación calculada en el informe solo se comparan las fases entre sí: no basta para aprobar la prueba."
     }
   },
-
   "notas": [
-    "La relación teórica sale de la placa (tensiones nominales) — depende de la IDENTIDAD del informe (config móvil, ADR-014).",
-    "Prueba INDEPENDIENTE — no fusionar."
+    "La relación teórica sale de la placa del propio informe (equipos móviles con varias configuraciones).",
+    "Prueba independiente: no se fusiona.",
+    "Los criterios se muestran separados: NETA (recepción en campo) e IEEE (diagnóstico en campo). El resultado toma el más estricto."
   ]
 }

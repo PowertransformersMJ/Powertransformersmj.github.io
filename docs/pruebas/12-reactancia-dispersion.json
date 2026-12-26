@@ -1,0 +1,64 @@
+{
+  "prueba": "reactancia",
+  "nombre": "Reactancia de dispersión (impedancia de cortocircuito)",
+  "orden_scorecard": 8,
+  "diagnostico_motor": "canónico (diferencia frente a la placa y entre fases)",
+  "_fuente": {
+    "datos": "assets/js/domain/pruebas_electricas_medicion.js → medirBloques().medido.reactancia",
+    "motor_multinorma": "assets/js/domain/pruebas_electricas_multinorma.js → CRITERIOS_MULTINORMA.reactancia",
+    "scorecard": "assets/js/pruebas-electricas-shell.js → FAMILIAS_SCORE[7]",
+    "skill": "skills/pruebas-electricas/",
+    "_nota": "El código manda: `normas_multinorma` se genera de ese catálogo y una prueba automática vigila que coincidan."
+  },
+  "datos_que_extrae_la_IA": {
+    "_descripcion": "La IA emite el bloque «reactancia» con el valor medido y el de placa, en %. null si el informe no la trae.",
+    "dif_placa_pct": "número (mayor diferencia frente a la placa, %)",
+    "dif_promedio_pct": "número (mayor diferencia de una fase frente al promedio, %)"
+  },
+  "criterio_y_umbrales": {
+    "metrica_peor_caso": "La mayor diferencia frente a la placa (ensayo trifásico) o frente al promedio de las fases (ensayo por fase)",
+    "criterio_scorecard": "NETA: Equivalente trifásico: investigar si se aparta más de 3% de la placa — IEEE: Equivalente trifásico: dentro de 3% de la placa",
+    "formula": "Δ% = |X medida − X de placa| / X de placa × 100 · por fase, contra el promedio de las tres",
+    "umbral_vigente": {
+      "Hasta 3% de la placa o del promedio de las fases": "cumple NETA e IEEE",
+      "Más de 3%": "investigar",
+      "Frente al ensayo anterior (IEEE)": "hasta 2% no es significativo · más de 3%, posible movimiento del devanado"
+    },
+    "normas_multinorma": [
+      {
+        "norma": "ANSI/NETA ATS-2025 §7.2.2.D.10 · p. 50",
+        "umbral": "Equivalente trifásico: investigar si se aparta más de 3% de la placa",
+        "tipo": "califica"
+      },
+      {
+        "norma": "ANSI/NETA ATS-2025 §7.2.2.D.10 · p. 50",
+        "umbral": "Cada fase: a no más de 3% del promedio de las tres",
+        "tipo": "califica"
+      },
+      {
+        "norma": "IEEE C57.152-2013 §7.2.12.1.4 · p. 41",
+        "umbral": "Equivalente trifásico: dentro de 3% de la placa",
+        "tipo": "califica"
+      },
+      {
+        "norma": "IEEE C57.152-2013 §7.2.12.1.4 · p. 41",
+        "umbral": "Cada fase: dentro de 3% del promedio de las tres",
+        "tipo": "califica"
+      },
+      {
+        "norma": "IEEE C57.152-2013 §7.2.12.5 · p. 44",
+        "umbral": "Frente al ensayo anterior: hasta 2% de cambio no es significativo · más de 3%, posible movimiento del devanado",
+        "tipo": "califica"
+      }
+    ],
+    "pendiente_de_validar": {
+      "toma": "La placa da la impedancia en la toma nominal: el ensayo debe hacerse en esa misma toma."
+    }
+  },
+  "notas": [
+    "Sirve para ver si un devanado se movió, por ejemplo tras un cortocircuito o un transporte.",
+    "Conviene leerla junto con el SFRA y la capacitancia.",
+    "Prueba independiente: no se fusiona.",
+    "Los criterios se muestran separados: NETA (recepción en campo) e IEEE (diagnóstico en campo). El resultado toma el más estricto."
+  ]
+}

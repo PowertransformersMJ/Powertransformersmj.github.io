@@ -4,45 +4,43 @@
 // Vista ÚNICA y CONDENSADA de la corriente de excitación (espejo del panel
 // tan δ, ADR-029). Un informe puede traer VARIOS bloques de excitación medidos
 // a distinto NIVEL DE TENSIÓN (devanado + tensión de prueba: AT·66 kV, AT·10 kV,
-// MT·34.5 kV) — cada nivel se evalúa con el MISMO criterio (Δ entre fases
-// externas < 10% — IEEE C57.152 comparativo; el corte 50 mA→5% es práctica de
-// campo/test-set, NO norma — TODO-15c) y el patrón 2+1 del núcleo.
+// MT·34.5 kV) — cada nivel se evalúa con el MISMO criterio, separado por norma:
+//   · NETA ATS-2025 §7.2.2.D.6: patrón de dos corrientes similares y una menor.
+//   · IEEE C57.152-2013 §7.2.11.1.1: investigar si las externas difieren más de 10%.
 //
 // Panel de filtros (año/informe · grupo de conexión · NIVEL DE TENSIÓN · fase) y
 // tres vistas:
 //   · PATRÓN DE FASES (eje X = fase A/B/C): barras por informe — muestra la forma
-//     del patrón (HLH estrella / LHL delta) y deja comparar informes.
+//     del patrón (en 3 columnas, HLH) y deja comparar informes.
 //   · TENDENCIA año tras año (eje X = informe): barras por fase — la misma fase
 //     alineada entre años detecta deriva de UNA fase (espira) vs subida UNIFORME
 //     (magnetismo residual / núcleo).
-//   · POR NIVEL DE TENSIÓN (eje X = nivel): Δ entre externas vs guía 5% / límite 10%.
+//   · POR NIVEL DE TENSIÓN (eje X = nivel): Δ entre externas vs 10% (IEEE).
 //
 // Sin estado global; el estado de filtros vive en la closure. DOM puro. Helpers
 // puros y testeables: `nivelDe`, `evaluarPatron`, `analizarExcitacion`.
-// El criterio normativo se REUTILIZA de `pruebas_electricas_semaforo.js` (misma
-// fuente de verdad que el scorecard) — no se duplica el umbral.
+// El criterio se REUTILIZA del catálogo multi-norma (misma fuente de verdad que la
+// tarjeta de calificación) — no se duplica ningún umbral (99 §285).
 // ══════════════════════════════════════════════════════════════
 
-import { UMBRALES } from '../../domain/pruebas_electricas_semaforo.js';
+import { faseDe, kvDevanado } from '../../domain/pruebas_electricas_rotulos.js';
+import { ESTADOS, UMBRALES } from '../../domain/pruebas_electricas_semaforo.js';
+import {
+  evaluarMultiNorma, segmentarPorCuerpo, conteoPorCuerpo, deltaExternas, formaExcitacion
+} from '../../domain/pruebas_electricas_multinorma.js';
+import { esc, COLOR_CUERPO, insigniaCuerpo, citaHtml, resumenConteo } from './normas-html.js';
 
-const U = UMBRALES.excitacion; // { corrienteUmbralMA, deltaBajaCorriente, deltaAltaCorriente, limite, guia }
+const LIMITE = UMBRALES.excitacion.limite; // % entre fases externas (IEEE)
+const LINEA_LIMITE = `IEEE ${LIMITE}% · investigar por encima`;
 
 // Paleta EJECUTIVA / gerencial (igual que el panel tan δ).
 const COLORES = ['#1f3a5f', '#2c6e72', '#6d597a', '#a4694f', '#46734b', '#5d6d7e', '#7a5c4b', '#355c7d', '#4a7c59', '#8c5a6e'];
 // Color por FASE (estable entre vistas): A / B (central) / C.
 const COL_FASE = { A: '#1f3a5f', B: '#a4694f', C: '#2c6e72' };
-// Catálogo MULTI-NORMA de la excitación (emblemas ESTILIZADOS propios, no logos
-// oficiales). NETA fija el criterio CUALITATIVO de patrón; IEEE el comparativo.
-const NORMAS_EXC = [
-  { id: 'neta', acron: 'NETA', nom: 'ANSI/NETA', sub: 'ATS §7.2.2.D.6', criterio: 'patrón 2+1', color: '#2c6e72' },
-  { id: 'ieee', acron: 'IEEE', nom: 'IEEE', sub: 'C57.152 (comparativo)', criterio: `Δ ext ≤ ${U.guia}–${U.limite}%`, color: '#1f3a5f' },
-];
-const CRIT = { guia: U.guia, limite: U.limite, norma: 'IEEE C57.152 · práctica de campo' };
 
 const ORDEN_FASE = ['A', 'B', 'C'];
 const num = (v) => (typeof v === 'number' && isFinite(v) ? v : (v != null && v !== '' && isFinite(Number(v)) ? Number(v) : null));
 const round = (v, d = 2) => { const f = 10 ** d; return Math.round(v * f) / f; };
-const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 const NS = 'http://www.w3.org/2000/svg';
 const el = (t, a) => { const n = document.createElementNS(NS, t); for (const k in a) n.setAttribute(k, a[k]); return n; };
 
@@ -50,14 +48,15 @@ const el = (t, a) => { const n = document.createElementNS(NS, t); for (const k i
 
 // Nivel de tensión de un bloque de excitación = DEVANADO + su tensión NOMINAL.
 // OJO: el "kV" del título es ambiguo — a veces es la tensión de PRUEBA (excitación
-// aplicada, típico 10 kV) y a veces la NOMINAL del devanado. La nominal real se
-// deriva del DEVANADO + el GRUPO VECTORIAL (config): trafo móvil 110/34.5/13.8
-// (estrella) ó 66/34.5/13.8 (delta). El kV ≤ ~20 del título se interpreta como
-// tensión de ensayo (condición), no como identidad del nivel.
+// aplicada, típico 10 kV) y a veces la NOMINAL del devanado. La nominal es la de la
+// PLACA del informe (`kvs`); 66 y 110 agrupan las del equipo móvil (63.5 va con 66). Sin
+// placa, el DEVANADO + el GRUPO VECTORIAL (config): trafo móvil 110/34.5/13.8 (estrella)
+// ó 66/34.5/13.8 (delta). El kV ≤ ~20 del título se interpreta como tensión de ensayo
+// (condición), no como identidad del nivel.
 // "AT por TAP - 66 kV" + delta    → { dev:'AT', kv:66,   testKv:null, label:'AT · 66 kV' }
 // "AT por TAP - 10 kV" + estrella → { dev:'AT', kv:110,  testKv:10,   label:'AT · 110 kV' }
 // "MT por TAP - 34.5 kV"          → { dev:'MT', kv:34.5, testKv:null, label:'MT · 34.5 kV' }
-export function nivelDe(titulo, config) {
+export function nivelDe(titulo, config, kvs) {
   const t = String(titulo || '');
   const md = t.match(/\b(AT|MT|BT|terciario|terc)\b/i);
   let dev = md ? md[1].toUpperCase() : 'AT';
@@ -72,8 +71,16 @@ export function nivelDe(titulo, config) {
   else if (dev === 'MT') kv = esEnsayo ? 34.5 : (tituloKv ?? 34.5);
   else if (dev === 'BT' || dev === 'Terciario') kv = esEnsayo ? 13.8 : (tituloKv ?? 13.8);
   else kv = esEnsayo ? null : tituloKv;
+  if (Array.isArray(kvs) && kvs.length) {
+    const p = kvDevanado(dev === 'Terciario' ? 'BT' : dev, kvs);
+    kv = p == null ? (esEnsayo ? null : tituloKv) : ([66, 110].find((c) => Math.abs(p - c) / c <= 0.05) ?? p);
+  }
   return { dev, kv, testKv, label: kv != null ? `${dev} · ${kv} kV` : dev };
 }
+
+// Fase A/B/C de una serie. Los rótulos que no la nombran con esa letra (H1-H0, 1U-1N, R)
+// los lee el mismo intérprete que usa el veredicto.
+const letraFase = (nombre) => (String(nombre).match(/\b([ABC])\b/) || [])[1] || faseDe(nombre) || (String(nombre).match(/Fase\s*([A-Z])/i) || [])[1];
 
 // Lecturas {A,B,C} (mA) de un bloque de excitación para un TAP dado (o agregadas:
 // promedio por fase si el bloque tiene varias posiciones de TAP). Las series son
@@ -81,7 +88,7 @@ export function nivelDe(titulo, config) {
 export function fasesDe(bloque, tap) {
   const out = {};
   (bloque.series || []).forEach((s) => {
-    const letra = (String(s.nombre).match(/\b([ABC])\b/) || [])[1] || (String(s.nombre).match(/Fase\s*([A-Z])/i) || [])[1];
+    const letra = letraFase(s.nombre);
     if (!letra) return;
     const pts = (s.puntos || []).filter((p) => num(p.y) != null && (tap == null || String(p.x) === String(tap)));
     if (!pts.length) return;
@@ -106,7 +113,7 @@ function wattDe(extra) {
 export function perdidasDe(bloque, tap) {
   const out = {};
   (bloque.series || []).forEach((s) => {
-    const letra = (String(s.nombre).match(/\b([ABC])\b/) || [])[1] || (String(s.nombre).match(/Fase\s*([A-Z])/i) || [])[1];
+    const letra = letraFase(s.nombre);
     if (!letra) return;
     const ws = (s.puntos || [])
       .filter((p) => (tap == null || String(p.x) === String(tap)))
@@ -123,41 +130,34 @@ export function tapsDe(bloque) {
   return [...set].sort((a, b) => (num(a) ?? 0) - (num(b) ?? 0));
 }
 
-// Evalúa el patrón 2+1 de un trío de fases (mA). Externas = A y C (columnas
-// laterales); central = B (columna central). El patrón SANO es 2+1: las dos
-// externas similares + la central distinta. En un núcleo de 3 columnas la central
-// suele ser la MENOR (HLH) porque su camino magnético es el más corto — y eso lo
-// gobierna la GEOMETRÍA del núcleo, NO la conexión: en esta unidad real la central
-// es la menor tanto en estrella como en delta (verificado, datos 450108). Por eso
-// el criterio de APROBACIÓN es la FORMA 2+1 (externas simétricas + central como
-// extremo distinto); la dirección HLH/LHL vs la conexión es solo INFORMATIVA.
-// Simetría entre externas = el MISMO umbral del scorecard (IEEE Std 62, según I).
-// @returns {null|{A,B,C,deltaExt,ratioCentral,corrMax,admisible,externasSimilares,patron,formaOk,dirEsperada,dirCoincide,ok,estado,faseAlta}}
-export function evaluarPatron(fases, config) {
+// Evalúa el patrón de un trío de fases (mA). Externas = A y C (columnas laterales);
+// central = B. En un núcleo de 3 columnas lo esperado es HLH: externas similares y la
+// central MENOR (NETA p. 50, IEEE p. 39), sea cual sea la conexión — en la unidad
+// 450108 se cumple en estrella y en delta. Otra forma (LHL, tres similares) no es una
+// falla: pide confirmar el tipo de núcleo y cómo se conectó el ensayo.
+// El veredicto lo da el MISMO motor de la tarjeta de calificación.
+// @returns {null|{A,B,C,deltaExt,ratioCentral,corrMax,admisible,externasSimilares,patron,formaOk,mn,ok,estado,faseAlta}}
+export function evaluarPatron(fases) {
   const A = num(fases && fases.A), B = num(fases && fases.B), C = num(fases && fases.C);
   if (A == null || B == null || C == null) return null;
   const promExt = (A + C) / 2;
-  const deltaExt = promExt ? Math.abs(A - C) / promExt * 100 : 0;
+  const deltaExt = round(deltaExternas({ A, C }) ?? 0);
   const ratioCentral = promExt ? B / promExt * 100 : 0;
-  const corrMax = Math.max(A, B, C);
-  const admisible = corrMax >= U.corrienteUmbralMA ? U.deltaAltaCorriente : U.deltaBajaCorriente;
-  const externasSimilares = deltaExt <= admisible;
-  const esDelta = /delta/i.test(config || '');
-  const esEstrella = /estrella|wye|star/i.test(config || '');
-  const centralEsMenor = B < A && B < C;
-  const centralEsMayor = B > A && B > C;
-  const formaOk = centralEsMenor || centralEsMayor; // 2+1 presente: central es el extremo distinto
-  const patron = centralEsMenor ? 'HLH' : centralEsMayor ? 'LHL' : 'plano';
-  const dirEsperada = esEstrella ? 'HLH' : esDelta ? 'LHL' : null; // referencia de libro
-  const dirCoincide = dirEsperada ? patron === dirEsperada : true;
-  const ok = externasSimilares && formaOk; // dirección NO entra al criterio
-  const faseAlta = A >= C ? 'A' : 'C'; // externa más alta (candidata a espira si rompe)
+  const forma = formaExcitacion({ A, B, C });
+  const mn = evaluarMultiNorma('excitacion', deltaExt, { forma });
+  const externasSimilares = deltaExt <= LIMITE;
+  const formaOk = forma === 'HLH';
+  const ok = mn.consolidado === ESTADOS.VERDE;
   return {
-    A, B, C, deltaExt: round(deltaExt), ratioCentral: round(ratioCentral), corrMax: round(corrMax),
-    admisible, externasSimilares, patron, formaOk, dirEsperada, dirCoincide, ok,
-    estado: ok ? 'ok' : (!externasSimilares ? 'roto' : 'plano'), faseAlta,
+    A, B, C, deltaExt, ratioCentral: round(ratioCentral), corrMax: round(Math.max(A, B, C)),
+    admisible: LIMITE, externasSimilares, patron: forma === 'similares' ? 'plano' : forma, formaOk, mn, ok,
+    estado: ok ? 'ok' : !externasSimilares ? 'roto' : forma === 'LHL' ? 'atipico' : 'plano',
+    faseAlta: A >= C ? 'A' : 'C', // externa más alta (candidata a espira si rompe)
   };
 }
+
+// Peor de dos tomas: primero el veredicto, después la diferencia entre externas.
+export const esPeor = (a, b) => (a.mn.consolidado.nivel - b.mn.consolidado.nivel || a.deltaExt - b.deltaExt) > 0;
 
 // Causa probable + corroboración para un patrón evaluado (skill 04-diagnostico).
 export function causaPatron(ev, tendNivel) {
@@ -165,10 +165,23 @@ export function causaPatron(ev, tendNivel) {
   if (!ev.externasSimilares) {
     return `externas ${ev.faseAlta === 'A' ? 'A>C' : 'C>A'} desbalanceadas (Δ=${ev.deltaExt}%): posible espira en cortocircuito en la fase alta — corroborar con relación (TTR) y resistencia de devanados; defecto de núcleo si la TTR está OK`;
   }
-  if (!ev.formaOk) return 'patrón plano (la central NO se distingue de las externas): se pierde el 2+1 esperado — verificar conexión/desmagnetización antes de medir';
+  if (ev.patron === 'LHL') return 'la fase central es la MAYOR: no es el patrón típico de 3 columnas — confirmar el tipo de núcleo y la conexión del ensayo (neutro, tercer terminal a tierra; IEEE C57.152 p. 39)';
+  if (!ev.formaOk) return 'la central NO se distingue de las externas: en 3 columnas debería ser la menor — confirmar el tipo de núcleo y la conexión del ensayo, y desmagnetizar antes de repetir (IEEE C57.152 p. 34 y 39)';
   if (tendNivel && tendNivel.uniforme) return 'las 3 fases suben uniformemente vs baseline: probable magnetismo residual (desmagnetizar y repetir) o cambio global de núcleo';
   if (tendNivel && tendNivel.unaFase) return `solo ${tendNivel.unaFase} se aparta del baseline: vigilar esa fase — cruzar con TTR y R de devanados`;
-  return 'patrón 2+1 coherente y externas simétricas: sano';
+  return 'externas similares y central menor: patrón esperado';
+}
+
+// Qué dice el cambio entre el informe más antiguo y el último, por fase. Una bajada
+// de las tres también es un cambio: antes salía como «estable».
+export function lecturaCambio(t) {
+  if (t.uniforme) return 'las 3 fases suben parejo (posible magnetismo residual)';
+  if (t.unaFase) return `solo ${t.unaFase} se aparta (vigilar esa fase)`;
+  const d = [['A', t.dA], ['B', t.dB], ['C', t.dC]].filter(([, v]) => v != null);
+  const fuera = d.filter(([, v]) => Math.abs(v) > 15);
+  if (!fuera.length) return 'estable';
+  if (fuera.length === 3 && fuera.every(([, v]) => v < 0)) return 'las 3 fases bajan: confirmar que se midió con la misma tensión y en la misma toma';
+  return `cambian ${fuera.map(([f]) => f).join(', ')}: comparar con la misma tensión y toma, y vigilar`;
 }
 
 // Análisis MULTI-NORMA de la excitación a partir de las mediciones VISIBLES.
@@ -177,19 +190,17 @@ export function analizarExcitacion(medsVis) {
   const M = (medsVis || []).filter((m) => m.ev);
   if (!M.length) return null;
   const peor = M.reduce((a, b) => (b.ev.deltaExt > a.ev.deltaExt ? b : a));
-  const okPatron = M.filter((m) => m.ev.ok).length;
-  const okIeee = M.filter((m) => m.ev.externasSimilares).length;
-  const porNorma = [
-    { nm: NORMAS_EXC[0], cumplen: okPatron, superan: M.length - okPatron, total: M.length },
-    { nm: NORMAS_EXC[1], cumplen: okIeee, superan: M.length - okIeee, total: M.length },
-  ];
+  const porNorma = conteoPorCuerpo(M.map((m) => m.ev.mn));
   // Tendencia por nivel: corriente media por fase del baseline (informe + antiguo) al último.
   const niveles = [...new Set(M.map((m) => m.nivel))];
   const tendencias = niveles.map((nivel) => {
     const serie = M.filter((m) => m.nivel === nivel);
     const porRep = [...new Map(serie.map((m) => [m.rep.id, m])).values()];
     if (porRep.length < 2) return { nivel, n: porRep.length };
-    const ini = porRep[0].ev, fin = porRep[porRep.length - 1].ev;
+    // El cambio se mide con las corrientes de cada informe, no con la toma del peor caso.
+    const ini = porRep[0].fases || porRep[0].ev, fin = porRep[porRep.length - 1].fases || porRep[porRep.length - 1].ev;
+    // 15% y 10% son práctica de campo (ni NETA ni IEEE dan un número para el cambio
+    // entre ensayos): orientan el comentario, no califican.
     const camb = (a, b) => (a ? round((b - a) / a * 100) : null);
     const dA = camb(ini.A, fin.A), dB = camb(ini.B, fin.B), dC = camb(ini.C, fin.C);
     const cambios = [dA, dB, dC].filter((v) => v != null);
@@ -246,38 +257,40 @@ function renderAnalisis(box, datos) {
   card.appendChild(head);
   // Sellos por norma.
   const sellos = document.createElement('div'); sellos.className = 'pe-sellos';
-  porNorma.forEach(({ nm, cumplen, superan, total }) => {
-    const c = document.createElement('div'); c.className = 'pe-sello-card'; c.style.setProperty('--c', nm.color);
-    c.appendChild(medallaNorma(nm.color, nm.acron));
-    const cls = superan === 0 ? 'ok' : (cumplen / total >= 0.8 ? 'warn' : 'bad');
+  porNorma.forEach((n) => {
+    const color = COLOR_CUERPO[n.id];
+    const c = document.createElement('div'); c.className = 'pe-sello-card'; c.style.setProperty('--c', color);
+    c.appendChild(medallaNorma(color, n.id));
+    const res = resumenConteo(n);
     const info = document.createElement('div'); info.className = 'pe-sello-info';
     info.innerHTML =
-      `<div class="pe-sello-nom">${esc(nm.nom)}</div>` +
-      `<div class="pe-sello-sub">${esc(nm.sub)}</div>` +
-      `<div class="pe-sello-crit">${esc(nm.criterio)}</div>` +
-      `<div class="pe-sello-res pe-${cls}"><b>${cumplen}/${total}</b> cumplen${superan ? ` · ${superan} a revisar` : ''}</div>`;
+      `<div class="pe-sello-nom">${esc(n.nombre)}</div>` +
+      n.opticas.map((o) => `<div class="pe-sello-crit">${esc(o.umbral)}</div><div class="pe-sello-sub">${citaHtml(o)}</div>`).join('') +
+      `<div class="pe-sello-res pe-${res.clase}">${res.html}</div>`;
     c.appendChild(info); sellos.appendChild(c);
   });
   card.appendChild(sellos);
   // Conclusión: peor caso.
   let nivel, frase;
-  const rotos = M.filter((m) => !m.ev.ok).length;
-  if (rotos === 0) { nivel = 'ok'; frase = 'Patrón 2+1 coherente y externas simétricas en todas las mediciones: excitación SANA (sin defecto evidente de núcleo ni espira).'; }
-  else { nivel = peor.ev.deltaExt > peor.ev.admisible * 2 ? 'bad' : 'warn';
-    frase = `${rotos} medición(es) con patrón fuera de criterio. La excitación SOLA = INVESTIGAR; se vuelve diagnóstico de espira en corto solo si converge con TTR desviada y/o R de devanados anómala (skill 04).`; }
+  const rotos = M.filter((m) => !m.ev.externasSimilares).length;
+  const atipicos = M.filter((m) => m.ev.externasSimilares && !m.ev.ok).length;
+  if (rotos) { nivel = 'warn';
+    frase = `${rotos} medición(es) con las fases externas a más de ${LIMITE}%: IEEE pide investigar. La excitación sola no confirma una espira en corto; hace falta que la relación (TTR) o la resistencia de devanados también salgan desviadas.`; }
+  else if (atipicos) { nivel = 'warn'; frase = `${atipicos} medición(es) con un patrón distinto del típico de 3 columnas: confirmar el tipo de núcleo y la conexión del ensayo.`; }
+  else { nivel = 'ok'; frase = `Todas las mediciones cumplen: externas a ≤ ${LIMITE}% entre sí (IEEE) y patrón de dos corrientes similares y una menor (NETA e IEEE).`; }
   const concl = document.createElement('div'); concl.className = `pe-conclusion pe-${nivel}`;
   const l1 = document.createElement('div'); l1.className = 'pe-concl-frase'; l1.textContent = frase;
   const l2 = document.createElement('div'); l2.className = 'pe-concl-meta';
-  l2.textContent = `Peor caso: Δ externas ${peor.ev.deltaExt}% (admisible ${peor.ev.admisible}% · I máx ${peor.ev.corrMax} mA) · ${peor.nivel} · ${peor.rep.label}${peor.rep.config ? ' (' + peor.rep.config + ')' : ''} · patrón ${peor.ev.patron}.`;
+  l2.textContent = `Peor caso: Δ externas ${peor.ev.deltaExt}% (IEEE investiga por encima de ${LIMITE}% · I máx ${peor.ev.corrMax} mA) · ${peor.nivel} · ${peor.rep.label}${peor.rep.config ? ' (' + peor.rep.config + ')' : ''}${peor.tap != null ? ' · toma ' + peor.tap : ''} · patrón ${peor.ev.patron}.`;
   concl.append(l1, l2); card.appendChild(concl);
   // Localización del hallazgo.
   const loc = document.createElement('div'); loc.className = 'pe-analisis-loc';
   if (hallazgos.length) {
     const items = hallazgos.slice(0, 5).map((x) =>
-      `<li><b>${esc(x.nivel)}</b> · ${esc(x.rep.label)} — Δ ${x.ev.deltaExt}% (A=${x.ev.A}, B=${x.ev.B}, C=${x.ev.C} mA): ${esc(x.causa)}</li>`).join('');
+      `<li><b>${esc(x.nivel)}</b> · ${esc(x.rep.label)}${x.tap != null ? ` · toma ${esc(String(x.tap))}` : ''} — Δ ${x.ev.deltaExt}% (A=${x.ev.A}, B=${x.ev.B}, C=${x.ev.C} mA): ${esc(x.causa)}</li>`).join('');
     loc.innerHTML = `<div class="pe-loc-h">Localización del hallazgo — patrón fuera de criterio</div><ul>${items}</ul>`;
   } else {
-    loc.innerHTML = `<div class="pe-loc-h">Localización</div><p>Ningún patrón roto: las externas se mantienen simétricas y la central conserva su posición. Excitación homogénea.</p>`;
+    loc.innerHTML = `<div class="pe-loc-h">Localización</div><p>Las externas se mantienen similares y la central es la menor en todas las mediciones.</p>`;
   }
   card.appendChild(loc);
   // Tendencia por nivel (deriva de una fase vs subida uniforme).
@@ -285,19 +298,18 @@ function renderAnalisis(box, datos) {
   if (tconDato.length) {
     const td = document.createElement('div'); td.className = 'pe-analisis-extra';
     const partes = tconDato.map((t) => {
-      const dir = t.uniforme ? 'las 3 fases ↑ uniforme (posible magnetismo residual)' : t.unaFase ? `solo ${t.unaFase} se aparta (vigilar esa fase)` : 'estable / cambios menores';
+      const dir = lecturaCambio(t);
       const wTxt = t.hayW ? ` · pérdidas Σ ${t.wIni}→${t.wFin} W (Δ ${t.dW}%)` : '';
       return `<b>${esc(t.nivel)}</b>: ΔA=${t.dA}%, ΔB=${t.dB}%, ΔC=${t.dC}% (${esc(t.iniRep.label)}→${esc(t.finRep.label)}) — ${dir}${wTxt}`;
     }).join('<br>');
-    td.innerHTML = `<b>Tendencia vs baseline</b> (cambio de decenas de % = alarma aunque el patrón parezca correcto, IEEE C57.152):<br>${partes}`;
+    td.innerHTML = `<b>Cambio frente al informe más antiguo</b> (se marca desde 15%: práctica de campo; IEEE, p. 39, pide comparar con ensayos previos, sin dar un número):<br>${partes}`;
     card.appendChild(td);
   }
   // Caveat.
   const cav = document.createElement('div'); cav.className = 'pe-analisis-cav';
-  cav.innerHTML = '⚠️ <b>Comparar solo a IGUAL devanado y tensión de prueba</b> (por eso se discrimina por nivel): el nivel = devanado + su nominal según el grupo vectorial (AT 110 kV estrella / AT 66 kV delta · MT 34.5 kV · BT 13.8 kV); el "10 kV" de algunos títulos es la <b>tensión de ensayo</b>, no el nivel. ' +
+  cav.innerHTML = '⚠️ <b>Comparar solo a IGUAL devanado y tensión de prueba</b> (por eso se discrimina por nivel): el nivel = devanado + su tensión nominal de placa; el "10 kV" de algunos títulos es la <b>tensión de ensayo</b>, no el nivel. ' +
     'La prueba es muy sensible al <b>magnetismo residual</b> — debe desmagnetizarse antes de medir, sobre todo tras pruebas DC (IR, R de devanados). ' +
-    'El patrón sano es <b>2+1</b> (externas A–C simétricas + central distinta); en este núcleo de 3 columnas la <b>central (B) es la menor</b> en estrella Y en delta (lo gobierna la geometría del núcleo, no la conexión), por eso la dirección HLH/LHL es informativa, no criterio. ' +
-    `Umbrales Δ ${U.guia}–${U.limite}% ⚠️ a verificar contra la edición de norma del director / dato de fábrica.`;
+    'En un núcleo de 3 columnas lo esperado es externas (A–C) similares y <b>central (B) menor</b>, tanto en estrella como en delta (IEEE C57.152 p. 39). En otros núcleos (5 columnas o acorazado) el patrón cambia y el 10% no aplica igual.';
   card.appendChild(cav);
   box.appendChild(card);
 }
@@ -312,12 +324,12 @@ export function montarPanelExcitacion(cont, items) {
   // Aplana a mediciones {rep, nivel, tap, fases, ev}. Una por (informe × nivel × TAP).
   const reps = (Array.isArray(items) ? items : [])
     .filter((it) => it && Array.isArray(it.excs) && it.excs.length)
-    .map((it, i) => ({ id: it.id, label: it.label, ano: it.ano, config: it.config || '', color: COLORES[i % COLORES.length], excs: it.excs }));
+    .map((it, i) => ({ id: it.id, label: it.label, ano: it.ano, config: it.config || '', kvs: it.kvs, color: COLORES[i % COLORES.length], excs: it.excs }));
   if (!reps.length) { cont.innerHTML = '<p class="muted small">Aún no hay corriente de excitación extraída para esta unidad.</p>'; return; }
 
   const meds = [];
   reps.forEach((r) => r.excs.forEach((ex) => {
-    const niv = nivelDe(ex.titulo, r.config);
+    const niv = nivelDe(ex.titulo, r.config, r.kvs);
     const taps = tapsDe(ex.bloque);
     const lista = taps.length ? taps : [null];
     lista.forEach((tap) => {
@@ -353,20 +365,22 @@ export function montarPanelExcitacion(cont, items) {
     const ids = new Set(repsVis().map((r) => r.id));
     return meds.filter((m) => ids.has(m.rep.id) && sel.nivel.has(m.nivel));
   };
-  // Mediciones agregadas por (rep × nivel) — promedio por fase sobre TAPs visibles —
-  // para las vistas de patrón/tendencia (una barra-trío por informe×nivel).
+  // Mediciones agregadas por (rep × nivel) para las vistas de patrón/tendencia: la barra
+  // es el promedio por fase sobre los TAPs visibles, pero el veredicto es el de la PEOR
+  // toma (un promedio esconde la toma con la espira en corto).
   const medsAgg = () => {
     const vis = medsVis();
     const byKey = new Map();
     vis.forEach((m) => {
       const k = m.rep.id + '|' + m.nivel;
-      if (!byKey.has(k)) byKey.set(k, { rep: m.rep, nivel: m.nivel, acc: { A: [], B: [], C: [] }, accW: { A: [], B: [], C: [] } });
+      if (!byKey.has(k)) byKey.set(k, { rep: m.rep, nivel: m.nivel, peor: null, acc: { A: [], B: [], C: [] }, accW: { A: [], B: [], C: [] } });
+      if (m.ev && (!byKey.get(k).peor || esPeor(m.ev, byKey.get(k).peor.ev))) byKey.get(k).peor = m;
       ORDEN_FASE.forEach((f) => { if (m.fases[f] != null) byKey.get(k).acc[f].push(m.fases[f]); if (m.wfases && m.wfases[f] != null) byKey.get(k).accW[f].push(m.wfases[f]); });
     });
     return [...byKey.values()].map((g) => {
       const fases = {}, wfases = {};
       ORDEN_FASE.forEach((f) => { if (g.acc[f].length) fases[f] = g.acc[f].reduce((a, b) => a + b, 0) / g.acc[f].length; if (g.accW[f].length) wfases[f] = g.accW[f].reduce((a, b) => a + b, 0) / g.accW[f].length; });
-      return { rep: g.rep, nivel: g.nivel, fases, wfases, ev: evaluarPatron(fases, g.rep.config) };
+      return { rep: g.rep, nivel: g.nivel, fases, wfases, tap: g.peor ? g.peor.tap : null, ev: g.peor ? g.peor.ev : null };
     });
   };
 
@@ -393,15 +407,17 @@ export function montarPanelExcitacion(cont, items) {
     for (let i = 0; i <= 4; i++) { const v = ymax * i / 4, yy = Y(v); svg.appendChild(el('line', { x1: L, y1: yy, x2: W - R, y2: yy, stroke: '#e7ebf0' }));
       const tx = el('text', { x: L - 8, y: yy + 4, fill: '#8a97a5', 'font-size': 10, 'text-anchor': 'end', 'font-family': 'IBM Plex Mono, monospace' }); tx.textContent = v.toFixed(1); svg.appendChild(tx); }
     fasesList.forEach((f, i) => { const tx = el('text', { x: X(i), y: H - B + 18, fill: '#5b6876', 'font-size': 11, 'font-weight': 600, 'text-anchor': 'middle' }); tx.textContent = 'Fase ' + f + (f === 'B' ? ' (central)' : ''); svg.appendChild(tx); });
-    svg.appendChild(Object.assign(el('text', { x: (L + W - R) / 2, y: H - 6, fill: '#5b6876', 'font-size': 10, 'text-anchor': 'middle' }), { textContent: 'Fase (patrón esperado 2+1: central ≠ externas; externas similares) — mA →' }));
+    svg.appendChild(Object.assign(el('text', { x: (L + W - R) / 2, y: H - 6, fill: '#5b6876', 'font-size': 10, 'text-anchor': 'middle' }), { textContent: 'Fase (esperado: externas similares y central menor) — mA →' }));
     const slotW = innerW / Math.max(n, 1), nb = groups.length, bw = Math.min(slotW * 0.82 / Math.max(nb, 1), 26), y0 = Y(0);
     fasesList.forEach((f, i) => { groups.forEach((g, k) => {
       const v = g.fases[f]; if (v == null) return;
       const cx = X(i) - (nb * bw) / 2 + (k + 0.5) * bw, yy = Y(v);
-      const roto = g.ev && !g.ev.ok;
-      const rect = el('rect', { x: cx - bw / 2, y: yy, width: Math.max(bw - 1, 1), height: Math.max(y0 - yy, 0), fill: roto ? '#c0392b' : g.rep.color, rx: 1 });
+      // Rojo: externas a más del 10% (IEEE manda investigar). Ámbar: solo la forma no es
+      // la típica, y eso pide confirmar el núcleo y la conexión, no es una falla.
+      const roto = g.ev && !g.ev.externasSimilares, atipico = g.ev && !roto && !g.ev.ok;
+      const rect = el('rect', { x: cx - bw / 2, y: yy, width: Math.max(bw - 1, 1), height: Math.max(y0 - yy, 0), fill: roto ? '#c0392b' : atipico ? '#b07d12' : g.rep.color, rx: 1 });
       if (roto) { rect.setAttribute('stroke', '#7f1d1d'); rect.setAttribute('stroke-width', '1'); }
-      rect.appendChild(el('title', {})).textContent = `${g.nivel} · ${g.rep.label} · Fase ${f}: ${round(v, 2)} mA — patrón ${g.ev ? g.ev.patron : '—'} (Δ ext ${g.ev ? g.ev.deltaExt : '—'}%)`;
+      rect.appendChild(el('title', {})).textContent = `${g.nivel} · ${g.rep.label} · Fase ${f}: ${round(v, 2)} mA (promedio de las tomas) — peor toma: patrón ${g.ev ? g.ev.patron : '—'}, Δ ext ${g.ev ? g.ev.deltaExt : '—'}%`;
       svg.appendChild(rect); }); });
     return svg;
   }
@@ -440,7 +456,7 @@ export function montarPanelExcitacion(cont, items) {
   }
 
   // ── Vista POR NIVEL DE TENSIÓN: eje X = nivel, barras por informe = Δ externas (%)
-  // vs guía 5% / límite 10%. ──
+  // vs el 10% de IEEE. ──
   function svgPorNivel(agg) {
     const nivs = [...new Set(agg.map((g) => g.nivel))].sort();
     const groups = agg.filter((g) => g.ev);
@@ -453,7 +469,7 @@ export function montarPanelExcitacion(cont, items) {
     if (row.length) legRows.push(row);
     const T = legRows.length * 16 + 12, H = T + 250;
     const allY = groups.map((g) => g.ev.deltaExt);
-    const ymax = Math.max(Math.max(...allY) * 1.2, CRIT.limite * 1.15);
+    const ymax = Math.max(Math.max(...allY) * 1.2, LIMITE * 1.15);
     const Y = (v) => T + (1 - v / ymax) * (H - T - B);
     const n = nivs.length, innerW = W - L - R, X = (i) => L + (i + 0.5) * (innerW / n);
     const svg = el('svg', { viewBox: `0 0 ${W} ${H}` });
@@ -462,23 +478,23 @@ export function montarPanelExcitacion(cont, items) {
       const tx = el('text', { x: it.x + 16, y: y + 1, fill: '#5b6876', 'font-size': 10 }); tx.textContent = it.txt; svg.appendChild(tx); }); });
     for (let i = 0; i <= 4; i++) { const v = ymax * i / 4, yy = Y(v); svg.appendChild(el('line', { x1: L, y1: yy, x2: W - R, y2: yy, stroke: '#e7ebf0' }));
       const tx = el('text', { x: L - 8, y: yy + 4, fill: '#8a97a5', 'font-size': 10, 'text-anchor': 'end', 'font-family': 'IBM Plex Mono, monospace' }); tx.textContent = v.toFixed(1); svg.appendChild(tx); }
-    [[CRIT.limite, '#c0392b', `límite ${CRIT.limite}% · ${CRIT.norma}`], [CRIT.guia, '#b07d12', `guía ${CRIT.guia}%`]].forEach(([v, c, lbl]) => { if (v <= ymax) {
+    [[LIMITE, '#c0392b', LINEA_LIMITE]].forEach(([v, c, lbl]) => { if (v <= ymax) {
       svg.appendChild(el('line', { x1: L, y1: Y(v), x2: W - R, y2: Y(v), stroke: c, 'stroke-width': 1, 'stroke-dasharray': '5 4' }));
       const tx = el('text', { x: W - R, y: Y(v) - 4, fill: c, 'font-size': 9, 'text-anchor': 'end' }); tx.textContent = lbl; svg.appendChild(tx); } });
     nivs.forEach((nv, i) => { const tx = el('text', { x: X(i), y: H - B + 18, fill: '#5b6876', 'font-size': 10, 'text-anchor': 'middle' }); tx.textContent = nv; svg.appendChild(tx); });
     svg.appendChild(Object.assign(el('text', { x: (L + W - R) / 2, y: H - 6, fill: '#5b6876', 'font-size': 10, 'text-anchor': 'middle' }), { textContent: 'Nivel de tensión — Δ entre externas (%) →' }));
     const slotW = innerW / Math.max(n, 1), nb = repsCon.length, bw = Math.min(slotW * 0.82 / Math.max(nb, 1), 20), y0 = Y(0);
-    let total = 0, sobre = 0, enGuia = 0;
+    let total = 0, sobre = 0;
     nivs.forEach((nv, i) => { repsCon.forEach((r, k) => {
       const g = groups.find((x) => x.nivel === nv && x.rep.id === r.id); if (!g) return;
-      const v = g.ev.deltaExt; total++; const over = v > CRIT.limite, warn = !over && v > CRIT.guia; if (over) sobre++; else if (warn) enGuia++;
+      const v = g.ev.deltaExt; total++; const over = v > LIMITE; if (over) sobre++;
       const cx = X(i) - (nb * bw) / 2 + (k + 0.5) * bw, yy = Y(v);
       const rect = el('rect', { x: cx - bw / 2, y: yy, width: Math.max(bw - 1, 1), height: Math.max(y0 - yy, 0), fill: over ? '#c0392b' : r.color, rx: 1 });
       if (over) { rect.setAttribute('stroke', '#7f1d1d'); rect.setAttribute('stroke-width', '1'); }
-      const estado = over ? `SUPERA límite (${CRIT.limite}%)` : warn ? `sobre guía (${CRIT.guia}%)` : 'dentro de norma';
-      rect.appendChild(el('title', {})).textContent = `${nv} · ${r.label}: Δ ${v}% (admisible ${g.ev.admisible}%, I máx ${g.ev.corrMax} mA) — ${estado}`;
+      const estado = over ? `más de ${LIMITE}%: investigar (IEEE)` : 'cumple IEEE';
+      rect.appendChild(el('title', {})).textContent = `${nv} · ${r.label}: Δ ${v}% (I máx ${g.ev.corrMax} mA) — ${estado}`;
       svg.appendChild(rect); }); });
-    return { svg, total, sobre, guia: enGuia };
+    return { svg, total, sobre };
   }
 
   // ── Vista Δ POR POSICIÓN DE TAP: eje X = posición del TAP, eje Y = Δ entre fases
@@ -504,7 +520,7 @@ export function montarPanelExcitacion(cont, items) {
     legItems.forEach((it) => { const w = 18 + it.txt.length * 6 + 16; if (lx + w > W - R && row.length) { legRows.push(row); row = []; lx = L; } row.push({ ...it, x: lx }); lx += w; });
     if (row.length) legRows.push(row);
     const T = legRows.length * 16 + 12, H = T + 260;
-    const ymax = Math.max(Math.max(...allD) * 1.2, CRIT.limite * 1.15);
+    const ymax = Math.max(Math.max(...allD) * 1.2, LIMITE * 1.15);
     const Y = (v) => T + (1 - v / ymax) * (H - T - B);
     const n = taps.length, innerW = W - L - R, X = (i) => L + (n === 1 ? innerW / 2 : (i) * (innerW / (n - 1)));
     const svg = el('svg', { viewBox: `0 0 ${W} ${H}` });
@@ -513,7 +529,7 @@ export function montarPanelExcitacion(cont, items) {
       const tx = el('text', { x: it.x + 16, y: y + 1, fill: '#5b6876', 'font-size': 10 }); tx.textContent = it.txt; svg.appendChild(tx); }); });
     for (let i = 0; i <= 4; i++) { const v = ymax * i / 4, yy = Y(v); svg.appendChild(el('line', { x1: L, y1: yy, x2: W - R, y2: yy, stroke: '#e7ebf0' }));
       const tx = el('text', { x: L - 8, y: yy + 4, fill: '#8a97a5', 'font-size': 10, 'text-anchor': 'end', 'font-family': 'IBM Plex Mono, monospace' }); tx.textContent = v.toFixed(2); svg.appendChild(tx); }
-    [[CRIT.limite, '#c0392b', `límite ${CRIT.limite}% · ${CRIT.norma}`], [CRIT.guia, '#b07d12', `guía ${CRIT.guia}%`]].forEach(([v, c, lbl]) => { if (v <= ymax) {
+    [[LIMITE, '#c0392b', LINEA_LIMITE]].forEach(([v, c, lbl]) => { if (v <= ymax) {
       svg.appendChild(el('line', { x1: L, y1: Y(v), x2: W - R, y2: Y(v), stroke: c, 'stroke-width': 1, 'stroke-dasharray': '5 4' }));
       const tx = el('text', { x: W - R, y: Y(v) - 4, fill: c, 'font-size': 9, 'text-anchor': 'end' }); tx.textContent = lbl; svg.appendChild(tx); } });
     const tapIdx = new Map(taps.map((t, i) => [t, i]));
@@ -524,13 +540,13 @@ export function montarPanelExcitacion(cont, items) {
       if (!pts.length) return;
       const d = pts.map((p) => `${X(tapIdx.get(p.tap))},${Y(p.d)}`).join(' ');
       svg.appendChild(el('polyline', { points: d, fill: 'none', stroke: g.rep.color, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
-      pts.forEach((p) => { const over = p.d > CRIT.limite, warn = !over && p.d > CRIT.guia;
+      pts.forEach((p) => { const over = p.d > LIMITE;
         const c = el('circle', { cx: X(tapIdx.get(p.tap)), cy: Y(p.d), r: over ? 3.6 : 2.8, fill: over ? '#c0392b' : g.rep.color, stroke: '#fff', 'stroke-width': over ? 1 : 0.6 });
-        c.appendChild(el('title', {})).textContent = `${g.rep.label} · TAP ${p.tap}: Δ ${p.d}% (A=${round(p.A, 2)}, B=${round(p.B, 2)}, C=${round(p.C, 2)} mA)${over ? ' — SUPERA límite' : warn ? ' — sobre guía' : ''}`;
+        c.appendChild(el('title', {})).textContent = `${g.rep.label} · TAP ${p.tap}: Δ ${p.d}% (A=${round(p.A, 2)}, B=${round(p.B, 2)}, C=${round(p.C, 2)} mA)${over ? ' — investigar (IEEE)' : ''}`;
         svg.appendChild(c); });
     });
-    const total = serie.length, sobre = serie.filter((m) => m.ev.deltaExt > CRIT.limite).length, guia = serie.filter((m) => m.ev.deltaExt > CRIT.guia && m.ev.deltaExt <= CRIT.limite).length;
-    return { svg, nivel, varios: nivs.length > 1, total, sobre, guia };
+    const total = serie.length, sobre = serie.filter((m) => m.ev.deltaExt > LIMITE).length;
+    return { svg, nivel, varios: nivs.length > 1, total, sobre };
   }
 
   // ── Vista TABLA DE VALORES: los valores CRUDOS del informe (corriente mA y/o
@@ -553,7 +569,7 @@ export function montarPanelExcitacion(cont, items) {
       const card = document.createElement('div'); card.className = 'pe-tabla-card';
       const cab = document.createElement('div'); cab.className = 'pe-tabla-cab';
       const peor = g.rows.reduce((a, b) => (b.ev && (!a.ev || b.ev.deltaExt > a.ev.deltaExt) ? b : a), g.rows[0]);
-      const estado = peor.ev ? (!peor.ev.ok ? (peor.ev.deltaExt > peor.ev.admisible * 2 ? 'bad' : 'warn') : 'ok') : 'ok';
+      const estado = g.rows.some((m) => m.ev && !m.ev.ok) ? 'warn' : 'ok';
       const wNota = (verW && !tieneW) ? '<span class="pe-tabla-badge is-warn">sin pérdidas (W) en este informe</span>' : '';
       cab.innerHTML = `<div class="pe-tabla-ttl">${esc(g.rep.label)}${g.rep.config ? ' · ' + esc(g.rep.config) : ''} <span class="niv">${esc(g.nivel)}</span></div>` +
         `<div class="pe-tabla-meta">${wNota}<span class="pe-tabla-badge is-${estado}">Δ ext máx ${peor.ev ? peor.ev.deltaExt : '—'}% · patrón ${peor.ev ? peor.ev.patron : '—'}</span></div>`;
@@ -571,7 +587,7 @@ export function montarPanelExcitacion(cont, items) {
       const tb = document.createElement('tbody');
       const sumMa = {}, sumW = {}; fasesList.forEach((f) => { sumMa[f] = []; sumW[f] = []; });
       g.rows.forEach((m) => {
-        const ev = m.ev; const dcls = !ev ? '' : ev.deltaExt > CRIT.limite ? 'd-bad' : ev.deltaExt > CRIT.guia ? 'd-warn' : 'd-ok';
+        const ev = m.ev; const dcls = dClsExt(ev && ev.deltaExt);
         const wf = m.wfases || {};
         let sumWtap = 0, hayW = false;
         const cels = colsFase.map((c) => {
@@ -616,9 +632,9 @@ export function montarPanelExcitacion(cont, items) {
     const r = svgDesviacionTAP(medsN);
     if (!r || !r.svg) { wrap.appendChild(sinDatos('Sin desviaciones para los filtros activos.')); return wrap; }
     wrap.appendChild(r.svg);
-    const ok = r.total - r.sobre - r.guia; const partes = [`${ok}/${r.total} posiciones dentro de norma`];
-    if (r.guia) partes.push(`${r.guia} sobre guía`); if (r.sobre) partes.push(`${r.sobre} SUPERA límite`);
-    const vd = sinDatos(`Criterio IEEE Std 62 / C57.12.90 (≤ ${CRIT.limite}%): ${partes.join(' · ')}.`); vd.style.margin = '4px 0 0';
+    const partes = [`${r.total - r.sobre}/${r.total} posiciones cumplen`];
+    if (r.sobre) partes.push(`${r.sobre} por investigar`);
+    const vd = sinDatos(`IEEE C57.152 p. 34 (externas ≤ ${LIMITE}%): ${partes.join(' · ')}.`); vd.style.margin = '4px 0 0';
     wrap.appendChild(vd); return wrap;
   };
 
@@ -631,19 +647,19 @@ export function montarPanelExcitacion(cont, items) {
   const avgN = (arr) => { const a = arr.filter((v) => v != null); return a.length ? a.reduce((x, y) => x + y, 0) / a.length : null; };
   const r2 = (v) => (v == null ? null : round(v, 2));
   const fmtN = (v) => (v == null ? '—' : round(v, 2));
-  const dClsExt = (d) => (d == null ? '' : d > CRIT.limite ? 'd-bad' : d > CRIT.guia ? 'd-warn' : 'd-ok');
-  const EST_TXT = { ok: 'Cumple', warn: 'Vigilar', bad: 'No cumple', na: 's/d' };
-  const badgeEstado = (e) => { const b = document.createElement('span'); b.className = 'pe-tabla-badge is-' + (e === 'na' ? 'warn' : e); b.textContent = EST_TXT[e] || e; return b; };
-  const chipNorma = (acron, cumple, sub) => {
-    const c = document.createElement('span'); c.className = 'pe-fus-chip is-' + (cumple ? 'ok' : 'bad');
-    c.textContent = (cumple ? '✓ ' : '✕ ') + acron; c.title = `${acron} · ${sub} — ${cumple ? 'cumple' : 'no cumple'}`;
-    return c;
-  };
+  const dClsExt = (d) => (d == null ? '' : d > LIMITE ? 'd-warn' : 'd-ok');
+  const EST_TXT = { ok: 'Cumple', warn: 'Vigilar', inv: 'Investigar', na: 's/d' };
+  const badgeEstado = (e) => { const b = document.createElement('span'); b.className = 'pe-tabla-badge is-' + (e === 'ok' ? 'ok' : 'warn'); b.textContent = EST_TXT[e] || e; return b; };
+  // Un chip por norma con SU veredicto (el peor de sus mediciones), L-36.
   const badgeNorma = (inf) => {
     const w = document.createElement('div'); w.className = 'pe-fus-chips';
-    const netaOk = inf.ok && inf.patron !== 'plano';
-    const ieeeOk = inf.deltaMax != null && inf.deltaMax <= inf.admisible;
-    w.append(chipNorma('NETA', netaOk, 'patrón 2+1'), chipNorma('IEEE', ieeeOk, `Δ≤${inf.admisible}%`));
+    conteoPorCuerpo(inf.evs.map((e) => e.mn)).forEach((n) => {
+      const c = document.createElement('span'), bien = n.cumplen === n.total;
+      c.className = 'pe-fus-chip is-' + (bien ? 'ok' : 'warn');
+      c.textContent = (bien ? '✓ ' : '⚠ ') + n.id;
+      c.title = `${n.nombre} — ${n.cumplen}/${n.total} cumplen${n.investigar ? ` · ${n.investigar} por investigar` : ''}${n.vigilar ? ` · ${n.vigilar} por verificar` : ''}`;
+      w.appendChild(c);
+    });
     return w;
   };
   const agruparNiveles = (vis) => {
@@ -664,16 +680,16 @@ export function montarPanelExcitacion(cont, items) {
         const peor = evs.reduce((a, b) => (b.deltaExt > (a ? a.deltaExt : -1) ? b : a), null);
         const deltaMax = peor ? peor.deltaExt : null;
         const ok = evs.length ? evs.every((e) => e.ok) : true;
-        const estado = !evs.length ? 'na' : ok ? 'ok' : (deltaMax > peor.admisible * 2 ? 'bad' : 'warn');
+        const estado = !evs.length ? 'na' : ok ? 'ok' : evs.some((e) => !e.externasSimilares) ? 'inv' : 'warn';
         const Imax = evs.length ? r2(Math.max(...g.rows.map((m) => (m.ev ? m.ev.corrMax : 0)))) : null;
-        return { rep: g.rep, Iprom, sumW, tieneW, deltaMax, ok, estado, Imax, patron: peor ? peor.patron : '—', admisible: peor ? peor.admisible : CRIT.limite };
+        return { rep: g.rep, Iprom, sumW, tieneW, deltaMax, ok, estado, Imax, evs };
       });
       return {
         nivel, informes,
         deltaMaxNivel: r2(Math.max(...informes.map((x) => x.deltaMax || 0))),
         sumWNivel: informes.some((x) => x.sumW != null) ? r2(informes.reduce((a, x) => a + (x.sumW || 0), 0)) : null,
         ImaxNivel: r2(Math.max(...informes.map((x) => x.Imax || 0))),
-        estadoNivel: informes.some((x) => x.estado === 'bad') ? 'bad' : informes.some((x) => x.estado === 'warn') ? 'warn' : 'ok',
+        estadoNivel: informes.some((x) => x.estado === 'inv') ? 'inv' : informes.some((x) => x.estado === 'warn') ? 'warn' : 'ok',
       };
     });
   };
@@ -687,11 +703,12 @@ export function montarPanelExcitacion(cont, items) {
       band.innerHTML = `<span class="pe-fus-niv">${esc(N.nivel)}</span>`; band.appendChild(badgeEstado(N.estadoNivel)); card.appendChild(band);
       const tiles = document.createElement('div'); tiles.className = 'pe-fus-tiles';
       const tile = (v, u, l, cls) => `<div class="pe-fus-tile ${cls || ''}"><div class="pe-fus-v">${v}<small>${u}</small></div><div class="pe-fus-l">${l}</div></div>`;
-      const dc = N.deltaMaxNivel == null ? '' : N.deltaMaxNivel > CRIT.limite ? 'is-bad' : N.deltaMaxNivel > CRIT.guia ? 'is-warn' : 'is-ok';
+      const dc = N.deltaMaxNivel == null ? '' : N.deltaMaxNivel > LIMITE ? 'is-warn' : 'is-ok';
       tiles.innerHTML = tile(fmtN(N.ImaxNivel), ' mA', 'Corriente máx') + tile(fmtN(N.deltaMaxNivel), ' %', 'Δ ext máx', dc) + tile(fmtN(N.sumWNivel), ' W', 'Σ pérdidas') + tile(N.informes.length, '', 'Informes');
       card.appendChild(tiles);
       const vr = document.createElement('div'); vr.className = 'pe-fus-verdict';
-      vr.innerHTML = `<span class="pe-fus-norma"><b>NETA</b> ${esc(NORMAS_EXC[0].sub)} · patrón 2+1</span><span class="pe-fus-norma"><b>IEEE</b> ${esc(NORMAS_EXC[1].sub)} · Δ ext ≤ ${CRIT.guia}–${CRIT.limite}%</span>`;
+      vr.innerHTML = segmentarPorCuerpo(evaluarMultiNorma('excitacion', null))
+        .map((c) => `<span class="pe-fus-norma">${insigniaCuerpo(c.id)} ${esc(c.opticas[0].umbral)} ${citaHtml(c.opticas[0])}</span>`).join('');
       const vb = document.createElement('span'); vb.className = 'pe-fus-vb'; vb.appendChild(badgeEstado(N.estadoNivel)); vr.appendChild(vb); card.appendChild(vr);
       const scroll = document.createElement('div'); scroll.className = 'pe-tabla-scroll';
       const tbl = document.createElement('table'); tbl.className = 'pe-tabla';
@@ -744,14 +761,14 @@ export function montarPanelExcitacion(cont, items) {
         const block = document.createElement('div'); block.style.cssText = 'margin:0 0 22px;padding:0 0 14px;border-bottom:1px solid #eef2f6';
         block.appendChild(mkNivelHeader(nivel));
         // (1) Gráfica de VALORES (barras) por fase.
-        const s1 = mkSec('Valores de corriente de excitación (mA) por fase', 'Barras por informe; ROJO = patrón 2+1 fuera de criterio (2 externas similares + 1 central distinta).');
+        const s1 = mkSec('Valores de corriente de excitación (mA) por fase', 'Barras por informe. ROJO = externas a más del 10%, por investigar (IEEE). ÁMBAR = patrón distinto del típico (externas similares y central menor): confirmar núcleo y conexión.');
         s1.appendChild(bloqueValores(aggN, fasesList)); block.appendChild(s1);
         // (2) Gráfica de DESVIACIONES (curvas) por posición de TAP.
         const s2 = mkSec('Desviación entre fases laterales (A–C, %) por posición de TAP', 'Una línea por informe (color por año).');
         s2.appendChild(bloqueDesviacion(medsN)); block.appendChild(s2);
         chartBox.appendChild(block);
       });
-      cap.textContent = 'Cada NIVEL de tensión: (1) gráfica de valores (barras) · (2) gráfica de desviaciones (curvas). La (3) TABLA desplegable por nivel (con su veredicto) va en la sección de abajo. Mismo criterio normativo por nivel (IEEE Std 62 / C57.12.90).';
+      cap.textContent = 'Cada NIVEL de tensión: (1) gráfica de valores (barras) · (2) gráfica de desviaciones (curvas). La (3) TABLA desplegable por nivel (con su veredicto) va en la sección de abajo. Mismo criterio por nivel: NETA ATS-2025 p. 50 e IEEE C57.152 p. 34.';
       renderAnalisis(analisisBox, analizarExcitacion(agg));
       contadores.forEach((fn) => fn());
       return;
@@ -760,7 +777,7 @@ export function montarPanelExcitacion(cont, items) {
       const queMide = tablaMag === 'mA' ? 'corriente de excitación (mA)' : tablaMag === 'W' ? 'pérdidas (W)' : 'corriente (mA) Y pérdidas (W)';
       cap.textContent = `Tabla de valores: ${queMide} CRUDA del informe por fase y por posición de TAP, una tabla por informe × nivel. ` +
         `Δ ext = desviación entre fases laterales (A–C) por posición; Σ pérd. = pérdidas totales del trío en ese TAP. ` +
-        `Las pérdidas (W) son la componente resistiva del ensayo (I_exc = magnetizante + pérdidas) — se juzgan por COMPARACIÓN (vs fábrica / ensayos previos / fases hermanas), sin umbral duro propio. Filtra por nivel, año o fase para acotar.`;
+        `Las pérdidas (W) son la componente resistiva del ensayo (I_exc = magnetizante + pérdidas) — se juzgan por COMPARACIÓN (vs fábrica / ensayos previos / fases hermanas), sin umbral propio en NETA ni en IEEE. Filtra por nivel, año o fase para acotar.`;
       pintarTablas(chartBox);
       renderAnalisis(analisisBox, analizarExcitacion(agg));
       contadores.forEach((fn) => fn());
@@ -778,8 +795,8 @@ export function montarPanelExcitacion(cont, items) {
         chartBox.appendChild(block);
       });
       cap.textContent = modo === 'desviacion'
-        ? `Δ por posición de TAP, SEPARADO por nivel de tensión: eje X = TAP, eje Y = Δ entre fases laterales (A–C); una línea por informe (color por año) — mismo criterio por nivel y posición (IEEE Std 62 / C57.12.90: ≤ ${CRIT.limite}%). El veredicto de cada nivel va bajo su gráfica.`
-        : 'Valores (mA) por fase, SEPARADO por nivel de tensión: eje X = fase (A/B/C), barras por informe (color por informe; ROJO = patrón fuera de criterio). El patrón sano es 2 externas similares + 1 central distinta. Pasa el cursor por cada barra para Δ y patrón.';
+        ? `Δ por posición de TAP, SEPARADO por nivel de tensión: eje X = TAP, eje Y = Δ entre fases laterales (A–C); una línea por informe (color por año) — mismo criterio por nivel y posición (IEEE C57.152 p. 34: investigar si pasa de ${LIMITE}%). El veredicto de cada nivel va bajo su gráfica.`
+        : 'Valores (mA) por fase, SEPARADO por nivel de tensión: eje X = fase (A/B/C), barras por informe (color por informe; ROJO = por investigar · ÁMBAR = patrón distinto del típico). Lo esperado es externas similares y central menor. Pasa el cursor por cada barra para Δ y patrón.';
       renderAnalisis(analisisBox, datos);
       contadores.forEach((fn) => fn());
       return;
@@ -790,9 +807,9 @@ export function montarPanelExcitacion(cont, items) {
       cap.textContent = `Tendencia año tras año (${r ? r.nivel : '—'}): eje X = informe, BARRAS por fase (color por fase) — la misma fase alineada entre años. Una sola fase que se aparta sugiere espira/defecto local; las 3 subiendo a la vez, magnetismo residual.${r && r.varios ? ' (Varios niveles seleccionados: se grafica el primero — filtra a un nivel para ver otro.)' : ''}`;
     } else if (modo === 'nivel') {
       const r = svgPorNivel(agg); svg = r && r.svg;
-      if (r) { const ok = r.total - r.sobre - r.guia; const partes = [`${ok}/${r.total} dentro de norma`];
-        if (r.guia) partes.push(`${r.guia} sobre guía`); if (r.sobre) partes.push(`${r.sobre} SUPERA límite (rojo)`);
-        cap.textContent = `Por nivel de tensión: eje X = nivel (devanado + tensión de prueba); barras por informe = Δ entre externas. Mismo criterio en cada nivel (IEEE Std 62: Δ<${CRIT.guia}% si I≥50 mA, <${CRIT.limite}% si I<50 mA). Veredicto: ${partes.join(' · ')}.`; }
+      if (r) { const partes = [`${r.total - r.sobre}/${r.total} cumplen`];
+        if (r.sobre) partes.push(`${r.sobre} por investigar (rojo)`);
+        cap.textContent = `Por nivel de tensión: eje X = nivel (devanado + tensión de prueba); barras por informe = Δ entre externas. Mismo criterio en cada nivel (IEEE C57.152 p. 34: investigar si pasa de ${LIMITE}%). Veredicto: ${partes.join(' · ')}.`; }
     }
     if (svg) chartBox.appendChild(svg);
     else chartBox.innerHTML = '<p class="muted small">Sin datos de excitación para los filtros activos.</p>';

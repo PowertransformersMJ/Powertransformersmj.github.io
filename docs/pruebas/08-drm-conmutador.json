@@ -1,17 +1,15 @@
 {
   "prueba": "drm",
   "nombre": "DRM · Resistencia dinámica del conmutador (OLTC)",
-  "orden_scorecard": 8,
-  "diagnostico_motor": "canónico (ventana de tiempos de transición)",
-
+  "orden_scorecard": 10,
+  "diagnostico_motor": "comparativo (ninguna de las dos normas fija tiempos)",
   "_fuente": {
     "datos": "assets/js/domain/pruebas_electricas_schema.js → sanitizarDrm() · DRM_TIEMPO_MS",
-    "motor_multinorma": "n/a — DRM NO está en CRITERIOS_MULTINORMA (veredicto por calificarDrm)",
-    "scorecard": "assets/js/pruebas-electricas-shell.js → FAMILIAS_SCORE[7]",
+    "motor_multinorma": "assets/js/domain/pruebas_electricas_multinorma.js → CRITERIOS_MULTINORMA.drm",
+    "scorecard": "assets/js/pruebas-electricas-shell.js → FAMILIAS_SCORE[9]",
     "skill": "skills/pruebas-electricas/ (conmutador/OLTC)",
-    "_nota": "El CÓDIGO manda. Refrescar esta ficha si cambia el código."
+    "_nota": "El código manda: `normas_multinorma` se genera de ese catálogo y una prueba automática vigila que coincidan."
   },
-
   "datos_que_extrae_la_IA": {
     "_descripcion": "Identidad del conmutador + ventana de tiempos + detalle opcional por transición.",
     "conmutador": {
@@ -28,30 +26,50 @@
     "tiempo_min_ms": "número (extremo inferior de la ventana)",
     "tiempo_max_ms": "número (extremo superior; se derivan de transiciones si faltan)",
     "transiciones": [
-      { "posicion": "ej. '10→11'", "fase": "A|B|C", "tiempo_ms": "número", "sentido": "subir|bajar", "calif": "OK|fuera" }
+      {
+        "posicion": "ej. '10→11'",
+        "fase": "A|B|C",
+        "tiempo_ms": "número",
+        "sentido": "subir|bajar",
+        "calif": "OK|fuera"
+      }
     ],
     "calif": "OK | fuera | n/d (derivada)"
   },
-
   "criterio_y_umbrales": {
-    "metrica_peor_caso": "cualquier extremo fuera de [40, 70] ms → 'fuera'",
-    "criterio_scorecard": "40–70 ms",
-    "formula": "Tiempo de transición del conmutador por paso (ms) · sin discontinuidades",
+    "metrica_peor_caso": "Los tiempos de transición medidos, frente al ensayo anterior",
+    "criterio_scorecard": "NETA: Comparar con el ensayo anterior; no fija tiempos — IEEE: Sin criterio para esta prueba",
+    "formula": "Tiempo de transición del conmutador por paso (ms)",
     "umbral_vigente": {
-      "40–70 ms": "OK",
-      "fuera de [40,70]": "fuera (riesgo de contacto)",
-      "_codigo": "DRM_TIEMPO_MS {min:40, max:70} · calificarDrm()"
+      "Cualquier tiempo medido": "gris: se compara con el ensayo anterior y con fábrica (NETA)",
+      "Fuera de 40–70 ms": "se avisa, sin cambiar el color",
+      "Origen de 40–70 ms": "referencia de fabricante, por confirmar: no es de NETA ni de IEEE"
     },
     "normas_multinorma": [
-      { "norma": "IEEE C57.152-2013", "umbral": "40–70 ms · sin discontinuidades", "tipo": "cuantitativo" }
+      {
+        "norma": "ANSI/NETA ATS-2025 §7.2.2.D.9 · p. 50",
+        "umbral": "Comparar con el ensayo anterior; no fija tiempos",
+        "tipo": "solo compara"
+      },
+      {
+        "norma": "ANSI/NETA ATS-2025 §7.12.3.D.5 · p. 145",
+        "umbral": "Cambiador bajo carga: comparar con el ensayo de fábrica",
+        "tipo": "solo compara"
+      },
+      {
+        "norma": "IEEE C57.152-2013",
+        "umbral": "Sin criterio para esta prueba",
+        "tipo": "solo compara"
+      }
     ],
     "pendiente_de_validar": {
-      "_estado": "ventana estable; sin ⚠️ abierto"
+      "fabricante": "Pedir al fabricante del conmutador el tiempo de transición de ese modelo."
     }
   },
-
   "notas": [
-    "Cuando solo se conoce el rango (resumen), transiciones[] queda vacío — no se inventan tiempos por paso.",
-    "Prueba INDEPENDIENTE — no fusionar."
+    "Sin norma que lo respalde, esta prueba no sale en verde ni en rojo.",
+    "Cuando solo se conoce el rango, no se inventan tiempos por paso.",
+    "Prueba independiente: no se fusiona.",
+    "Los criterios se muestran separados: NETA (recepción en campo) e IEEE (diagnóstico en campo). El resultado toma el más estricto."
   ]
 }
