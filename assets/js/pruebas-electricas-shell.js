@@ -104,12 +104,9 @@ const anoUnidadActiva = () => {
 };
 // Lo que la calificación necesita de la placa: el mínimo de la clase, las tensiones y el año.
 const opcionesNorma = (kvs) => ({ minNeta: minNetaGohm(kvs[0]), kvs, anoUnidad: anoUnidadActiva() });
-// Lo mismo para la tendencia: las tensiones del informe vigente (los que no traen placa
-// propia se leen con ellas).
-function baseTendencia(docs) {
-  const kvs = kvsDeInforme(informeVigente(docs));
-  return { minClase: minNetaGohm(kvs[0]), kvs, anoUnidad: anoUnidadActiva() };
-}
+// Lo mismo para la tendencia: cada informe se lee con su placa y, si no la trae, con la de la
+// unidad, igual que en la tabla.
+const baseTendencia = () => ({ kvs: kvsUnidadActiva(), anoUnidad: anoUnidadActiva() });
 // Los bloques de un informe con su criterio: su placa y si es la recepción de un equipo nuevo.
 const criteriosDe = (data, inf) => conCriterios(data, kvsDeInforme(inf), {
   equipoNuevo: esEquipoNuevo(inf, anoUnidadActiva()), ano: (inf && inf.ano) ?? null,
@@ -387,10 +384,10 @@ function renderTendenciaUI(informes) {
     cont.innerHTML = '<p class="muted small">Selecciona un libro para ver su tendencia.</p>';
     return;
   }
-  const bloques = bloquesTendencia(docs, baseTendencia(docs));
+  const bloques = bloquesTendencia(docs, baseTendencia());
   // Una reactancia sin placa no tiene gráfica contra un límite, pero sí se compara con el
   // ensayo anterior: el diagnóstico de abajo la muestra.
-  if (!bloques.length && !analisisTendencia(docs, baseTendencia(docs)).length) {
+  if (!bloques.length && !analisisTendencia(docs, baseTendencia()).length) {
     cont.innerHTML = '<p class="muted small">Sin métricas tendenciables en los informes de esta unidad.</p>';
     return;
   }
@@ -403,7 +400,7 @@ function renderTendenciaUI(informes) {
     + timelineHtml(docs)
     + narrativaSectionHtml(docs)
     + '<div id="tendencia-bloques"></div>';
-  if (bloques.length) mountBloques($('tendencia-bloques'), criteriosDe({ bloques }, informeVigente(docs)));
+  if (bloques.length) mountBloques($('tendencia-bloques'), { bloques: bloques.flatMap((b) => criteriosDe({ bloques: [b] }, b.evaluado.inf).bloques) });
   pintarNarrativaCache(docs); // restaura la narrativa ya generada para esta unidad
 }
 
@@ -420,7 +417,7 @@ function trendMarker(m) {
 }
 function diagnosticoUnidadHtml(docs) {
   // El veredicto vigente usa la clase del informe MÁS RECIENTE (su placa).
-  const analisis = analisisTendencia(docs, baseTendencia(docs));
+  const analisis = analisisTendencia(docs, baseTendencia());
   if (!analisis.length) return '';
   const cuenta = analisis.reduce((a, m) => {
     const c = m.estado ? m.estado.clase : 'b-n'; a[c] = (a[c] || 0) + 1; return a;
@@ -478,7 +475,7 @@ function diagnosticoUnidadHtml(docs) {
 // mediciones o alguien corrige un valor, la lectura guardada ya no sirve y se vuelve a ofrecer.
 function narrativaKey(informes) {
   const u = state.unidadActiva || {}, docs = informes || [];
-  return `${u.id || u.serie || '-'}#${docs.length}#${JSON.stringify(resumenTendenciaParaIA(docs, baseTendencia(docs)))}`;
+  return `${u.id || u.serie || '-'}#${docs.length}#${JSON.stringify(resumenTendenciaParaIA(docs, baseTendencia()))}`;
 }
 
 // Convierte la narrativa (markdown breve de la IA) a HTML SEGURO: escapa todo,
@@ -506,7 +503,7 @@ function narrativaToHtml(texto) {
 // Sección de la narrativa: botón on-demand + contenedor. Solo se ofrece si hay
 // tendencia real (>=2 puntos en alguna métrica); con un solo informe no aplica.
 function narrativaSectionHtml(informes) {
-  if (!resumenTendenciaParaIA(informes, baseTendencia(informes)).length) return '';
+  if (!resumenTendenciaParaIA(informes, baseTendencia()).length) return '';
   return '<section class="pe-narrativa" id="narrativa-sec">'
     + '<div class="pe-narrativa-head">'
     + '<h4>Narrativa de tendencia <span class="norm">lectura por IA</span></h4>'
@@ -550,7 +547,7 @@ async function onGenerarNarrativa() {
   if (!btn || !cont || state.narrativaEnCurso.has(key)) return;
   const cacheado = state.narrativaCache.get(key);
   if (cacheado) { cont.innerHTML = narrativaToHtml(cacheado); return; }
-  const metricas = resumenTendenciaParaIA(informes, baseTendencia(informes));
+  const metricas = resumenTendenciaParaIA(informes, baseTendencia());
   if (!metricas.length) {
     cont.innerHTML = '<p class="muted small">No hay tendencia suficiente para narrar (se requieren 2+ informes).</p>';
     return;
@@ -1095,7 +1092,8 @@ async function montarBloques(unidadId, informes) {
   await Promise.all(reales.map((inf) => backfillCanonicos(unidadId, inf)));
   // La unidad pudo cambiar mientras cargaba: aborta si ya no es la activa.
   const act = state.unidadActiva && (state.unidadActiva.id || state.unidadActiva.serie);
-  if (act !== unidadId) return;
+  // También si llegó otra lista de informes: ese montaje ya va en camino.
+  if (act !== unidadId || informes !== state.informes) return;
   completarDeBloques(reales);
   pintarVeredictos();
   // El editor pudo abrirse antes de que llegaran: ahora ya se sabe qué dejaría de contar.
