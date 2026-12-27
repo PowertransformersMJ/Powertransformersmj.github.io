@@ -411,8 +411,12 @@ describe('etiquetaFecha · normaliza formatos dispares a DD/MM/YYYY', () => {
     assert.equal(etiquetaFecha('mar 5 nov 2024', 2024), '05/11/2024');
     assert.equal(etiquetaFecha('mar. 22/12/2026', 2026), '22/12/2026');
     assert.equal(etiquetaFecha('mar 9 2024', 2024), '09/03/2024');
+    // El mes en letras y la fecha completa: el número del mes no es otro día.
+    for (const [f, e] of [['Mayo 25/05/2023', '25/05/2023'], ['Octubre 19-10-2023', '19/10/2023'], ['Marzo 05/03/2023', '05/03/2023'], ['Febrero 28 y 29/02/2023', '28/02/2023'], ['Marzo 5-6/2023', '05/03/2023'], ['Marzo 5-6 de 2023', '06/03/2023'], ['Octubre 19 - 20, 2023', '20/10/2023']]) assert.equal(etiquetaFecha(f, 2023), e, f);
     assert.equal(ordenInforme('Dic-23', 2024), 20240000);
     assert.equal(ordenInforme('19/01/2024 (emitido 20/03/2024)', 2024), 20240119);
+    assert.equal(ordenInforme('19/01/2004 08:00 a 10:00', 2024), 20240000);
+    assert.deepEqual(['19/01/2004', '19/01/2004 · estrella'].map((f) => ordenInforme(f, 2024)), [20040119, 20040119]);
   });
   test('DD/MM/YYYY se conserva (con padding)', () => {
     assert.equal(etiquetaFecha('18/01/2022'), '18/01/2022');

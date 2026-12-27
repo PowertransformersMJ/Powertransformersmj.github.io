@@ -331,7 +331,8 @@ const _FORMAS = (() => {
     amd: re(`(?:\\d{4}${S}${d}${S}${d}${y})?(\\d{4})${S}(${d})${S}(${d})`),
     junta: /^((?:19|20)\d{2})(0[1-9]|1[0-2])(\d{2})$/,
     diaMes: re(`(?:${d}(?:${de}${mes.replace('(', '(?:')}(?:${de}\\d{4})?)?${y})*(${d})${de}${mes}(?:${de}(\\d{4}|\\d{2}))?`),
-    mesDia: re(`${mes}${de}(?:${d}${y})*(${d})(?!\\d)${de}(\\d{4}|\\d{2})`),
+    // El guion solo une dos días si después viene «de»: en «Octubre 19-10-2023» el 10 es el mes.
+    mesDia: re(`${mes}${de}(?:(?:${d}\\s*(?:y|al?)\\s*)*(${d})(?!\\d)${de}|${d}[-–](${d})[\\s,]+(?:del?\\s*)?)(\\d{4}|\\d{2})`),
     soloMes: re(`(?:${mes}|(0?[1-9]|1[0-2])(?=${S}\\d{4}$))(?:${de}(\\d{4}|\\d{2}))?`)
   };
 })();
@@ -346,12 +347,12 @@ export function etiquetaFecha(fecha, ano) {
   const low = _sinTildes(s).replace(/\s+/g, ' ');
   const n = low.replace(/^fecha(?: de(?:l)? (?:ensayo|prueba)s?)?\s*:?\s*/, '').replace(/[t\s]+\d{1,2}:\d{2}[\d:.,\s]*(?:z|[ap]\.?\s?m\.?)?$/, '').replace(/\s*([/.\-–])\s*/g, '$1').replace(/[.\s]+$/, '');
   // Primero sin el día de la semana: «mar. 22/12/2026» es un martes, no marzo.
-  for (const x of [n.replace(/^(?:(?:lun|mar|mie|jue|vie|sab|dom)[a-z]*[.,]?|del?|desde(?: el)?|los?(?: dias?)?)\s*(?=\d)/, ''), n]) {
+  for (const x of [n.replace(/^(?:(?:lun(?:es)?|mar(?:tes)?|mie(?:rcoles)?|jue(?:ves)?|vie(?:rnes)?|sab(?:ado)?|dom(?:ingo)?)[.,]?|del?|desde(?: el)?|los?(?: dias?)?)\s*(?=\d)/, ''), n]) {
     let m;
     const r = (m = x.match(_FORMAS.dma)) ? dma(m[1], m[2], anio(m[3]))
       : (m = x.match(_FORMAS.amd) || x.match(_FORMAS.junta)) ? dma(m[3], m[2], m[1])
         : (m = x.match(_FORMAS.diaMes)) ? dma(m[1], _MESES[m[2]], anio(m[3]))
-          : (m = x.match(_FORMAS.mesDia)) ? dma(m[2], _MESES[m[1]], anio(m[3])) : null;
+          : (m = x.match(_FORMAS.mesDia)) ? dma(m[2] || m[3], _MESES[m[1]], anio(m[4])) : null;
     if (r) return r;
   }
   // Con algo más escrito, pero el mes en letras: el primer día y el primer año que diga.
@@ -365,8 +366,9 @@ export function etiquetaFecha(fecha, ano) {
 export function ordenInforme(repLabel, ano) {
   // Match del PREFIJO de fecha (sin anclar al final): la etiqueta puede llevar un
   // sufijo de config (" · estrella") cuando dos informes coinciden en fecha.
-  const m = String(repLabel == null ? '' : repLabel).match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
-  if (m) return Number(m[3]) * 10000 + Number(m[2]) * 100 + Number(m[1]);
+  const m = String(repLabel == null ? '' : repLabel).match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(.*)$/s);
+  // Si el texto trae algo más, esa fecha no puede sacar al informe del año con que se guardó.
+  if (m && (/^\s*(?:·|$)/.test(m[4]) || ano == null || Number(m[3]) === Number(ano))) return Number(m[3]) * 10000 + Number(m[2]) * 100 + Number(m[1]);
   // «Marzo de 2024» o «03/2024»: sin día, pero va antes que agosto.
   const x = _sinTildes(String(repLabel == null ? '' : repLabel)).replace(/\s*·.*$/, '').trim().match(_FORMAS.soloMes);
   const mes = x && (x[3] == null || Number(x[3]) % 100 === Number(ano) % 100) ? _MESES[x[1]] || Number(x[2]) : 0;

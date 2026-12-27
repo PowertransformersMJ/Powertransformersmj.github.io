@@ -17,7 +17,7 @@
 
 import { UMBRALES, ESTADOS } from './pruebas_electricas_semaforo.js';
 import { evaluarMultiNorma, metricaPrueba, contextoPrueba, leidoSinConfirmar, conDuda } from './pruebas_electricas_multinorma.js';
-import { ordenarInformes, etiquetaFecha, configInforme, mismaJornada } from './pruebas_electricas_bloques.js';
+import { ordenarInformes, etiquetaFecha, configInforme, mismaJornada, anoNoCuadra } from './pruebas_electricas_bloques.js';
 import { tensionesKv } from './pruebas_electricas_rotulos.js';
 import { recomendarPrueba, accionPrueba } from './pruebas_electricas_recomendaciones.js';
 
@@ -42,6 +42,7 @@ export const METRICAS_TENDENCIA = Object.freeze([
 
 /* X temporal de un informe: usa el año; cae a la fecha textual si no hay año. */
 function ejeX(inf) {
+  if (anoNoCuadra(inf)) return Number(etiquetaFecha(inf.fecha, inf.ano).slice(-4)); // manda la fecha, como en el orden
   if (inf.ano != null) return inf.ano;
   if (inf.fecha) return String(inf.fecha);
   return '';

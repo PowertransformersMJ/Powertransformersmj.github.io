@@ -374,6 +374,14 @@ describe('varios informes el mismo día: fechas, dudas y detalle sin leer', () =
     // Aunque el vigente tampoco lo traiga: uno dice el mes y el otro nada.
     for (const f of ['Marzo de 2024', '03/2024']) dorden(inf('y', '', { tand: [{ valor_pct: 1.4 }] }), inf('m', f, { collar: { max_mw: 30 } }), (l) => assert.deepEqual([informeVigente(l).id, informesSinDia(l).map((i) => i.id)], ['m', ['y']], f));
   });
+  test('con el año mal guardado, la flecha y la proyección dicen lo mismo', () => {
+    dorden({ id: 'a', ano: 2023, fecha: '10/05/2023', tand: [{ valor_pct: 0.32 }] }, { id: 'b', ano: 2022, fecha: '12/06/2024', tand: [{ valor_pct: 0.46 }] }, (l) => {
+      const m = tend(l, 'tand');
+      assert.equal(m.tendencia, 'empeora');
+      assert.match(m.proyeccion.texto, /llegaría al valor de investigar/);
+      assert.deepEqual(m.puntos.map((p) => p.x), [2023, 2024]);
+    });
+  });
   test('si el año guardado no es el de la fecha, se avisa', () => {
     assert.deepEqual([['19/01/2004', 2024], ['19/01/2024', 2024], ['19/01/2024', '2024'], ['19/01/2024', null], ['Mayo', 2024], ['', 2024]].map(([fecha, ano]) => anoNoCuadra({ fecha, ano })), [true, false, false, false, false, false]);
   });

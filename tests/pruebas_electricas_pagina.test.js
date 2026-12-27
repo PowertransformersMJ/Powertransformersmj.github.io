@@ -188,6 +188,26 @@ describe('cada recuadro señala el número que se calificó', () => {
     await mostrar(u, [con('a', '', 0.3), con('b', '', 0.6)], {});
     assert.match(texto($('matrix')), /Informes sin el día en la fecha/);
   });
+  test('cada informe del día se lee con su placa, en la tabla y en la tendencia', async () => {
+    const del = (id, tensiones, ch) => ({ ...informe(id, 2024, u, { tand: [{ code: 'CH', valor_pct: ch }] }), fecha: '19/01/2024', identidad: { tensiones } });
+    // La ficha es de 230 kV: el informe sin placa se mira contra 0.4 %, aunque el otro traiga 110 kV.
+    await mostrar(unidad('P1', '230 / 110 kV'), [{ ...del('a', '110 / 34.5 kV', 0.3), relacion: [{ desviacion_pct: 0.1 }] }, del('b', '', 0.45)], {});
+    assert.equal(kpi(), 'investigar');
+    assert.match(fila(/aislamiento del transformador/), /investigar · 0\.45%/);
+    assert.match(texto($('tendencia-cont')), /Tangente δ máxima investigar/);
+    assert.match(texto($('tendencia-bloques')), /resultado: investigar/);
+  });
+  test('si la lista de informes cambia mientras se lee el detalle, manda la última', async () => {
+    const con = (id, ch) => ({ ...informe(id, 2024, u, { tand: [{ code: 'CH', valor_pct: ch }] }), fecha: '19/01/2024' });
+    P.datos.bloques = async (_, id) => { if (id === 'lento') await espera(60); return null; };
+    P.datos.unidades([u]); await espera(); await P.abrirUnidad(0);
+    const primera = P.llegan([con('q', 0.3), con('lento', 0.6)]);
+    await P.llegan([con('q', 0.3)]);
+    await primera; await espera(120);
+    assert.equal(kpi(), 'dentro de norma');
+    assert.match(fila(/aislamiento del transformador/), /dentro de norma/);
+    assert.doesNotMatch(texto($('matrix')), /0\.6%|\(, |, \)/);
+  });
   test('dos bloques de tan δ: el panel los cuenta todos', async () => {
     await mostrar(u, [informe('d', 2024, u)], { d: [tand('Tan δ @ 10 kV', 0.32, 0.3, 0.35), tand('Tan δ @ 2 kV', 0.72, 0.3, 1.35)] });
     assert.match(texto($('pe-consolidado')), /4\/6 cumplen · 1 por investigar · 1 fuera del límite de servicio/);
