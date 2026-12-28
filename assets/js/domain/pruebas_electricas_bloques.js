@@ -336,6 +336,8 @@ const _FORMAS = (() => {
     soloMes: re(`(?:${mes}|(0?[1-9]|1[0-2])(?=${S}\\d{4}$))(?:${de}(\\d{4}|\\d{2}))?`)
   };
 })();
+// La fecha sin lo que la rodea: «Fecha:», la hora, los espacios del separador y el punto final.
+const _soloFecha = (low) => low.replace(/^fecha(?: de(?:l)? (?:ensayo|prueba)s?)?\s*:?\s*/, '').replace(/[t\s]+\d{1,2}:\d{2}[\d:.,\s]*(?:z|[ap]\.?\s?m\.?)?$/, '').replace(/\s*([/.\-–])\s*/g, '$1').replace(/[.\s]+$/, '');
 export function etiquetaFecha(fecha, ano) {
   const s = String(fecha == null ? '' : fecha).trim();
   if (!s) return ano != null ? String(ano) : 's/a';
@@ -345,7 +347,7 @@ export function etiquetaFecha(fecha, ano) {
   // «01/19/2024» solo puede ser el 19 de enero.
   const dma = (d, m, a) => (a == null ? null : vale(d, m) ? `${_pad2(+d)}/${_pad2(+m)}/${a}` : vale(m, d) ? `${_pad2(+m)}/${_pad2(+d)}/${a}` : null);
   const low = _sinTildes(s).replace(/\s+/g, ' ');
-  const n = low.replace(/^fecha(?: de(?:l)? (?:ensayo|prueba)s?)?\s*:?\s*/, '').replace(/[t\s]+\d{1,2}:\d{2}[\d:.,\s]*(?:z|[ap]\.?\s?m\.?)?$/, '').replace(/\s*([/.\-–])\s*/g, '$1').replace(/[.\s]+$/, '');
+  const n = _soloFecha(low);
   // Primero sin el día de la semana: «mar. 22/12/2026» es un martes, no marzo.
   for (const x of [n.replace(/^(?:(?:lun(?:es)?|mar(?:tes)?|mie(?:rcoles)?|jue(?:ves)?|vie(?:rnes)?|sab(?:ado)?|dom(?:ingo)?)[.,]?|del?|desde(?: el)?|los?(?: dias?)?)\s*(?=\d)/, ''), n]) {
     let m;
@@ -369,8 +371,9 @@ export function ordenInforme(repLabel, ano) {
   const m = String(repLabel == null ? '' : repLabel).match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(.*)$/s);
   // Si el texto trae algo más, esa fecha no puede sacar al informe del año con que se guardó.
   if (m && (/^\s*(?:·|$)/.test(m[4]) || ano == null || Number(m[3]) === Number(ano))) return Number(m[3]) * 10000 + Number(m[2]) * 100 + Number(m[1]);
-  // «Marzo de 2024» o «03/2024»: sin día, pero va antes que agosto.
-  const x = _sinTildes(String(repLabel == null ? '' : repLabel)).replace(/\s*·.*$/, '').trim().match(_FORMAS.soloMes);
+  // «Marzo de 2024», «03/2024» o «2024-03»: sin día, pero va antes que agosto.
+  const x = _soloFecha(_sinTildes(String(repLabel == null ? '' : repLabel)).replace(/\s*·.*$/, '').trim().replace(/\s+/g, ' '))
+    .replace(/^mes de /, '').replace(/^(\d{4})[/.\-–](\d{1,2})$/, '$2/$1').replace('–', '-').match(_FORMAS.soloMes);
   const mes = x && (x[3] == null || Number(x[3]) % 100 === Number(ano) % 100) ? _MESES[x[1]] || Number(x[2]) : 0;
   return (Number(ano) || 0) * 10000 + mes * 100;
 }

@@ -374,9 +374,32 @@ describe('lo malo que nadie repitió quita el verde (99 §287)', () => {
     assert.deepEqual(duda(hoy, res), [true]);
     assert.deepEqual(duda(rel('h', '19/01/2024', 0.1), inf('b', '09/11/2023', { tand: [{ code: 'CH', valor_pct: 1.4 }], pdf: { estado: 'extraido' } })), [true]);
     assert.deepEqual(duda(hoy, rel('b', '09/11/2023', 1.26)), [false]);
+    assert.deepEqual(duda(hoy, rel('b', '09/11/2023', 1.26, { sin_detalle: true })), [true]);
+    assert.deepEqual(duda(hoy, rel('b', '09/11/2023', 1.26, { sin_detalle: true }), rel('c', '09/11/2023', 1.26)), [false]); // el mismo día otro lo trae firme
+  });
+  test('repetirla sin la referencia con que se compara no la limpia, ni hoy ni en medio', () => {
+    const fases = ['A', 'B', 'C'].map((fase) => ({ fase, valor: 3.25 })), rea = (difPlaca, v) => ({ medido: { reactancia: { difPlaca, valores: { 'AT-BT|1||': v }, ...(difPlaca == null ? { cambios: { 'AT-BT|1||': 0 } } : {}) } } });
+    for (const [k, malo, otra, bien] of [
+      ['relacion', { relacion: [{ desviacion_pct: 2 }] }, { relacion: [{ fases }] }, { relacion: [{ fases, desviacion_pct: 0.1 }] }],
+      ['reactancia', rea(8, 10.8), rea(null, 10.8), rea(1, 10.8)],
+      ['aislamiento', { aislamiento: [{ gohm: 0.5 }] }, { ip_min: 2.1 }, { aislamiento: [{ gohm: 12 }], ip_min: 2.1 }]
+    ]) {
+      assert.ok(calificarPrueba(k, malo).estado.nivel >= NARANJA.nivel, k);
+      assert.equal(calificarPrueba(k, otra).estado, VERDE, k); // sola, no trae nada malo
+      const a = inf('a', '09/11/2022', malo);
+      da(AMBAR, [`${k}:a`], hoy, a, inf('b', '09/11/2023', otra));
+      da(AMBAR, [`${k}:a`], { ...hoy, ...otra }, a);
+      da(VERDE, [], hoy, a, inf('b', '09/11/2023', bien));
+      da(VERDE, [], { ...hoy, ...bien }, a);
+      da(VERDE, [], hoy, inf('b', '09/11/2023', otra));
+    }
   });
   test('dos informes del mismo mes sin día, escrito distinto: cuenta el peor, lleguen como lleguen', () => {
     da(AMBAR, ['relacion:a'], hoy, { ...rel('a', '01/03/2022', 1.26), fecha: 'Marzo de 2022' }, { ...rel('b', '01/03/2022', 0.1), fecha: '03/2022' });
+    for (const f of ['2022-03', '2022/03', '03 / 2022', 'Marzo de 2022.', 'Fecha: Marzo de 2022', 'Mes de marzo de 2022', '03–2022']) {
+      da(AMBAR, ['relacion:a'], hoy, { ...rel('a', '01/03/2022', 1.26), fecha: f }, rel('b', '15/02/2022', 0.1));
+      da(VERDE, [], hoy, { ...rel('a', '01/03/2022', 0.1), fecha: f }, rel('b', '15/02/2022', 1.26));
+    }
     // Y si son los últimos, cuentan los dos: antes mandaba el que llegara de segundo.
     da(ROJO, [], { ...rel('a', '01/03/2024', 1.26), fecha: 'Marzo de 2024' }, { ...rel('b', '01/03/2024', 0.1), fecha: '03/2024' });
   });

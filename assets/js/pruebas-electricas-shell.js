@@ -1320,11 +1320,11 @@ function renderScorecard(cont, informes) {
     // No se midió esta vez, y la última vez salió mal: se dice, y no deja la unidad en verde.
     if (!m) return f;
     const dia = etq.get(m.inf.id), fecha = /\d{4}/.test(dia) || m.inf.ano == null ? dia : `${dia} (${m.inf.ano})`;
-    const texto = `${f.texto}${f.nota || ''} · último resultado ${m.enDuda ? 'con datos sin confirmar' : 'confirmado'}, del ${fecha}: «${m.estado.etiqueta}» · ${m.texto}`;
+    const texto = `${f.texto === 'OK' ? 'se midió sin dato con qué compararlo' : f.texto}${f.nota || ''} · sin repetición confirmada tras el informe ${fecha}: «${m.estado.etiqueta}»${m.enDuda ? ' (por confirmar)' : ''} · ${m.texto}`;
     return { ...f, estado: ESTADOS.AMBAR, texto, nota: '' };
   });
   const [inf] = informes, varios = informes.length > 1;
-  const cap = `${varios ? `${!mismoDia ? 'Informes que cuentan' : /^\d\d\/\d\d\/\d{4}/.test(etq.get(inf.id)) ? 'Informes del mismo día' : 'Informes sin el día en la fecha'} (${informes.map((i) => etq.get(i.id)).join(', ')}): en cada prueba cuenta el resultado más estricto. Cada` : `Informe ${inf.ano || 's/a'} · cada`} valor medido se compara por separado con NETA e IEEE; el resultado es el más estricto. No depende de la calificación del laboratorio. Las pruebas no realizadas se listan igual${malo.size ? '; si la última vez salieron mal, quedan en «vigilar» hasta que se repitan (criterio del tablero, no de norma)' : ''}.`;
+  const cap = `${varios ? `${!mismoDia ? 'Informes que cuentan' : /^(?!00)\d\d\/\d\d\/\d{4}/.test(etq.get(inf.id)) ? 'Informes del mismo día' : 'Informes sin el día en la fecha'} (${informes.map((i) => etq.get(i.id)).join(', ')}): en cada prueba cuenta el resultado más estricto. Cada` : `Informe ${inf.ano || 's/a'} · cada`} valor medido se compara por separado con NETA e IEEE; el resultado es el más estricto. No depende de la calificación del laboratorio. Las pruebas no realizadas se listan igual${malo.size ? '; si la última vez salieron mal, quedan en «vigilar» hasta que se repitan (criterio del tablero, no de norma)' : ''}.`;
   const body = filas.map((f) => {
     const contenido = (f.estado.nivel < 0
       ? esc(f.texto)

@@ -127,8 +127,10 @@ function calificarPrueba(key, inf, opts = {}) {
   if (estado === ESTADOS.NEUTRAL) return { estado, texto: 'n/d', cuerpos };
   // Sin el detalle (tomas, bujes, núcleo) el resumen solo no aprueba una prueba.
   if (inf.sin_detalle && estado.nivel < ESTADOS.AMBAR.nivel) return { estado: ESTADOS.AMBAR, texto: 'falta leer el detalle del informe', cuerpos, enDuda: true };
-  // El ámbar de un buje siempre es por falta de placa: se midió, pero no se pudo comparar.
-  const enDuda = leido != null || (estado === ESTADOS.AMBAR && (!!inf.sin_detalle || key === 'bushing'));
+  // Se midió, pero falta con qué compararlo: la placa del buje (su único ámbar) o de la
+  // reactancia, la relación calculada, o los GΩ cuando solo vino el índice de polarización.
+  const sinReferencia = key === 'bushing' ? estado === ESTADOS.AMBAR : key === 'relacion' ? ctx.sinCalculada : ['reactancia', 'aislamiento'].includes(key) && m == null;
+  const enDuda = leido != null || !!inf.sin_detalle || (estado.nivel <= ESTADOS.AMBAR.nivel && sinReferencia);
   return { estado, texto: textoMetrica(key, m, estado, ctx), cuerpos, ...(enDuda ? { enDuda } : {}) };
 }
 
@@ -180,8 +182,8 @@ export function estadoInforme(inf, opts = {}) {
 
 /**
  * Lo malo que nadie repitió (decisión del Ingeniero, 99 §287): las pruebas que la última
- * jornada no midió y cuyo último resultado, de una fecha anterior, mandaba investigar o
- * estaba fuera de norma. No dice cómo está la unidad hoy, pero le quita el verde. Un resultado
+ * jornada no midió (o midió en duda) y cuyo último resultado, de una fecha anterior, mandaba
+ * investigar o estaba fuera de norma. No dice cómo está la unidad hoy, pero le quita el verde. Un resultado
  * en duda no borra uno malo de antes; si él mismo es malo, avisa y se dice que está en duda.
  * Los informes sin día que se avisan aparte (`informesSinDia`) no entran: ni acusan ni limpian.
  * @param {Array} informes
@@ -192,11 +194,12 @@ export function maloSinRepetir(informes, opts = {}) {
   const jornada = informesVigentes(informes), sinDia = informesSinDia(informes), malo = new Map();
   const antes = ordenarInformes(informes).filter((inf) => !jornada.includes(inf) && !sinDia.includes(inf)).reverse();
   const ver = (key, inf) => ({ inf, ...calificarPrueba(key, inf, typeof opts === 'function' ? opts(inf) : opts) });
+  const cuenta = (r) => r.estado.nivel > ESTADOS.AMBAR.nivel || (r.estado.nivel >= 0 && !r.enDuda);
   const cuando = (inf) => ordenInforme(etiquetaFecha(inf.fecha, inf.ano), inf.ano);
   for (const { key } of jornada.length ? FILAS : []) {
-    if (jornada.some((inf) => ver(key, inf).estado.nivel >= 0)) continue;
-    const firmes = antes.map((inf) => ver(key, inf)).filter((r) => r.estado.nivel > ESTADOS.AMBAR.nivel || (r.estado.nivel >= 0 && !r.enDuda));
-    const [peor] = firmes.filter((r) => cuando(r.inf) === cuando(firmes[0].inf)).sort((a, b) => b.estado.nivel - a.estado.nivel);
+    if (jornada.some((inf) => cuenta(ver(key, inf)))) continue;
+    const firmes = antes.map((inf) => ver(key, inf)).filter(cuenta);
+    const [peor] = firmes.filter((r) => cuando(r.inf) === cuando(firmes[0].inf)).sort((a, b) => b.estado.nivel - a.estado.nivel || !!a.enDuda - !!b.enDuda);
     if (peor && peor.estado.nivel > ESTADOS.AMBAR.nivel) malo.set(key, { inf: peor.inf, estado: peor.estado, texto: peor.texto, enDuda: !!peor.enDuda });
   }
   return malo;
