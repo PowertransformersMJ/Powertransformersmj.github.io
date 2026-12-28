@@ -218,6 +218,8 @@
       <div class="sb-group">
         <div class="sb-group-title">Diagnóstico</div>
         <a href="${u('pages/pruebas-electricas.html')}" class="sb-item" data-key="pruebas-electricas"><span class="i"><i data-lucide="gauge"></i></span>Pruebas Eléctricas</a>
+        <!-- PRUEBAS ELÉCTRICAS 2027 (tablero del plan → plan_pe2027_cargas; 2026-12-28). -->
+        <a href="${u('pages/pruebas-electricas-2027.html')}" class="sb-item" data-key="pruebas-electricas-2027"><span class="i"><i data-lucide="calendar-check"></i></span>PRUEBAS ELÉCTRICAS 2027</a>
         <a href="${u('pages/salud.html')}" class="sb-item" data-key="salud"><span class="i"><i data-lucide="heart-pulse"></i></span>Salud del Activo</a>
         <a href="${u('pages/salud.html')}#tab=muestras" class="sb-item" data-key="muestras"><span class="i"><i data-lucide="flask-conical"></i></span>Muestras</a>
         <a href="${u('pages/salud.html')}#tab=contramuestras" class="sb-item" data-key="contramuestras"><span class="i"><i data-lucide="test-tubes"></i></span>Contramuestras</a>
