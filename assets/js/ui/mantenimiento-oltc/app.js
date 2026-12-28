@@ -1,14 +1,17 @@
 // Mantenimiento OLTC · pantalla. La página pages/mantenimiento-oltc.html la carga con import() (L-102).
 // Se alimenta del Excel «Listado OLTC» que carga un administrador → Firestore `oltc_listado_cargas`: un documento por carga, se
-// lee la última y nada se borra ni se pisa. Los datos nunca viven en este repositorio público.
-import { collection, query, orderBy, limit, getDocs, addDoc, serverTimestamp }
+// lee la última y nada se borra ni se pisa. Los mantenimientos que se registran aquí van a `oltc_mantenimientos` y se suman al
+// listado: tampoco se borran, se anulan. Los datos nunca viven en este repositorio público.
+import { collection, query, orderBy, limit, getDocs, addDoc, updateDoc, doc, serverTimestamp }
   from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 import { getDbSafe } from '../../firebase-init.js';
-import { COL_CARGAS_OLTC, leerListadoOltc, resumirOltc, avisosOltc } from '../../domain/mantenimiento_oltc.js';
+import { COL_CARGAS_OLTC, COL_MANTENIMIENTOS_OLTC, TOPE_MANTENIMIENTOS, leerListadoOltc, resumirOltc, avisosOltc, aplicarMantenimientos } from '../../domain/mantenimiento_oltc.js';
 import { esc } from '../bitacora/graficas.js';
 import { pintarOltc, activarFiltros } from './tablero.js';
+import { formularioHtml, activarRegistro } from './registro.js';
 
 const anioActual = () => Number(new Date().toLocaleString('en-US', { year: 'numeric', timeZone: 'America/Bogota' }));
+const hoyBogota = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Bogota' });
 const fechaCorta = (ts) => (ts?.toDate ? ts.toDate().toLocaleString('es-CO', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Bogota' }) : '—');
 
 function esperarSesion(ms = 30000) {
@@ -26,6 +29,7 @@ const MARCO = `
     <input type="file" accept=".xlsx,.xlsm,.xls" data-oltc="archivo" aria-label="Archivo Excel del listado de OLTC">
     <div data-oltc="previa" class="bit-previa" role="status" aria-live="polite"></div>
   </section>
+  <div data-oltc="registro"></div>
   <p class="bit-origen" data-oltc="origen"></p>
   <div data-oltc="cuerpo"><p class="bit-nota">Cargando…</p></div>`;
 
@@ -38,6 +42,7 @@ export async function montarOltc(raiz) {
   const esAdmin = sesion.role === 'admin' && sesion.profile?.activo === true;
   q('carga').hidden = !esAdmin;
 
+  const estado = { libro: null, mants: [] };
   const recargar = async () => {
     try {
       const snap = await getDocs(query(collection(db, COL_CARGAS_OLTC), orderBy('cargadoEn', 'desc'), limit(1)));
@@ -49,14 +54,35 @@ export async function montarOltc(raiz) {
       }
       const d = snap.docs[0].data();
       q('origen').innerHTML = `Fuente: <b>${esc(d.archivo)}</b> · cargado el ${esc(fechaCorta(d.cargadoEn))} por ${esc(d.cargadoPor?.nombre || '—')}`;
-      q('cuerpo').innerHTML = pintarOltc(d, anioActual());
+      let mants = []; let falla = '';
+      try {
+        const m = await getDocs(query(collection(db, COL_MANTENIMIENTOS_OLTC), orderBy('fecha', 'desc'), limit(TOPE_MANTENIMIENTOS)));
+        mants = m.docs.map((x) => ({ ...x.data(), id: x.id }));
+        if (mants.length === TOPE_MANTENIMIENTOS) falla = `Se muestran los ${TOPE_MANTENIMIENTOS} mantenimientos más recientes; puede haber más.`;
+      } catch (err) {
+        console.error('[oltc] mantenimientos:', err);
+        falla = `No se pudieron leer los mantenimientos registrados (${err.code || err.message}): lo que se ve es solo lo del Excel.`;
+      }
+      const libro = aplicarMantenimientos(d, mants);
+      estado.libro = libro; estado.mants = mants;
+      q('cuerpo').innerHTML = (falla ? `<p class="bit-error" role="alert">${esc(falla)}</p>` : '') + pintarOltc(libro, anioActual(), { mantenimientos: mants, admin: esAdmin });
       activarFiltros(q('cuerpo'));
+      if (esAdmin && !q('registro').innerHTML) q('registro').innerHTML = formularioHtml(libro, hoyBogota());
     } catch (err) {
       console.error('[oltc] lectura:', err);
       q('cuerpo').innerHTML = `<p class="bit-nota">No se pudo leer: ${esc(err.code || err.message)}</p>`;
     }
   };
   await recargar();
+
+  const autor = () => ({ uid: sesion.user.uid, nombre: sesion.profile?.nombre || '' });
+  if (esAdmin) {
+    activarRegistro(raiz, estado, {
+      hoy: hoyBogota, recargar,
+      guardar: (datos) => addDoc(collection(db, COL_MANTENIMIENTOS_OLTC), { ...datos, creadoPor: autor(), creadoEn: serverTimestamp() }),
+      anular: (id, motivo) => updateDoc(doc(db, COL_MANTENIMIENTOS_OLTC, id), { anulado: { ...autor(), motivo, en: serverTimestamp() } }),
+    });
+  }
 
   q('archivo').addEventListener('change', async (e) => {
     const f = e.target.files[0]; if (!f) return;
@@ -83,7 +109,7 @@ export async function montarOltc(raiz) {
           cargadoPor: { uid: sesion.user.uid, nombre: sesion.profile?.nombre || '' }, cargadoEn: serverTimestamp(),
         });
         previa.innerHTML = `<p class="bit-ok-t">✔ Guardada: ${n} conmutadores.</p>`;
-        q('archivo').value = '';
+        q('archivo').value = ''; q('registro').innerHTML = '';
         await recargar();
       } catch (err) {
         console.error('[oltc] guardar:', err);

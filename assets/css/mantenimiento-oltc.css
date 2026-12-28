@@ -25,3 +25,35 @@
 .oltc-det { position: relative; z-index: 1; padding: 2px 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-decoration: underline; text-decoration-color: rgba(62,83,120,.4); text-underline-offset: 3px; }
 .oltc-det:hover, .oltc-det[aria-pressed="true"] { color: #0a5fd0; font-weight: 600; }
 @media (prefers-reduced-motion: reduce) { .oltc-kpi { transition: none; } .oltc-kpi:hover { transform: none; } }
+/* Registrar mantenimientos: formulario, lista e historial. */
+.oltc-form { scroll-margin-top: 84px; }
+.oltc-campos { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px; margin: 14px 0; }
+.oltc-campos label { display: flex; flex-direction: column; gap: 6px; min-width: 0; font-size: .84rem; font-weight: 600; color: #3e5378; }
+.oltc-campos label i { font-style: normal; font-weight: 400; color: #c62828; }
+.oltc-campos label em { font-style: normal; font-weight: 400; color: #5a6b87; }
+.oltc-campos .oltc-ancho { grid-column: 1 / -1; }
+.oltc-campos input, .oltc-campos select, .oltc-campos textarea { box-sizing: border-box; width: 100%; min-height: 42px; padding: 10px 14px; border: 1px solid #cfd9e8; border-radius: 12px; background: #fff; color: #14233d; font: inherit; font-weight: 400; font-size: .95rem; }
+.oltc-campos input[hidden] { display: none; }
+.oltc-campos :is(input, select, textarea):focus-visible, .oltc-reg:focus-visible, .oltc-anular input:focus-visible { outline: 2px solid var(--brand, #007aff); outline-offset: 1px; }
+.oltc-tabla { overflow-x: auto; }
+.oltc-tabla table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+.oltc-tabla th { padding: 8px 10px; border-bottom: 2px solid #dbe4f0; font-size: .78rem; text-align: left; color: #3e5378; }
+.oltc-tabla td { padding: 10px; border-bottom: 1px solid #e8eef6; vertical-align: top; }
+.oltc-tabla td:first-child { font-weight: 600; white-space: nowrap; }
+.oltc-tabla td b { white-space: nowrap; }
+.oltc-anulado td:not([data-l="Trabajo"]) { color: #6b7a94; text-decoration: line-through; }
+.oltc-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.oltc-hist { margin: 8px 0 0; padding: 0; list-style: none; }
+.oltc-hist li { margin: 5px 0; padding: 3px 0 3px 10px; border-left: 3px solid #1cc870; font-size: .85rem; }
+.oltc-hist li.oltc-otro { border-color: #b5c2d8; color: #3e5378; }
+.oltc-reg { margin-top: 8px; padding: 7px 14px; border: 1px solid #0a5fd0; border-radius: var(--r-pill, 999px); background: #fff; color: #0a5fd0; font: inherit; font-size: .82rem; cursor: pointer; }
+.oltc-reg:hover { background: #eaf3ff; }
+.oltc-tabla .oltc-reg { margin-top: 0; }
+.oltc-anular { display: flex; flex-direction: column; gap: 6px; min-width: 170px; }
+.oltc-anular input { padding: 8px 12px; border: 1px solid #cfd9e8; border-radius: 10px; font: inherit; }
+@media (max-width: 700px) {
+  .oltc-tabla thead { display: none; }
+  .oltc-tabla tr { display: block; padding: 10px 0; border-bottom: 1px solid #dbe4f0; }
+  .oltc-tabla td { display: block; padding: 2px 0; border: 0; }
+  .oltc-tabla td[data-l]::before { content: attr(data-l) ": "; color: #5a6b87; }
+}

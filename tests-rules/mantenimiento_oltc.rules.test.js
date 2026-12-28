@@ -93,3 +93,42 @@ describe('Mantenimiento OLTC · nada se cambia ni se borra', () => {
     await assertFails(deleteDoc(doc(db('oltc_tecnico'), COL, 'oltc_existente')));
   });
 });
+
+// ── oltc_mantenimientos/{id}: crea y anula solo un admin activo; nadie corrige ni borra; anular es una sola vez. ──
+const COLM = 'oltc_mantenimientos';
+const mant = (uid, extra = {}) => ({
+  version: 1, equipo: { serie: '900001', matricula: 'T9-FICTICIA', subestacion: 'FICTICIA' }, fecha: '2026-01-02', aliado: 'ALIADO FICTICIO',
+  ingeniero: 'PERSONA FICTICIA', tipo: 'mayor', numero: '', observacion: '', creadoPor: { uid, nombre: uid }, creadoEn: serverTimestamp(), ...extra,
+});
+const anula = (uid, extra = {}) => ({ anulado: { uid, nombre: uid, motivo: 'error ficticio', en: serverTimestamp(), ...extra } });
+const sembrar = (id, extra = {}) => testEnv.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), COLM, id), { ...mant('oltc_admin'), creadoEn: Timestamp.now(), ...extra }));
+
+describe('OLTC · mantenimientos registrados', () => {
+  before(() => sembrar('oltc_m1'));
+  test('lee el equipo con límite; visitante, inactivo y anónimo NO', async () => {
+    const lista = (d, n) => getDocs(query(collection(d, COLM), orderBy('fecha', 'desc'), limit(n)));
+    await assertSucceeds(getDoc(doc(db('oltc_tecnico'), COLM, 'oltc_m1'))); await assertSucceeds(lista(db('oltc_tecnico'), 500));
+    await assertFails(lista(db('oltc_tecnico'), 501)); await assertFails(getDocs(collection(db('oltc_admin'), COLM)));
+    for (const d of [db('oltc_visit'), db('oltc_inact'), anon()]) { await assertFails(getDoc(doc(d, COLM, 'oltc_m1'))); await assertFails(lista(d, 5)); }
+  });
+  test('crea solo el admin activo', async () => {
+    await assertSucceeds(setDoc(doc(db('oltc_admin'), COLM, 'oltc_ok'), mant('oltc_admin')));
+    for (const u of ['oltc_tecnico', 'oltc_visit', 'oltc_admin_inact']) await assertFails(setDoc(doc(db(u), COLM, `oltc_no_${u}`), mant(u)));
+    await assertFails(setDoc(doc(anon(), COLM, 'oltc_no_anon'), mant('anon')));
+  });
+  test('la forma se exige campo por campo', async () => {
+    const malos = [{ aliado: '' }, { ingeniero: '' }, { fecha: '02/01/2026' }, { fecha: '' }, { tipo: 'x' }, { version: 2 }, { observacion: 'x'.repeat(601) }, { numero: 5 },
+      { equipo: { serie: 'x' } }, { equipo: { serie: '1', matricula: '2', subestacion: '3', otro: 1 } }, { creadoPor: { uid: 'oltc_tecnico', nombre: 'x' } },
+      { creadoEn: Timestamp.fromMillis(0) }, { rol: 'admin' }, anula('oltc_admin')];
+    for (const [i, x] of malos.entries()) await assertFails(setDoc(doc(db('oltc_admin'), COLM, `oltc_mal_${i}`), mant('oltc_admin', x)));
+    const sin = mant('oltc_admin'); delete sin.ingeniero; await assertFails(setDoc(doc(db('oltc_admin'), COLM, 'oltc_mal_sin'), sin));
+  });
+  test('anular: solo el admin, con motivo, a su nombre, sin tocar lo demás y una sola vez', async () => {
+    const d = (u) => doc(db(u), COLM, 'oltc_m1');
+    await assertFails(updateDoc(d('oltc_tecnico'), anula('oltc_tecnico'))); await assertFails(updateDoc(d('oltc_admin_inact'), anula('oltc_admin_inact')));
+    await assertFails(updateDoc(d('oltc_admin'), anula('oltc_admin', { motivo: '' }))); await assertFails(updateDoc(d('oltc_admin'), anula('oltc_tecnico')));
+    await assertFails(updateDoc(d('oltc_admin'), { ...anula('oltc_admin'), fecha: '2020-01-01' })); await assertFails(updateDoc(d('oltc_admin'), { aliado: 'OTRO' }));
+    await assertSucceeds(updateDoc(d('oltc_admin'), anula('oltc_admin'))); await assertFails(updateDoc(d('oltc_admin'), anula('oltc_admin', { motivo: 'otra vez' })));
+  });
+  test('nadie borra', async () => { for (const u of ['oltc_admin', 'oltc_tecnico']) await assertFails(deleteDoc(doc(db(u), COLM, 'oltc_m1'))); });
+});
