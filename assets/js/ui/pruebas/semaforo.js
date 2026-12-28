@@ -23,7 +23,7 @@ import {
   evaluarMultiNorma, metricaPrueba, contextoPrueba, segmentarPorCuerpo, leidoSinConfirmar
 } from '../../domain/pruebas_electricas_multinorma.js';
 import { minNetaGohm, kvAT } from '../../domain/pruebas_electricas_schema.js';
-import { ordenarInformes, informeVigente, informesVigentes } from '../../domain/pruebas_electricas_bloques.js';
+import { ordenarInformes, informeVigente, informesVigentes, informesSinDia, ordenInforme, etiquetaFecha } from '../../domain/pruebas_electricas_bloques.js';
 import { esc, insigniaCuerpo } from './normas-html.js';
 
 // Mínimo NETA de aislamiento de un informe: prioriza la placa CONGELADA del propio
@@ -56,7 +56,8 @@ const FILAS = [
 // Devuelve { estado, texto, cuerpos }. `estado` es el CONSOLIDADO (el más estricto
 // de los criterios NETA e IEEE) sobre la métrica peor-caso — NUNCA la calificación
 // textual del laboratorio/IA (L-36 / ADR-012). `cuerpos` es lo mismo separado por
-// norma (`segmentarPorCuerpo`).
+// norma (`segmentarPorCuerpo`). `enDuda`: falta confirmar el dato, leer su detalle o tener
+// con qué compararlo; ese resultado no puede borrar uno malo de antes (`maloSinRepetir`).
 // Hasta 3 decimales: 0.504 no puede salir como «0.50» al lado de un «investigar».
 const cifra = (v) => String(+v.toFixed(3));
 export const UNIDAD_LEIDO = { tand: '%', excitacion: '%', relacion: '%', resistencia: '%', aislamiento: ' GΩ', collar: ' mW' };
@@ -117,16 +118,20 @@ function calificarPrueba(key, inf, opts = {}) {
   // un verde, pero la duda tampoco tapa un desbalance que ya hay que investigar.
   if (key === 'resistencia' && Array.isArray(inf.resistencia) && inf.resistencia.some((r) => r && r.verificar)) {
     return estado.nivel > ESTADOS.AMBAR.nivel
-      ? { estado, texto: `${textoMetrica(key, m, estado, ctx)} · dato por verificar`, cuerpos }
-      : { estado: ESTADOS.AMBAR, texto: 'verificar', cuerpos };
+      ? { estado, texto: `${textoMetrica(key, m, estado, ctx)} · dato por verificar`, cuerpos, enDuda: true }
+      : { estado: ESTADOS.AMBAR, texto: 'verificar', cuerpos, enDuda: true };
   }
   // Lo que leyó el lector local sin IA no aprueba una prueba hasta que alguien lo confirme.
   const leido = leidoSinConfirmar(inf, key);
-  if (leido != null && estado.nivel < ESTADOS.AMBAR.nivel) return { estado: ESTADOS.AMBAR, texto: `se leyó ${cifra(leido)}${UNIDAD_LEIDO[key]} sin IA, confírmalo en «Editar datos»`, cuerpos };
+  if (leido != null && estado.nivel < ESTADOS.AMBAR.nivel) return { estado: ESTADOS.AMBAR, texto: `se leyó ${cifra(leido)}${UNIDAD_LEIDO[key]} sin IA, confírmalo en «Editar datos»`, cuerpos, enDuda: true };
   if (estado === ESTADOS.NEUTRAL) return { estado, texto: 'n/d', cuerpos };
   // Sin el detalle (tomas, bujes, núcleo) el resumen solo no aprueba una prueba.
-  if (inf.sin_detalle && estado.nivel < ESTADOS.AMBAR.nivel) return { estado: ESTADOS.AMBAR, texto: 'falta leer el detalle del informe', cuerpos };
-  return { estado, texto: textoMetrica(key, m, estado, ctx), cuerpos };
+  if (inf.sin_detalle && estado.nivel < ESTADOS.AMBAR.nivel) return { estado: ESTADOS.AMBAR, texto: 'falta leer el detalle del informe', cuerpos, enDuda: true };
+  // Se midió, pero falta con qué compararlo: la placa del buje (su único ámbar) o de la
+  // reactancia, la relación calculada, o los GΩ cuando solo vino el índice de polarización.
+  const sinReferencia = key === 'bushing' ? estado === ESTADOS.AMBAR : key === 'relacion' ? ctx.sinCalculada : ['reactancia', 'aislamiento'].includes(key) && m == null;
+  const enDuda = leido != null || !!inf.sin_detalle || (estado.nivel <= ESTADOS.AMBAR.nivel && sinReferencia);
+  return { estado, texto: textoMetrica(key, m, estado, ctx), cuerpos, ...(enDuda ? { enDuda } : {}) };
 }
 
 // Criterio de una fila en una línea por norma (el principal de cada una).
@@ -176,6 +181,31 @@ export function estadoInforme(inf, opts = {}) {
 }
 
 /**
+ * Lo malo que nadie repitió (decisión del Ingeniero, 99 §287): las pruebas que la última
+ * jornada no midió (o midió en duda) y cuyo último resultado, de una fecha anterior, mandaba
+ * investigar o estaba fuera de norma. No dice cómo está la unidad hoy, pero le quita el verde. Un resultado
+ * en duda no borra uno malo de antes; si él mismo es malo, avisa y se dice que está en duda.
+ * Los informes sin día que se avisan aparte (`informesSinDia`) no entran: ni acusan ni limpian.
+ * @param {Array} informes
+ * @param {object|function(object):object} [opts] lo que pide `calificarPrueba`, o cómo sacarlo de cada informe
+ * @returns {Map<string, {inf:object, estado:object, texto:string, enDuda:boolean}>} por prueba, el peor de ese día
+ */
+export function maloSinRepetir(informes, opts = {}) {
+  const jornada = informesVigentes(informes), sinDia = informesSinDia(informes), malo = new Map();
+  const antes = ordenarInformes(informes).filter((inf) => !jornada.includes(inf) && !sinDia.includes(inf)).reverse();
+  const ver = (key, inf) => ({ inf, ...calificarPrueba(key, inf, typeof opts === 'function' ? opts(inf) : opts) });
+  const cuenta = (r) => r.estado.nivel > ESTADOS.AMBAR.nivel || (r.estado.nivel >= 0 && !r.enDuda);
+  const cuando = (inf) => ordenInforme(etiquetaFecha(inf.fecha, inf.ano), inf.ano);
+  for (const { key } of jornada.length ? FILAS : []) {
+    if (jornada.some((inf) => cuenta(ver(key, inf)))) continue;
+    const firmes = antes.map((inf) => ver(key, inf)).filter(cuenta);
+    const [peor] = firmes.filter((r) => cuando(r.inf) === cuando(firmes[0].inf)).sort((a, b) => b.estado.nivel - a.estado.nivel || !!a.enDuda - !!b.enDuda);
+    if (peor && peor.estado.nivel > ESTADOS.AMBAR.nivel) malo.set(key, { inf: peor.inf, estado: peor.estado, texto: peor.texto, enDuda: !!peor.enDuda });
+  }
+  return malo;
+}
+
+/**
  * Estado global de la unidad (para el chip): la peor prueba de TODOS los informes de la
  * última jornada. Es el mismo que muestra la tabla de calificación.
  * @param {Array} informes
@@ -184,8 +214,9 @@ export function estadoInforme(inf, opts = {}) {
  */
 export function estadoVigente(informes, opts = {}) {
   const jornada = informesVigentes(informes), estado = estadoGlobal(jornada.map((inf) => estadoInforme(inf, opts)));
-  // Si falta leer uno de los del día, los demás no bastan para un verde.
-  return estado.nivel >= 0 && estado.nivel < ESTADOS.AMBAR.nivel && jornada.some((inf) => inf.sin_detalle) ? ESTADOS.AMBAR : estado;
+  // Si falta leer uno de los del día, o quedó algo malo sin repetir, los demás no bastan para un verde.
+  const dudoso = () => jornada.some((inf) => inf.sin_detalle) || maloSinRepetir(informes, opts).size > 0;
+  return estado.nivel >= 0 && estado.nivel < ESTADOS.AMBAR.nivel && dudoso() ? ESTADOS.AMBAR : estado;
 }
 
 /**

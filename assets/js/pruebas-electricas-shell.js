@@ -45,7 +45,7 @@ import {
 } from './domain/pruebas_electricas_bloques.js';
 import { completarInforme, conAno, unirTand } from './domain/pruebas_electricas_medicion.js';
 import { familiaPrueba, tensionesKv, devanadoDe, noSonDeHoy } from './domain/pruebas_electricas_rotulos.js';
-import { renderMatriz, estadoVigente, estadoInforme, lineaTiempoInformes, calificarPrueba, UNIDAD_LEIDO } from './ui/pruebas/semaforo.js';
+import { renderMatriz, estadoVigente, maloSinRepetir, estadoInforme, lineaTiempoInformes, calificarPrueba, UNIDAD_LEIDO } from './ui/pruebas/semaforo.js';
 import { ESTADOS } from './domain/pruebas_electricas_semaforo.js';
 import { celdaCuerpoHtml, criteriosPorNormaHtml, insigniaCuerpo, sinVeredicto } from './ui/pruebas/normas-html.js';
 import { renderInformes } from './ui/pruebas/tabla-pruebas.js';
@@ -1314,9 +1314,17 @@ function renderScorecard(cont, informes) {
   const mismoDia = informes.every((o) => mismaJornada(o, informes[0]));
   const conf = informes.map(configInforme), unica = (c) => mismoDia && c && conf.filter((o) => o === c).length === 1;
   const porInforme = informes.map((inf, i) => filasInforme(inf).map((f) => ({ ...f, etiqueta: unica(conf[i]) ? conf[i] : etq.get(inf.id), sinLeer: !!inf.sin_detalle })));
-  const filas = FAMILIAS_SCORE.map((_, i) => filaJornada(porInforme.map((l) => l[i])));
+  const malo = maloSinRepetir(state.informes, (i) => opcionesNorma(kvsDeInforme(i)));
+  const filas = FAMILIAS_SCORE.map((fam, i) => {
+    const f = filaJornada(porInforme.map((l) => l[i])), m = malo.get(fam.key);
+    // No se midió esta vez, y la última vez salió mal: se dice, y no deja la unidad en verde.
+    if (!m) return f;
+    const dia = etq.get(m.inf.id), fecha = /\d{4}/.test(dia) || m.inf.ano == null ? dia : `${dia} (${m.inf.ano})`;
+    const texto = `${f.texto === 'OK' ? 'se midió sin dato con qué compararlo' : f.texto}${f.nota || ''} · sin repetición confirmada tras el informe ${fecha}: «${m.estado.etiqueta}»${m.enDuda ? ' (por confirmar)' : ''} · ${m.texto}`;
+    return { ...f, estado: ESTADOS.AMBAR, texto, nota: '' };
+  });
   const [inf] = informes, varios = informes.length > 1;
-  const cap = `${varios ? `${!mismoDia ? 'Informes que cuentan' : /^\d\d\/\d\d\/\d{4}/.test(etq.get(inf.id)) ? 'Informes del mismo día' : 'Informes sin el día en la fecha'} (${informes.map((i) => etq.get(i.id)).join(', ')}): en cada prueba cuenta el resultado más estricto. Cada` : `Informe ${inf.ano || 's/a'} · cada`} valor medido se compara por separado con NETA e IEEE; el resultado es el más estricto. No depende de la calificación del laboratorio. Las pruebas no realizadas se listan igual.`;
+  const cap = `${varios ? `${!mismoDia ? 'Informes que cuentan' : /^(?!00)\d\d\/\d\d\/\d{4}/.test(etq.get(inf.id)) ? 'Informes del mismo día' : 'Informes sin el día en la fecha'} (${informes.map((i) => etq.get(i.id)).join(', ')}): en cada prueba cuenta el resultado más estricto. Cada` : `Informe ${inf.ano || 's/a'} · cada`} valor medido se compara por separado con NETA e IEEE; el resultado es el más estricto. No depende de la calificación del laboratorio. Las pruebas no realizadas se listan igual${malo.size ? '; si la última vez salieron mal, quedan en «vigilar» hasta que se repitan (criterio del tablero, no de norma)' : ''}.`;
   const body = filas.map((f) => {
     const contenido = (f.estado.nivel < 0
       ? esc(f.texto)

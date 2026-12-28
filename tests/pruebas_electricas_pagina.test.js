@@ -129,6 +129,31 @@ describe('cada recuadro señala el número que se calificó', () => {
     assert.equal(kpi(), 'fuera de norma');
     assert.match(fila(/aislamiento del transformador/), /fuera de norma · 1\.35%/);
   });
+  test('lo malo que nadie repitió quita el verde y se dice de cuándo es', async () => {
+    const viejo = informe('v', 2023, u, { relacion: [{ desviacion_pct: 1.26 }], collar: { max_mw: 30 } }), nuevo = informe('n', 2024, u, { tand: [{ code: 'CH', valor_pct: 0.3 }] });
+    await mostrar(u, [viejo, nuevo], {});
+    assert.equal(kpi(), 'vigilar / verificar');
+    assert.equal(color(), 'is-a');
+    assert.match(fila(/Relación/), /vigilar \/ verificar · No realizada · sin repetición confirmada tras el informe 01\/02\/2023: «fuera de norma» · 1\.26%/);
+    assert.match(fila(/Collar/), /No realizada$/); // lo que salió bien no se arrastra
+    assert.match(texto($('matrix')), /quedan en «vigilar» hasta que se repitan \(criterio del tablero, no de norma\)/);
+    await P.llegan([viejo, { ...nuevo, relacion: [{ desviacion_pct: 0.1 }] }]);
+    assert.equal(kpi(), 'dentro de norma');
+    assert.match(fila(/Relación/), /dentro de norma$/);
+    assert.doesNotMatch(texto($('matrix')), /sin repetición|criterio del tablero/);
+  });
+  test('lo malo sin repetir: si está en duda se dice, y siempre queda el año', async () => {
+    const nuevo = informe('n', 2024, u, { tand: [{ code: 'CH', valor_pct: 0.3 }] });
+    await mostrar(u, [nuevo, informe('v', 2023, u, { resistencia: [{ devanado: 'AT', delta_max_pct: 9, verificar: true }] })], {});
+    assert.match(fila(/Resistencia de devanados/), /sin repetición confirmada tras el informe 01\/02\/2023: «fuera de norma» \(por confirmar\) · 9% · dato por verificar/);
+    await mostrar(u, [nuevo, { ...informe('v', 2019, u, { relacion: [{ desviacion_pct: 1.26 }] }), fecha: 'N/A' }], {});
+    assert.match(fila(/Relación/), /tras el informe N\/A \(2019\): «fuera de norma» · 1\.26%/);
+    // La relación se midió hoy, pero sin la calculada: no dice si el 1.26 % sigue.
+    const fases = ['A', 'B', 'C'].map((fase) => ({ fase, valor: 3.25 }));
+    await mostrar(u, [{ ...nuevo, relacion: [{ devanados: 'AT/BT', fases }] }, informe('v', 2023, u, { relacion: [{ desviacion_pct: 1.26 }] })], {});
+    assert.equal(kpi(), 'vigilar / verificar');
+    assert.match(fila(/Relación/), /vigilar \/ verificar · se midió sin dato con qué compararlo · sin repetición confirmada tras el informe 01\/02\/2023: «fuera de norma»/);
+  });
   test('estrella y delta del mismo día: titular, tabla y tendencia dicen lo mismo', async () => {
     const del = (id, mas) => ({ ...informe(id, 2024, u, mas), fecha: '19/01/2024' });
     const delta = del('d', { config: 'delta', relacion: [{ desviacion_pct: 0.1 }], resistencia: [{ devanado: 'AT', delta_max_pct: 0.4 }], aislamiento: [{ gohm: 8.98 }] });
