@@ -1741,6 +1741,32 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    // Mantenimientos de OLTC registrados desde la página (2026-12-28). Lee el equipo (no el visitante, `list` con limit ≤ 500);
+    // crea solo un admin a su nombre y con la hora del servidor. Nadie borra ni corrige: lo único que cambia es ANULARLO, una vez.
+    // Forma exacta sin listar los campos: `size()` fija cuántos hay y cada uno se lee (si falta, da error y se niega). Va compacto
+    // porque las reglas compiladas están al borde del tope de Firebase (256.000 bytes; `99 §293`).
+    match /oltc_mantenimientos/{id} {
+      function corto(v, n) { return v is string && v.size() <= n; }
+      function lleno(v, n) { return corto(v, n) && v != ''; }
+      function valido(d) {
+        return d.size() == 10 && d.version == 1
+          && d.equipo.size() == 3 && corto(d.equipo.serie, 100) && corto(d.equipo.matricula, 100) && corto(d.equipo.subestacion, 100)
+          && d.fecha.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}') && d.tipo in ['mantenimiento', 'mayor', 'otro']
+          && lleno(d.aliado, 80) && lleno(d.ingeniero, 120) && corto(d.numero, 40) && corto(d.observacion, 600)
+          && d.creadoPor.size() == 2 && corto(d.creadoPor.nombre, 200) && d.creadoPor.uid == request.auth.uid && d.creadoEn == request.time;
+      }
+      function anulacion(a) {
+        return a.size() == 4 && a.uid == request.auth.uid && corto(a.nombre, 200) && lleno(a.motivo, 300) && a.en == request.time;
+      }
+      allow get: if isTeamMember();
+      allow list: if isTeamMember() && request.query.limit <= 500;
+      allow create: if isAdmin() && hasProfile() && valido(request.resource.data);
+      // Solo se AGREGA `anulado`: si ya estaba, no sale en addedKeys y se niega.
+      allow update: if isAdmin() && hasProfile() && anulacion(request.resource.data.anulado)
+                    && request.resource.data.diff(resource.data).affectedKeys() == ['anulado'].toSet()
+                    && request.resource.data.diff(resource.data).addedKeys() == ['anulado'].toSet();
+    }
+
     // ── PRUEBAS ELÉCTRICAS 2027 (pages/pruebas-electricas-2027.html, 2026-12-28) ──
     // Un documento por versión del tablero del plan. Mismo acceso que bitacora_cargas: lee el equipo (no el visitante, `list`
     // solo con limit ≤ 5), crea solo un admin a su nombre con la hora del servidor, nadie cambia ni borra. El HTML se muestra

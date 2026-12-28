@@ -4,6 +4,8 @@
 // el año en curso, no con un año fijo, y un conmutador con mantenimiento registrado sale aparte: no se decide por él cuándo
 // toca el siguiente.
 export const COL_CARGAS_OLTC = 'oltc_listado_cargas';
+export const COL_MANTENIMIENTOS_OLTC = 'oltc_mantenimientos';
+export const TOPE_MANTENIMIENTOS = 500;
 export const VERSION_OLTC = 1;
 export const ANIOS_MANTENIMIENTO = 7;
 export const ZONAS_OLTC = Object.freeze(['BOLIVAR', 'OCCIDENTE', 'ORIENTE']);
@@ -83,6 +85,55 @@ const contar = (lista, clave) => {
 };
 const porEstado = (lista, anio) => { const o = Object.fromEntries(ESTADOS.map((e) => [e, 0])); for (const r of lista) o[estadoDe(r, anio)] += 1; return o; };
 
+// ── Mantenimientos registrados desde la página (`oltc_mantenimientos`) ──
+export const TIPOS_MANTENIMIENTO = Object.freeze({ mantenimiento: 'Mantenimiento', mayor: 'Mantenimiento mayor', otro: 'Otro trabajo' });
+/** «Otro trabajo» (p. ej. cambio del mando a motor) y lo anulado quedan a la vista pero no son el mantenimiento del conmutador. */
+export const cuentaMantenimiento = (m) => !m.anulado && m.tipo !== 'otro';
+
+/** El conmutador es su serie. Solo si a alguno le falta, se compara la posición (matrícula y subestación). */
+export function esDelEquipo(m, r) {
+  const e = m.equipo || {};
+  if (e.serie && r.serie) return plano(e.serie) === plano(r.serie);
+  return plano(e.matricula) === plano(r.matricula) && plano(e.subestacion) === plano(r.subestacion);
+}
+
+/** Une el listado del Excel con lo registrado: cada conmutador sale con su `historial` y con el último mantenimiento de las dos fuentes. */
+export function aplicarMantenimientos(libro, mantenimientos = []) {
+  const usados = new Set();
+  const registros = (libro?.registros || []).map((r) => {
+    const suyos = mantenimientos.filter((m) => esDelEquipo(m, r));
+    suyos.forEach((m) => usados.add(m));
+    const vivos = suyos.filter((m) => !m.anulado);
+    const cuentan = vivos.filter(cuentaMantenimiento).sort((a, b) => b.fecha.localeCompare(a.fecha));
+    const historial = vivos.map((m) => ({ fecha: m.fecha, anio: Number(m.fecha.slice(0, 4)), tipo: m.tipo, aliado: m.aliado, ingeniero: m.ingeniero, numero: m.numero || '', observacion: m.observacion || '' }));
+    // El Excel solo trae el año: si ese año ya está registrado con fecha, es el mismo mantenimiento.
+    if (r.ultimo && !cuentan.some((m) => Number(m.fecha.slice(0, 4)) === r.ultimo)) {
+      historial.push({ fecha: '', anio: r.ultimo, tipo: 'mantenimiento', aliado: r.aliado, ingeniero: r.ingeniero, numero: '', observacion: '' });
+    }
+    historial.sort((a, b) => b.anio - a.anio || b.fecha.localeCompare(a.fecha));
+    const u = cuentan[0];
+    if (!u || Number(u.fecha.slice(0, 4)) < (r.ultimo || 0)) return { ...r, historial };
+    return { ...r, historial, ultimo: Number(u.fecha.slice(0, 4)), fechaUltimo: u.fecha, aliado: u.aliado, ingeniero: u.ingeniero };
+  });
+  return { ...libro, registros, sinEquipo: mantenimientos.filter((m) => !m.anulado && !usados.has(m)) };
+}
+
+/** Lo escrito en el formulario → `{ datos }` listo para guardar o `{ error }`. `hoy` = 'AAAA-MM-DD'. */
+export function prepararMantenimiento(f, equipo, hoy, existentes = []) {
+  if (!equipo) return { error: 'Elija el equipo.' };
+  const fecha = texto(f.fecha); const d = new Date(`${fecha}T00:00:00Z`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha) || Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== fecha || fecha < '1970-01-01') return { error: 'Escriba la fecha del mantenimiento.' };
+  if (fecha > hoy) return { error: 'La fecha no puede ser posterior a hoy.' };
+  // Como en el Excel (mayúsculas, sin tildes): así el mismo aliado o ingeniero no sale dos veces en los filtros.
+  const aliado = plano(f.aliado).slice(0, 80); const ingeniero = plano(f.ingeniero).slice(0, 120);
+  if (!aliado) return { error: 'Escriba el aliado ejecutante.' };
+  if (!ingeniero) return { error: 'Escriba el ingeniero de mantenimiento.' };
+  if (!Object.hasOwn(TIPOS_MANTENIMIENTO, f.tipo)) return { error: 'Elija el tipo de trabajo.' };
+  if (existentes.some((m) => !m.anulado && m.fecha === fecha && m.tipo === f.tipo && esDelEquipo(m, equipo))) return { error: 'Ese equipo ya tiene registrado ese trabajo con esa fecha.' };
+  return { datos: { version: VERSION_OLTC, equipo: { serie: equipo.serie || '', matricula: equipo.matricula || '', subestacion: equipo.subestacion || '' },
+    fecha, aliado, ingeniero, tipo: f.tipo, numero: texto(f.numero).slice(0, 40), observacion: texto(f.observacion) } };
+}
+
 /** Los indicadores cuentan SOLO lo que está en servicio; respaldos, móviles y lo que salió de su posición van aparte. */
 export function resumirOltc(libro, anioActual) {
   const todos = libro?.registros || [];
@@ -138,9 +189,11 @@ export function avisosOltc(libro) {
   di(serv.filter((r) => !r.serie), 'en servicio sin serie del OLTC', 'en servicio sin serie del OLTC');
   di(serv.filter((r) => !r.anio), 'en servicio sin año de fabricación', 'en servicio sin año de fabricación');
   di(rs.filter((r) => r.condicion === 'FUERA DE LA POSICION'), 'conmutador salió de su posición y falta confirmar dónde está', 'conmutadores salieron de su posición y falta confirmar dónde están');
-  di(serv.filter((r) => r.ultimo && r.requiere === 'SI'), 'tiene mantenimiento registrado y el Excel aún dice que lo requiere', 'tienen mantenimiento registrado y el Excel aún dice que lo requieren');
+  di(serv.filter((r) => r.ultimo && !r.fechaUltimo && r.requiere === 'SI'), 'tiene mantenimiento registrado y el Excel aún dice que lo requiere', 'tienen mantenimiento registrado y el Excel aún dice que lo requieren');
   di(serv.filter((r) => !r.ultimo && r.anio && !r.requiere), 'no tiene mantenimiento registrado y la columna REQUIERE MANTENIMIENTO está vacía', 'no tienen mantenimiento registrado y la columna REQUIERE MANTENIMIENTO está vacía');
   di(rs.filter((r) => !ZONAS_OLTC.includes(r.zona)), 'renglón con una zona que no es Bolívar, Occidente ni Oriente', 'renglones con una zona que no es Bolívar, Occidente ni Oriente');
+  const huerf = libro?.sinEquipo || [];
+  if (huerf.length) out.push(`${huerf.length} ${huerf.length === 1 ? 'mantenimiento registrado no tiene su equipo' : 'mantenimientos registrados no tienen su equipo'} en el listado cargado: ${huerf.map((m) => `${m.equipo?.matricula || 'sin matrícula'} (${m.equipo?.subestacion || '—'})`).join(', ')}.`);
   for (const [clave, nombre] of [['matricula', 'La matrícula'], ['serie', 'La serie']]) {
     const rep = contar(clave === 'matricula' ? serv : rs, (r) => r[clave]).filter(([, n]) => n > 1);
     for (const [k, n] of rep) out.push(`${nombre} ${k} está en ${n} renglones.`);

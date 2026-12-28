@@ -2,8 +2,9 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { leerListadoOltc, estadoDe, condicionDe, resumirOltc, avisosOltc,
-  valoresFiltro, cumpleFiltros, contarOpciones, SIN_DATO } from '../assets/js/domain/mantenimiento_oltc.js';
+  valoresFiltro, cumpleFiltros, contarOpciones, SIN_DATO, aplicarMantenimientos, prepararMantenimiento } from '../assets/js/domain/mantenimiento_oltc.js';
 import { pintarOltc } from '../assets/js/ui/mantenimiento-oltc/tablero.js';
+import { formularioHtml } from '../assets/js/ui/mantenimiento-oltc/registro.js';
 
 const CAB = ['SERIE', 'SUBESTACION', 'ZONA', 'MATRICULA', 'MARCA', 'TIPO', 'CONEXIÓN', 'AMPACIDAD (A)', 'NUMERO DE POSICIONES', 'CONMUTACION', 'AÑO DE FABRICACION',
   'TIEMPO EN SERVICIO', 'REQUIERE MANTENIMIENTO', 'ULTIMO MANTENIMIENTO', 'ALIADO EJECUTANTE', 'ESTADO MANDO MOTOR', 'FOTOS', 'ING DE MANTENIMIENTO', 'NUMERO DE OPERACIONES', 'CONDICION', 'OBSERVACION'];
@@ -89,5 +90,48 @@ describe('Mantenimiento OLTC · filtros', () => {
   test('una columna sin datos no ofrece filtro', () => {
     const h = pintarOltc(libro(), 2026);
     assert.ok(!h.includes('data-filtro="operaciones"')); assert.ok(h.includes('data-filtro="aliado"'));
+  });
+});
+
+describe('Mantenimiento OLTC · mantenimientos registrados', () => {
+  const eq = (i) => { const r = libro().registros[i]; return { serie: r.serie, matricula: r.matricula, subestacion: r.subestacion }; };
+  const m = (i, fecha, extra = {}) => ({ id: `m${i}${fecha}`, equipo: eq(i), fecha, aliado: 'ALIADO X', ingeniero: 'PERSONA FICTICIA', tipo: 'mantenimiento', numero: '', observacion: '', ...extra });
+  test('un mantenimiento pasa el equipo de «requiere» a «mantenido» y los estados siguen sumando', () => {
+    const l = aplicarMantenimientos(libro(), [m(1, '2026-03-04')]); const s = resumirOltc(l, 2026);
+    assert.deepEqual(s.estados, { requiere: 0, mantenido: 2, reciente: 1, 'sin-dato': 1 });
+    assert.equal(l.registros[1].ultimo, 2026); assert.equal(l.registros[1].fechaUltimo, '2026-03-04'); assert.equal(l.registros[1].aliado, 'ALIADO X');
+    assert.equal(libro().registros[1].ultimo, null, 'la carga no se modifica');
+  });
+  test('el anterior del Excel queda en el historial; el mismo año no se duplica; uno más viejo no lo reemplaza', () => {
+    const h = (f) => aplicarMantenimientos(libro(), [m(2, f)]).registros[2];
+    assert.deepEqual(h('2025-05-10').historial.map((x) => x.anio), [2025, 2023]); assert.equal(h('2025-05-10').ultimo, 2025);
+    assert.deepEqual(h('2023-05-10').historial.map((x) => x.fecha), ['2023-05-10']);
+    assert.equal(h('2020-01-01').ultimo, 2023); assert.equal(h('2020-01-01').fechaUltimo, undefined); assert.equal(h('2020-01-01').historial.length, 2);
+  });
+  test('«otro trabajo» se ve pero no cuenta; lo anulado ni cuenta ni sale en el historial', () => {
+    const l = aplicarMantenimientos(libro(), [m(1, '2026-03-04', { tipo: 'otro' }), m(1, '2026-04-04', { anulado: { motivo: 'x' } })]);
+    assert.equal(l.registros[1].ultimo, null); assert.equal(l.registros[1].historial.length, 1);
+  });
+  test('sigue a la serie si el equipo cambia de posición y no se pega al que ocupa su sitio', () => {
+    const l = libro(); l.registros[0].serie = 'NUEVA'; l.registros[1].matricula = 'T9';
+    const r = aplicarMantenimientos(l, [m(0, '2026-01-01'), m(1, '2026-01-01')]);
+    assert.equal(r.registros[0].ultimo, null); assert.equal(r.registros[1].ultimo, 2026); assert.equal(r.sinEquipo.length, 1);
+    assert.match(avisosOltc(r).join('\n'), /1 mantenimiento registrado no tiene su equipo/);
+  });
+  test('sin serie se compara matrícula y subestación', () => assert.equal(aplicarMantenimientos(libro(), [m(2, '2026-01-01')]).registros[2].ultimo, 2026));
+  test('el aviso de «el Excel aún dice que lo requiere» no sale para lo registrado aquí', () => assert.doesNotMatch(avisosOltc(aplicarMantenimientos(libro(), [m(2, '2026-01-01')])).join('\n'), /aún dice/));
+  test('el formulario exige equipo, fecha real y no futura, aliado, ingeniero y tipo, y no repite', () => {
+    const r = libro().registros[1]; const b = { fecha: '2026-03-04', aliado: ' aliado x ', ingeniero: 'José Ficticio', tipo: 'mayor', numero: '12', observacion: '' };
+    const p = (x, e = r, ya = []) => prepararMantenimiento({ ...b, ...x }, e, '2026-12-28', ya);
+    assert.match(p({}, null).error, /equipo/); assert.match(p({ fecha: '' }).error, /fecha/); assert.match(p({ fecha: '2026-02-31' }).error, /fecha/);
+    assert.match(p({ fecha: '2026-12-29' }).error, /posterior/); assert.match(p({ aliado: ' ' }).error, /aliado/); assert.match(p({ ingeniero: '' }).error, /ingeniero/); assert.match(p({ tipo: 'toString' }).error, /tipo/);
+    const { datos } = p({}); assert.equal(datos.aliado, 'ALIADO X'); assert.equal(datos.ingeniero, 'JOSE FICTICIO'); assert.deepEqual(datos.equipo, eq(1));
+    assert.match(p({}, r, [datos]).error, /ya tiene/); assert.ok(p({}, r, [{ ...datos, anulado: {} }]).datos);
+  });
+  test('pantalla: solo el admin ve registrar y anular, y lo escrito sale escapado', () => {
+    const ms = [m(2, '2026-01-01', { observacion: '<img src=x>', numero: '<b>' })]; const l = aplicarMantenimientos(libro(), ms);
+    const a = pintarOltc(l, 2026, { mantenimientos: ms, admin: true }); const t = pintarOltc(l, 2026, { mantenimientos: ms });
+    assert.equal((a.match(/data-registrar=/g) || []).length, 5); assert.ok(a.includes('data-anular-abrir')); assert.ok(!/data-registrar|data-anular/.test(t));
+    assert.ok(t.includes('01/01/2026')); assert.ok(!/<img|undefined|NaN/.test(a + formularioHtml(l, '2026-12-28')));
   });
 });

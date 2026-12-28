@@ -1,6 +1,7 @@
 // Mantenimiento OLTC · tablero en HTML puro (sin DOM ni Firebase): lo usan app.js y el banco local.
 import { resumirOltc, avisosOltc, estadoDe, valoresFiltro, cumpleFiltros, contarOpciones, FILTROS_OLTC, SIN_DATO, ANIOS_MANTENIMIENTO, CONDICIONES, ESTADOS }
   from '../../domain/mantenimiento_oltc.js';
+import { tablaMantenimientos, historialHtml, fechaTxt } from './registro.js';
 import { normalizarBusqueda, casaBusqueda } from '../../domain/bitacora_predictivo.js';
 import { esc, barrasH, dona, COLOR_ZONA } from '../bitacora/graficas.js';
 
@@ -18,20 +19,22 @@ const anios = (n) => `${n} ${n === 1 ? 'año' : 'años'}`;
 const barraEstados = (e, total) => `<div class="bit-s100-b">${ESTADOS.filter((k) => e[k]).map((k) => `<span style="width:${(e[k] * 100) / total}%;background:${ESTADO[k][1]}" title="${ESTADO[k][0]}: ${e[k]}">${e[k]}</span>`).join('')}</div>`;
 const leyenda = (e) => `<div class="bit-leyenda">${ESTADOS.filter((k) => e[k]).map((k) => `<span><i style="background:${ESTADO[k][1]}"></i>${ESTADO[k][0]} (${e[k]})</span>`).join('')}</div>`;
 
-function tarjeta(r, anio) {
+function tarjeta(r, anio, i, puedeRegistrar) {
   const est = estadoDe(r, anio); const [nombre, color] = ESTADO[est];
-  const q = normalizarBusqueda([r.serie || 'sin serie', r.subestacion, r.zona, r.matricula, r.marca, r.tipo, r.conexion, r.conmutacion, r.anio, r.ultimo ? `mantenido ${r.ultimo}` : '',
+  const q = normalizarBusqueda([r.serie || 'sin serie', r.subestacion, r.zona, r.matricula, r.marca, r.tipo, r.conexion, r.conmutacion, r.anio, r.ultimo ? `mantenido ${r.ultimo}` : '', r.fechaUltimo ? fechaTxt(r.fechaUltimo) : '',
+    ...(r.historial || []).flatMap((h) => [h.aliado, h.ingeniero, h.numero]),
     r.aliado, r.ingeniero, r.mando ? `mando ${r.mando}` : '', COND[r.condicion], nombre, r.observacion].join(' '));
   return `<div class="bit-equipo" data-q="${esc(q)}" data-v="${esc(JSON.stringify(valoresFiltro(r, anio)))}">
     <div class="bit-equipo-h"><b>${esc(r.matricula || 'Sin matrícula')}</b> · ${esc(r.subestacion)}
       <span class="bit-chip" style="--c:${COLOR_ZONA[r.zona] || '#8e9bb5'}">${esc(ZONA[r.zona] || r.zona || 'Sin zona')}</span>
       ${r.condicion === 'EN SERVICIO' ? '' : `<span class="bit-chip bit-aviso">${esc(COND[r.condicion])}</span>`}</div>
-    <div class="bit-chips"><span class="bit-chip" style="--c:${color}">${nombre}${r.ultimo ? `: ${r.ultimo}` : ''}</span>
+    <div class="bit-chips"><span class="bit-chip" style="--c:${color}">${nombre}${r.ultimo ? `: ${r.fechaUltimo ? fechaTxt(r.fechaUltimo) : r.ultimo}` : ''}</span>
       ${r.mando ? `<span class="bit-chip ${r.mando === 'NO OPERATIVO' ? 'bit-mal' : 'bit-ok'}">Mando a motor ${r.mando === 'NO OPERATIVO' ? 'no operativo' : esc(r.mando.toLowerCase())}</span>` : ''}</div>
     <p class="bit-izj-d"><b>${esc(r.marca || '—')} ${esc(r.tipo)}</b> · serie ${r.serie ? `<b>${esc(r.serie)}</b>` : '<span class="bit-mal-t">por confirmar</span>'} · ${esc(NOMBRE_CONM[r.conmutacion] || r.conmutacion || 'conmutación sin dato')}</p>
     <div class="bit-mut bit-sm">${r.anio ? `Fabricado en ${r.anio} (${anios(anio - r.anio)})` : 'Sin año de fabricación'} · ${r.posiciones ?? '—'} posiciones · ${r.ampacidad != null ? `${r.ampacidad.toLocaleString('es-CO')} A` : '— A'} · ${esc((r.conexion || '—').toLowerCase())}${r.operaciones != null ? ` · ${r.operaciones.toLocaleString('es-CO')} operaciones` : ''}</div>
-    ${r.ultimo ? `<div class="bit-mut bit-sm">Mantenimiento ${r.ultimo} (hace ${anios(anio - r.ultimo)}) · ${esc(r.aliado || 'sin aliado')}${r.ingeniero ? ` · ${esc(r.ingeniero)}` : ''}</div>` : ''}
+    ${historialHtml(r)}
     ${r.observacion ? `<div class="bit-sm oltc-obs">${esc(r.observacion)}</div>` : ''}
+    ${puedeRegistrar ? `<button type="button" class="oltc-reg" data-registrar="${i}">Registrar mantenimiento</button>` : ''}
   </div>`;
 }
 
@@ -76,12 +79,13 @@ const kpi = (color, nombre, valor, filtro, detalle) => `<div class="bit-kpi oltc
       <div class="bit-k-s">${detalle}</div></div>`;
 const detalle = (filtro, txt) => boton(filtro, esc(txt), 'oltc-det');
 
-/** Tablero completo. `anio` = año en curso. */
-export function pintarOltc(libro, anio) {
+/** Tablero completo. `anio` = año en curso; `mantenimientos` = lo registrado desde la página; `admin` = puede registrar y anular. */
+export function pintarOltc(libro, anio, { mantenimientos = [], admin = false } = {}) {
   const s = resumirOltc(libro, anio); const e = s.estados; const avisos = avisosOltc(libro);
   const orden = { requiere: 0, 'sin-dato': 1, mantenido: 2, reciente: 3 };
   const regs = [...(libro.registros || [])].sort((a, b) => CONDICIONES.indexOf(a.condicion) - CONDICIONES.indexOf(b.condicion)
     || orden[estadoDe(a, anio)] - orden[estadoDe(b, anio)] || (a.anio || 9999) - (b.anio || 9999));
+  const indice = new Map((libro.registros || []).map((r, i) => [r, i]));
   const valores = regs.map((r) => valoresFiltro(r, anio));
   // Una columna sin ningún dato en el Excel no ofrece filtro; aparece sola cuando se llene.
   const columnas = FILTROS_OLTC.filter((k) => !PRINCIPALES.includes(k) && valores.some((v) => v[k][0] !== SIN_DATO));
@@ -95,6 +99,8 @@ export function pintarOltc(libro, anio) {
     ${kpi('', 'Fuera de servicio', s.total - s.enServicio, { cond: 'FUERA' }, [['RESPALDO', 'respaldos'], ['MOVIL', 'móviles'], ['FUERA DE LA POSICION', 'por ubicar']]
     .map(([c, t]) => detalle({ cond: c }, `${s.condiciones[c]} ${t}`)).join(' · '))}
   </section>
+
+  ${tablaMantenimientos(mantenimientos, admin)}
 
   <section class="bit-card"><h2>Estado por zona <small>solo los que están en servicio</small></h2>
     <div class="bit-zonas">${s.porZona.filter((z) => z.total).map((z) => `<div class="bit-zona" style="--z:${COLOR_ZONA[z.zona] || '#8e9bb5'}"><div class="bit-zona-h">${esc(ZONA[z.zona] || z.zona || 'Sin zona')}</div>
@@ -119,7 +125,7 @@ export function pintarOltc(libro, anio) {
       <div class="oltc-columnas">${columnas.map((k) => `<label><span>${esc(FILTRO[k][0])}</span>${selector(k, valores, anio)}</label>`).join('')}</div>
       <div class="oltc-puestos" data-oltc="puestos" hidden></div></div>
     <p class="bit-nota" data-oltc="vacio" hidden>Ningún OLTC coincide con la búsqueda.</p>
-    <div class="bit-equipos" data-oltc="lista">${regs.map((r) => tarjeta(r, anio)).join('')}</div></section>
+    <div class="bit-equipos" data-oltc="lista">${regs.map((r) => tarjeta(r, anio, indice.get(r), admin)).join('')}</div></section>
 
   ${avisos.length ? `<section class="bit-card bit-alerta"><h2>Calidad del dato <small>lo que conviene revisar en el Excel</small></h2><ul class="bit-ul">${avisos.map((a) => `<li>${esc(a)}</li>`).join('')}</ul></section>` : ''}
   <p class="bit-pie">Regla del listado: requiere mantenimiento con ${ANIOS_MANTENIMIENTO} años o más desde la fabricación. Los años se cuentan a ${anio}.</p>`;
