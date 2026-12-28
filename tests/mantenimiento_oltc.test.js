@@ -1,7 +1,8 @@
 // Mantenimiento OLTC (dominio y tablero puros). Datos INVENTADOS (repo público): ninguna serie, matrícula ni persona real.
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { leerListadoOltc, estadoDe, condicionDe, resumirOltc, avisosOltc } from '../assets/js/domain/mantenimiento_oltc.js';
+import { leerListadoOltc, estadoDe, condicionDe, resumirOltc, avisosOltc,
+  valoresFiltro, cumpleFiltros, contarOpciones, SIN_DATO } from '../assets/js/domain/mantenimiento_oltc.js';
 import { pintarOltc } from '../assets/js/ui/mantenimiento-oltc/tablero.js';
 
 const CAB = ['SERIE', 'SUBESTACION', 'ZONA', 'MATRICULA', 'MARCA', 'TIPO', 'CONEXIÓN', 'AMPACIDAD (A)', 'NUMERO DE POSICIONES', 'CONMUTACION', 'AÑO DE FABRICACION',
@@ -61,5 +62,32 @@ describe('Mantenimiento OLTC · tablero', () => {
   test('una tarjeta por renglón y el texto del Excel sale escapado', () => {
     const h = pintarOltc(libro(), 2026);
     assert.equal((h.match(/data-q="/g) || []).length, 5); assert.ok(!h.includes('ALIADO <b>')); assert.ok(!/undefined|NaN/.test(h));
+  });
+});
+
+describe('Mantenimiento OLTC · filtros', () => {
+  const vals = () => libro().registros.map((r) => valoresFiltro(r, 2026));
+  const cuantos = (filtros) => vals().filter((v) => cumpleFiltros(v, filtros)).length;
+  test('cada tarjeta y cada detalle filtran justo el número que muestran', () => {
+    const h = pintarOltc(libro(), 2026); const s = resumirOltc(libro(), 2026);
+    const des = (t) => JSON.parse(t.replace(/&quot;/g, '"').replace(/&#34;/g, '"'));
+    const kpis = [...h.matchAll(/oltc-kpi-b"[^>]*data-poner="([^"]+)"><span class="bit-k-l">[^<]*<\/span><span class="bit-k-v">(\d+)</g)];
+    assert.equal(kpis.length, 5);
+    for (const [, f, n] of kpis) assert.equal(cuantos(des(f)), Number(n), f);
+    const det = [...h.matchAll(/oltc-det"[^>]*data-poner="([^"]+)">([^<]*)</g)];
+    assert.equal(det.length, s.porZona.length + 2 + 3);
+    for (const [, f, t] of det) assert.equal(cuantos(des(f)), Number(/zona|ZONA/.test(f) ? /(\d+)$/.exec(t)[1] : /^(\d+)/.exec(t)[1]), t);
+  });
+  test('los filtros se combinan y lo vacío se puede buscar como «sin dato»', () => {
+    assert.equal(cuantos({}), 5); assert.equal(cuantos({ marca: 'MR' }), 2); assert.equal(cuantos({ marca: 'MR', zona: 'ORIENTE' }), 1);
+    assert.equal(cuantos({ anio: SIN_DATO }), 1); assert.equal(cuantos({ cond: 'FUERA' }), 1); assert.equal(cuantos({ estado: 'proximo' }), 1);
+  });
+  test('el número de cada opción es el que queda al elegirla con los demás filtros puestos', () => {
+    const puestos = { zona: 'ORIENTE' };
+    for (const k of ['marca', 'estado', 'cond', 'anio', 'zona']) for (const [op, n] of contarOpciones(vals(), puestos, k)) assert.equal(cuantos({ ...puestos, [k]: op }), n, `${k}=${op}`);
+  });
+  test('una columna sin datos no ofrece filtro', () => {
+    const h = pintarOltc(libro(), 2026);
+    assert.ok(!h.includes('data-filtro="operaciones"')); assert.ok(h.includes('data-filtro="aliado"'));
   });
 });

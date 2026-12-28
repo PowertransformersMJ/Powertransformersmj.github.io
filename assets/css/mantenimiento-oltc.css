@@ -1,6 +1,27 @@
 /* Mantenimiento OLTC (`pages/mantenimiento-oltc.html`): lo propio; el resto es la familia `.bit-` de bitacora.css. */
-.oltc-filtros { flex-wrap: wrap; }
+.oltc-filtros .bit-buscar { flex-wrap: wrap; }
 .oltc-filtros input { min-width: 260px; }
 .oltc-filtros select { padding: 9px 14px; border: 1px solid #cfd9e8; border-radius: var(--r-pill, 999px); font: inherit; font-size: .88rem; background: #fff; max-width: 100%; }
-.oltc-filtros select:focus-visible { outline: 2px solid var(--brand, #007aff); outline-offset: 1px; }
+.oltc-filtros select:focus-visible, .oltc-chip:focus-visible, .oltc-det:focus-visible { outline: 2px solid var(--brand, #007aff); outline-offset: 1px; }
+.oltc-columnas { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px 12px; margin: 12px 0; }
+.oltc-columnas label { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: .76rem; color: var(--bit-mut); }
+.oltc-columnas label span { padding-left: 14px; }
+.oltc-columnas select { width: 100%; }
+.oltc-puestos { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+.oltc-puestos[hidden] { display: none; }
+.oltc-chip { padding: 6px 12px; border: 1px solid var(--brand, #007aff); border-radius: var(--r-pill, 999px); background: #eaf3ff; color: #0a3d7a; font: inherit; font-size: .82rem; cursor: pointer; }
+.oltc-chip.oltc-limpiar { border-color: #cfd9e8; background: #fff; color: #3e5378; }
+.oltc-listado, .oltc-puestos { scroll-margin-top: 84px; }
+@media (max-width: 700px) { .oltc-columnas { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .oltc-obs { margin-top: 6px; color: #2a3a55; }
+/* Tarjetas que filtran: el botón cubre toda la tarjeta y los detalles quedan por encima. */
+.oltc-kpi { position: relative; transition: box-shadow .15s, transform .15s; }
+.oltc-kpi:hover { transform: translateY(-2px); box-shadow: 0 10px 24px rgba(0,40,90,.16); }
+.oltc-kpi-b { display: block; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.oltc-kpi-b > span { display: block; }
+.oltc-kpi-b::after { content: ''; position: absolute; inset: 0; border-radius: var(--r-lg, 20px); }
+.oltc-kpi-b:focus-visible { outline: none; }
+.oltc-kpi-b:focus-visible::after, .oltc-kpi-b[aria-pressed="true"]::after { outline: 3px solid var(--brand, #007aff); outline-offset: 1px; }
+.oltc-det { position: relative; z-index: 1; padding: 2px 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-decoration: underline; text-decoration-color: rgba(62,83,120,.4); text-underline-offset: 3px; }
+.oltc-det:hover, .oltc-det[aria-pressed="true"] { color: #0a5fd0; font-weight: 600; }
+@media (prefers-reduced-motion: reduce) { .oltc-kpi { transition: none; } .oltc-kpi:hover { transform: none; } }
