@@ -1,0 +1,4 @@
+/* PRUEBAS ELÉCTRICAS 2027 (pages/pruebas-electricas-2027.html). Reusa .bit- de bitacora.css. */
+.pe27-marco { display: block; width: 100%; height: 80vh; border: 0; border-radius: 14px; background: #f4f5f8; }
+details.bit-carga > summary { cursor: pointer; font-weight: 600; }
+details.bit-carga[open] > summary { margin-bottom: 10px; }

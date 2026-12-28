@@ -1741,6 +1741,31 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    // ── PRUEBAS ELÉCTRICAS 2027 (pages/pruebas-electricas-2027.html, 2026-12-28) ──
+    // Un documento por versión del tablero del plan. Mismo acceso que bitacora_cargas: lee el equipo (no el visitante, `list`
+    // solo con limit ≤ 5), crea solo un admin a su nombre con la hora del servidor, nadie cambia ni borra. El HTML se muestra
+    // en un iframe aislado (sin la sesión ni la red).
+    match /plan_pe2027_cargas/{id} {
+      allow get: if isTeamMember();
+      allow list: if isTeamMember() && request.query.limit <= 5;
+      allow create: if hasProfile() && isAdmin()
+                    && request.resource.data.keys().hasOnly(['version', 'html', 'resumen', 'archivo', 'cargadoPor', 'cargadoEn'])
+                    && request.resource.data.keys().hasAll(['version', 'html', 'resumen', 'archivo', 'cargadoPor', 'cargadoEn'])
+                    && request.resource.data.version == 1
+                    && request.resource.data.html is string
+                    && request.resource.data.html.size() > 0
+                    && request.resource.data.html.size() <= 950000
+                    && request.resource.data.resumen is map
+                    && request.resource.data.resumen.keys().hasOnly(['base', 'completo', 'pruebas', 'termografias'])
+                    && request.resource.data.archivo is string
+                    && request.resource.data.archivo.size() <= 200
+                    && request.resource.data.cargadoPor is map
+                    && request.resource.data.cargadoPor.keys().hasOnly(['uid', 'nombre'])
+                    && request.resource.data.cargadoPor.uid == request.auth.uid
+                    && request.resource.data.cargadoEn == request.time;
+      allow update, delete: if false;
+    }
+
     // ── IDS · inspecciones documentadas de seguridad (pages/ids.html, 2026-12-26) ──
     // Un documento por PDF (id = su huella SHA-256): 85 respuestas (S/N/A/_ en blanco) y los datos del trabajo, SIN cédulas,
     // celulares ni nombres. Lee el equipo (no el visitante); crea solo un admin con perfil, a su nombre y con la hora del
