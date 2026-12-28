@@ -16,7 +16,7 @@ import { minNetaGohm, sanitizarInforme } from '../assets/js/domain/pruebas_elect
 import { extraerMediciones, medicionesDelLector } from '../assets/js/domain/pruebas_electricas_extraccion.js';
 import { analisisTendencia, anotarCambios, bloquesTendencia, resumenTendenciaParaIA } from '../assets/js/domain/pruebas_electricas_tendencia.js';
 import { recomendarPrueba, accionPrueba } from '../assets/js/domain/pruebas_electricas_recomendaciones.js';
-import { calificarPrueba, estadoInforme, estadoVigente, lineaTiempoInformes } from '../assets/js/ui/pruebas/semaforo.js';
+import { calificarPrueba, estadoInforme, estadoVigente, maloSinRepetir, lineaTiempoInformes } from '../assets/js/ui/pruebas/semaforo.js';
 import { sinVeredicto } from '../assets/js/ui/pruebas/normas-html.js';
 import { gruposDe, filaDe, peorCasoFila } from '../assets/js/ui/pruebas/tablas-pruebas-panel.js';
 import { analizarExcitacion, evaluarPatron, esPeor, nivelDe } from '../assets/js/ui/pruebas/excitacion-panel.js';
@@ -312,7 +312,9 @@ describe('varios informes el mismo día: cuentan todos', () => {
   test('un informe de otra fecha no se mezcla, por malo que sea', () => {
     for (const l of [[viejo, delta], [delta, viejo]]) {
       assert.deepEqual(informesVigentes(l).map((i) => i.id), ['d']);
-      assert.equal(estadoVigente(l), VERDE);
+      // La relación sí se repitió, y bien. La tan δ de 1.4 % no: quita el verde, sin pasar por la de hoy.
+      assert.deepEqual([...maloSinRepetir(l)].map(([k, m]) => [k, m.inf.id, m.estado]), [['tand', 'v', ROJO]]);
+      assert.equal(estadoVigente(l), AMBAR);
     }
     assert.deepEqual(informesVigentes([]), []);
     assert.deepEqual(informesVigentes([sfra]).map((i) => i.id), ['s']);
@@ -331,6 +333,68 @@ describe('varios informes el mismo día: cuentan todos', () => {
       assert.equal(m.tendencia, 'mejora');
       assert.equal(m.cambios.length, 1);
     }
+  });
+});
+
+describe('lo malo que nadie repitió quita el verde (99 §287)', () => {
+  const inf = (id, fecha, mas) => ({ id, ano: Number(fecha.slice(-4)), fecha, ...mas });
+  const hoy = inf('h', '19/01/2024', { tand: [{ valor_pct: 0.3 }] });
+  const rel = (id, fecha, pct, mas) => inf(id, fecha, { relacion: [{ desviacion_pct: pct }], ...mas });
+  // Cada caso se mira en los dos órdenes de llegada.
+  const da = (estado, ids, ...l) => { for (const o of [l, l.slice().reverse()]) { assert.deepEqual([...maloSinRepetir(o)].map(([k, m]) => `${k}:${m.inf.id}`), ids); assert.equal(estadoVigente(o), estado); } };
+  test('cuenta el último resultado de cada prueba, no el peor de la historia', () => {
+    da(AMBAR, ['relacion:a'], hoy, rel('a', '09/11/2023', 1.26));
+    da(VERDE, [], hoy, rel('a', '09/11/2022', 1.26), rel('b', '09/11/2023', 0.1)); // se repitió y salió bien
+    da(AMBAR, ['relacion:b'], hoy, rel('a', '09/11/2022', 0.1), rel('b', '09/11/2023', 1.26));
+    da(VERDE, [], { ...hoy, relacion: [{ desviacion_pct: 0.1 }] }, rel('a', '09/11/2023', 1.26));
+    da(AMBAR, ['relacion:b'], hoy, rel('a', '09/11/2023', 0.1), rel('b', '09/11/2023', 1.26)); // el peor de ese día
+  });
+  test('lo que solo pedía vigilar no se arrastra, y lo de hoy manda si es peor', () => {
+    da(VERDE, [], hoy, inf('a', '09/11/2023', { bushing: { fp_max_pct: 0.5 } })); // sin placa: «verificar»
+    da(NARANJA, ['relacion:a'], { ...hoy, tand: [{ valor_pct: 0.6 }] }, rel('a', '09/11/2023', 1.26));
+  });
+  test('un buje repetido sin dato de placa no borra el que estaba fuera de norma', () => {
+    const malo = inf('a', '09/11/2022', { bushing: { fp_max_pct: 1, fp_ratio_placa_max: 3.3 } }), sinPlaca = { fp_max_pct: 0.5 };
+    assert.equal(calificarPrueba('bushing', malo).estado, ROJO);
+    da(AMBAR, ['bushing:a'], hoy, malo, inf('b', '09/11/2023', { bushing: sinPlaca }));
+    da(AMBAR, ['bushing:a'], hoy, malo, inf('b', '09/11/2023', { bushing: sinPlaca, sin_detalle: true }));
+    da(VERDE, [], hoy, malo, inf('b', '09/11/2023', { bushing: { fp_max_pct: 0.3, fp_ratio_placa_max: 1, dfp_placa_max_pct: 0, dc1_max_pct: 0.5 } }));
+  });
+  test('el detalle sin leer tampoco limpia cuando el resumen ya daba «vigilar»', () => {
+    const exc = (id, fecha, v, mas) => inf(id, fecha, { excitacion: { fases: v.map((valor, i) => ({ fase: 'ABC'[i], valor })) }, ...mas });
+    const malo = exc('a', '09/11/2022', [10, 7, 19]), raro = exc('b', '09/11/2023', [10, 14, 10.3]);
+    assert.equal(calificarPrueba('excitacion', raro).estado, AMBAR);
+    da(AMBAR, ['excitacion:a'], hoy, malo, { ...raro, sin_detalle: true });
+    da(VERDE, [], hoy, malo, raro); // leído completo, sí es una repetición
+  });
+  test('un resultado malo en duda también avisa, y se sabe que está en duda', () => {
+    const duda = (...l) => [...maloSinRepetir(l).values()].map((m) => m.enDuda);
+    const res = inf('b', '09/11/2023', { resistencia: [{ devanado: 'AT', delta_max_pct: 9, verificar: true }] });
+    da(AMBAR, ['resistencia:b'], hoy, inf('a', '09/11/2022', { resistencia: [{ devanado: 'AT', delta_max_pct: 0.5 }] }), res);
+    assert.deepEqual(duda(hoy, res), [true]);
+    assert.deepEqual(duda(rel('h', '19/01/2024', 0.1), inf('b', '09/11/2023', { tand: [{ code: 'CH', valor_pct: 1.4 }], pdf: { estado: 'extraido' } })), [true]);
+    assert.deepEqual(duda(hoy, rel('b', '09/11/2023', 1.26)), [false]);
+  });
+  test('dos informes del mismo mes sin día, escrito distinto: cuenta el peor, lleguen como lleguen', () => {
+    da(AMBAR, ['relacion:a'], hoy, { ...rel('a', '01/03/2022', 1.26), fecha: 'Marzo de 2022' }, { ...rel('b', '01/03/2022', 0.1), fecha: '03/2022' });
+    // Y si son los últimos, cuentan los dos: antes mandaba el que llegara de segundo.
+    da(ROJO, [], { ...rel('a', '01/03/2024', 1.26), fecha: 'Marzo de 2024' }, { ...rel('b', '01/03/2024', 0.1), fecha: '03/2024' });
+  });
+  test('una lectura sin confirmar en medio no borra lo malo de antes', () => {
+    const malo = rel('a', '09/11/2022', 1.26);
+    da(AMBAR, ['relacion:a'], hoy, malo, inf('b', '09/11/2023', { sin_confirmar: { relacion: 0.1 } }));
+    da(AMBAR, ['relacion:a'], hoy, malo, rel('b', '09/11/2023', 0.1, { sin_detalle: true }));
+    const res = (id, fecha, pct, mas) => inf(id, fecha, { resistencia: [{ devanado: 'AT', delta_max_pct: pct, ...mas }] });
+    da(AMBAR, ['resistencia:a'], hoy, res('a', '09/11/2022', 9), res('b', '09/11/2023', 0.5, { verificar: true }));
+  });
+  test('un informe sin día del mismo año ni acusa ni limpia: se avisa aparte', () => {
+    da(VERDE, [], hoy, { id: 'x', ano: 2024, fecha: '', relacion: [{ desviacion_pct: 1.26 }] });
+    da(AMBAR, ['relacion:a'], hoy, { id: 'x', ano: 2024, fecha: '', relacion: [{ desviacion_pct: 0.1 }] }, rel('a', '09/11/2023', 1.26));
+    da(AMBAR, ['relacion:x'], hoy, { id: 'x', ano: 2022, fecha: '2022', relacion: [{ desviacion_pct: 1.26 }] });
+  });
+  test('sin informes, o solo con SFRA, no inventa nada', () => {
+    da(NEUTRAL, []);
+    da(NEUTRAL, [], inf('s', '19/01/2024', { config: 'SFRA' }));
   });
 });
 

@@ -402,11 +402,11 @@ export function informeVigente(informes) {
   return orden.filter((inf) => calificables(inf) > 0).pop() || orden[orden.length - 1] || null;
 }
 
-/** ¿Son del mismo día? Si la fecha no trae día o no se entiende, solo si son del mismo año y dicen lo mismo. */
+/** ¿Son del mismo día? Sin día, si son del mismo mes («Marzo de 2024» y «03/2024»); sin mes, solo si son del mismo año y dicen lo mismo. */
 export function mismaJornada(a, b) {
   const clave = (inf) => {
     const rotulo = etiquetaFecha(inf.fecha, inf.ano), orden = ordenInforme(rotulo, inf.ano);
-    return orden % 100 ? orden : `${orden}|${_sinTildes(rotulo)}`;
+    return orden % 10000 ? orden : `${orden}|${_sinTildes(rotulo)}`;
   };
   return !!a && !!b && clave(a) === clave(b);
 }
