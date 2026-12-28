@@ -1,0 +1,6 @@
+/* Mantenimiento OLTC (`pages/mantenimiento-oltc.html`): lo propio; el resto es la familia `.bit-` de bitacora.css. */
+.oltc-filtros { flex-wrap: wrap; }
+.oltc-filtros input { min-width: 260px; }
+.oltc-filtros select { padding: 9px 14px; border: 1px solid #cfd9e8; border-radius: var(--r-pill, 999px); font: inherit; font-size: .88rem; background: #fff; max-width: 100%; }
+.oltc-filtros select:focus-visible { outline: 2px solid var(--brand, #007aff); outline-offset: 1px; }
+.oltc-obs { margin-top: 6px; color: #2a3a55; }
