@@ -104,6 +104,32 @@ export function resumirOltc(libro, anioActual) {
   };
 }
 
+/** Filtros del listado: los dos calculados (estado, condición) y las columnas del Excel. */
+export const FILTROS_OLTC = Object.freeze(['zona', 'estado', 'cond', 'subestacion', 'marca', 'tipo', 'conmutacion', 'conexion', 'ampacidad', 'posiciones',
+  'anio', 'requiere', 'ultimo', 'aliado', 'ingeniero', 'mando', 'fotos', 'operaciones', 'observacion']);
+export const SIN_DATO = '(sin dato)';
+
+/** Valores de un conmutador en cada filtro. Son listas: uno que cumple 7 años el año entrante es «reciente» y también «proximo». */
+export function valoresFiltro(r, anioActual) {
+  const estado = estadoDe(r, anioActual);
+  const o = {};
+  for (const k of FILTROS_OLTC) o[k] = [r[k] == null || r[k] === '' ? SIN_DATO : String(r[k])];
+  o.estado = estado === 'reciente' && anioActual + 1 - r.anio >= ANIOS_MANTENIMIENTO ? [estado, 'proximo'] : [estado];
+  o.cond = r.condicion === 'EN SERVICIO' ? [r.condicion] : [r.condicion, 'FUERA'];
+  o.observacion = [r.observacion ? 'Con observación' : 'Sin observación'];
+  return o;
+}
+
+/** ¿Cumple TODOS los filtros puestos? `menos` = filtro que no se mira (para contar sus propias opciones). */
+export const cumpleFiltros = (valores, filtros, menos) => FILTROS_OLTC.every((k) => k === menos || !filtros[k] || valores[k].includes(filtros[k]));
+
+/** Cuántos quedarían con cada opción del filtro `k`, respetando los demás filtros puestos. */
+export function contarOpciones(lista, filtros, k) {
+  const m = new Map();
+  for (const v of lista) if (cumpleFiltros(v, filtros, k)) for (const x of v[k]) m.set(x, (m.get(x) || 0) + 1);
+  return m;
+}
+
 /** Lo que conviene revisar en el Excel. No corrige nada: lo dice. */
 export function avisosOltc(libro) {
   const rs = libro?.registros || []; const serv = rs.filter((r) => r.condicion === 'EN SERVICIO'); const out = [];
