@@ -235,6 +235,8 @@
         <a href="${u('pages/ordenes-materiales.html')}" class="sb-item" data-key="ordenes-materiales"><span class="i"><i data-lucide="package"></i></span>Órdenes de Materiales</a>
         <!-- Bitácora de transformadores AT (Excel del Ingeniero → bitacora_cargas; 2026-12-21). -->
         <a href="${u('pages/bitacora.html')}" class="sb-item" data-key="bitacora"><span class="i"><i data-lucide="notebook-pen"></i></span>Bitácora</a>
+        <!-- Mantenimiento OLTC (listado de conmutadores → oltc_listado_cargas; 2026-12-28). -->
+        <a href="${u('pages/mantenimiento-oltc.html')}" class="sb-item" data-key="mantenimiento-oltc"><span class="i"><i data-lucide="sliders-horizontal"></i></span>Mantenimiento OLTC</a>
         <a href="${u('pages/mantenimiento-brigada.html')}" class="sb-item" data-key="mantenimiento-brigada"><span class="i"><i data-lucide="hard-hat"></i></span>Mantenimiento Brigada</a>
         <a href="${u('pages/informe-brigada.html')}" class="sb-item" data-key="informe-brigada"><span class="i"><i data-lucide="file-text"></i></span>Informe de Mantenimiento Brigada</a>
         <a href="${u('pages/seguimiento-operativo.html')}" class="sb-item" data-key="seguimiento"><span class="i"><i data-lucide="activity"></i></span>Seguimiento Operativo</a>

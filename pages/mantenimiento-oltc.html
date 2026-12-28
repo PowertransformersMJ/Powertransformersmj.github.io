@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="es" data-aqua>
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <meta name="robots" content="noindex, nofollow"/>
+  <meta name="theme-color" content="#f4f6fb"/>
+  <meta name="color-scheme" content="light"/>
+  <title>SGM · TRANSPOWER — Mantenimiento OLTC</title>
+  <link rel="icon" type="image/svg+xml" href="../assets/img/aqua/logo-aqua.svg"/>
+  <script type="module" src="../assets/js/auth/page-guard.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="../assets/css/aqua-tokens.css"/>
+  <link rel="stylesheet" href="../assets/css/aqua-components.css"/>
+  <link rel="stylesheet" href="../assets/css/bitacora.css"/>
+  <link rel="stylesheet" href="../assets/css/mantenimiento-oltc.css"/>
+</head>
+<body class="aqua">
+<main class="app-main page-container">
+
+  <div class="page-header">
+    <div class="breadcrumb">Ejecución / Mantenimiento OLTC</div>
+    <h1 class="page-title">Mantenimiento <em>OLTC</em></h1>
+    <p class="page-subtitle">
+      Conmutadores bajo carga de los transformadores de potencia en Bolívar, Occidente y Oriente: cuáles están en servicio, cuáles
+      requieren mantenimiento, a cuáles ya se les hizo y quién lo ejecutó.
+    </p>
+  </div>
+
+  <div id="oltcApp" class="bit-raiz"><p class="bit-nota">Cargando el listado de OLTC…</p></div>
+
+</main>
+
+<script type="module">
+  // L-102: archivos nuevos por import(); un fallo no tumba la página. La sesión la confirma el guard.
+  const raiz = document.getElementById('oltcApp');
+  try {
+    const { montarOltc } = await import('../assets/js/ui/mantenimiento-oltc/app.js');
+    await montarOltc(raiz);
+  } catch (err) {
+    console.error('[oltc] no se pudo cargar el módulo:', err);
+    raiz.textContent = 'No se pudo cargar Mantenimiento OLTC. '
+      + 'Recargue la página con Cmd + Shift + R (Ctrl + Shift + R en Windows).';
+  }
+</script>
+
+<script src="../assets/vendor/lucide/lucide.min.js" defer></script>
+<script src="../assets/js/aqua.js" defer></script>
+<script src="../assets/js/aqua-shell.js" defer></script>
+</body>
+</html>
