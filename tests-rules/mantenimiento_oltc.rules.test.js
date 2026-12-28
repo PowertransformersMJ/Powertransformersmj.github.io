@@ -119,7 +119,9 @@ describe('OLTC · mantenimientos registrados', () => {
   test('la forma se exige campo por campo', async () => {
     const malos = [{ aliado: '' }, { ingeniero: '' }, { fecha: '02/01/2026' }, { fecha: '' }, { tipo: 'x' }, { version: 2 }, { observacion: 'x'.repeat(601) }, { numero: 5 },
       { equipo: { serie: 'x' } }, { equipo: { serie: '1', matricula: '2', subestacion: '3', otro: 1 } }, { creadoPor: { uid: 'oltc_tecnico', nombre: 'x' } },
-      { creadoEn: Timestamp.fromMillis(0) }, { rol: 'admin' }, anula('oltc_admin')];
+      { creadoEn: Timestamp.fromMillis(0) }, { rol: 'admin' }, anula('oltc_admin'),
+      { fecha: 'x2026-01-02' }, { fecha: '2026-01-02x' }, { aliado: 5 }, { ingeniero: null }, { creadoPor: { uid: 'oltc_admin' } }, { creadoPor: { uid: 'oltc_admin', nombre: 'x', otro: 1 } }];
+    for (const falta of Object.keys(mant('oltc_admin'))) { const d = mant('oltc_admin'); delete d[falta]; await assertFails(setDoc(doc(db('oltc_admin'), COLM, `oltc_falta_${falta}`), d)); await assertFails(setDoc(doc(db('oltc_admin'), COLM, `oltc_cambia_${falta}`), { ...d, otro: 1 })); }
     for (const [i, x] of malos.entries()) await assertFails(setDoc(doc(db('oltc_admin'), COLM, `oltc_mal_${i}`), mant('oltc_admin', x)));
     const sin = mant('oltc_admin'); delete sin.ingeniero; await assertFails(setDoc(doc(db('oltc_admin'), COLM, 'oltc_mal_sin'), sin));
   });
@@ -127,7 +129,7 @@ describe('OLTC · mantenimientos registrados', () => {
     const d = (u) => doc(db(u), COLM, 'oltc_m1');
     await assertFails(updateDoc(d('oltc_tecnico'), anula('oltc_tecnico'))); await assertFails(updateDoc(d('oltc_admin_inact'), anula('oltc_admin_inact')));
     await assertFails(updateDoc(d('oltc_admin'), anula('oltc_admin', { motivo: '' }))); await assertFails(updateDoc(d('oltc_admin'), anula('oltc_tecnico')));
-    await assertFails(updateDoc(d('oltc_admin'), { ...anula('oltc_admin'), fecha: '2020-01-01' })); await assertFails(updateDoc(d('oltc_admin'), { aliado: 'OTRO' }));
+    await assertFails(updateDoc(d('oltc_admin'), { ...anula('oltc_admin'), fecha: '2020-01-01' })); await assertFails(updateDoc(d('oltc_admin'), { ...anula('oltc_admin'), otro: 1 })); await assertFails(updateDoc(d('oltc_admin'), anula('oltc_admin', { otro: 1 }))); await assertFails(updateDoc(d('oltc_admin'), { aliado: 'OTRO' }));
     await assertSucceeds(updateDoc(d('oltc_admin'), anula('oltc_admin'))); await assertFails(updateDoc(d('oltc_admin'), anula('oltc_admin', { motivo: 'otra vez' })));
   });
   test('nadie borra', async () => { for (const u of ['oltc_admin', 'oltc_tecnico']) await assertFails(deleteDoc(doc(db(u), COLM, 'oltc_m1'))); });
