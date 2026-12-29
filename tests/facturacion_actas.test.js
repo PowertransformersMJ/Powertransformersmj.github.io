@@ -304,7 +304,7 @@ describe('amarre con firestore.rules (bloque «Facturación · Actas»)', () => 
     assert.equal((R.match(/match \/facturacion_actas\/\{id\}/g) || []).length, 1);
   });
   test('las listas y los topes de la regla son los del dominio', () => {
-    assert.match(sc, new RegExp("request\\.resource\\.data\\.estado in \\[" + A.ESTADOS_ACTA.map((e) => `'${e}'`).join(', ') + '\\]'));
+    assert.match(sc, new RegExp("function facturacionActasCambia\\(d\\) \\{ return[^;]*\\bd\\.estado in \\[" + A.ESTADOS_ACTA.map((e) => `'${e}'`).join(', ') + '\\]'));
     assert.match(sc, new RegExp("d\\.estado in \\[" + A.ESTADOS_AL_REGISTRAR.map((e) => `'${e}'`).join(', ') + '\\]'));
     assert.match(sc, new RegExp("d\\.tipo in \\[" + A.TIPOS.map((e) => `'${e}'`).join(', ') + '\\]'));
     assert.match(sc, new RegExp(`d\\.generador == '${A.GENERADOR_ACTAS}' && d\\.contrato == '${A.CONTRATO_ACTAS}'`));

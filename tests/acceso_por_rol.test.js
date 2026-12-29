@@ -100,8 +100,9 @@ describe('amarres de texto entre capas', () => {
     assert.equal(ROL_VISITANTE, 'visitante');
   });
   test('la lista de roles del panel coincide con la de las reglas de /usuarios (alta y edición)', () => {
-    const reglas = leer('firestore.rules');
-    const listas = [...reglas.matchAll(/request\.resource\.data\.rol in \[([^\]]*)\]/g)]
+    const todas = leer('firestore.rules');
+    const reglas = todas.slice(todas.indexOf('match /usuarios/{uid} {'), todas.indexOf('match /subestaciones/{id} {'));
+    const listas = [...reglas.matchAll(/\bd\.rol in \[([^\]]*)\]/g)]
       .map((m) => [...m[1].matchAll(/'([a-z_]+)'/g)].map((x) => x[1]).sort());
     assert.equal(listas.length, 2);
     assert.ok(ROLES.includes('visitante'));

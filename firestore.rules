@@ -16,6 +16,10 @@ rules_version = '2';
 //   · Las escrituras siguen restringidas a `isAdmin()` mientras
 //     F28 (RBAC granular con ámbito geográfico) entra.
 //
+// TAMAÑO: Firebase rechaza más de 256.000 bytes COMPILADOS (`99 §293`, `§294`). Por eso cada permiso largo es una
+// función que recibe el dato una sola vez (`allow create: if xCrea(request.resource.data)`), y una lista cerrada de
+// campos va con `clavesExactas(d, lista)`. Escribir así todo bloque nuevo.
+//
 // Referencia: MO.00418.DE-GAC-AX.01 Ed. 02 — §4.1 (variables), §4.2
 // (ponderación HI), §A9 (protocolos).
 // ══════════════════════════════════════════════════════════════
@@ -88,6 +92,9 @@ service cloud.firestore {
       );
     }
 
+    // Los campos de `d` son exactamente los de la lista `l`: ni uno más, ni uno menos.
+    function clavesExactas(d, l) { return d.keys().hasOnly(l) && d.keys().hasAll(l); }
+
     // ── Helpers de validación de enums v2 ──
     function isTipoActivoValido(v) {
       return v in ['POTENCIA', 'TPT', 'RESPALDO'];
@@ -155,31 +162,33 @@ service cloud.firestore {
     match /usuarios/{uid} {
       allow get:    if isSignedIn() && (request.auth.uid == uid || isAdmin());
       allow list:   if isAdmin();
-      allow create: if isAdmin()
-                    && request.resource.data.keys().hasAll([
+      function usuariosCrea(d) { return isAdmin()
+                    && d.keys().hasAll([
                         'email','rol','activo'
                        ])
-                    && request.resource.data.email is string
-                    && request.resource.data.email.size() > 0
-                    && request.resource.data.rol in [
+                    && d.email is string
+                    && d.email.size() > 0
+                    && d.rol in [
                         'admin','tecnico',
                         'director_proyectos','analista_tx',
                         'gestor_contractual','brigadista','auditor_campo',
                         'visitante'
                        ]
-                    && visitanteSinPermisos(request.resource.data)
-                    && request.resource.data.activo is bool;
-      allow update: if isAdmin()
-                    && (!('rol' in request.resource.data)
-                        || request.resource.data.rol in [
+                    && visitanteSinPermisos(d)
+                    && d.activo is bool; }
+      allow create: if usuariosCrea(request.resource.data);
+      function usuariosCambia(d) { return isAdmin()
+                    && (!('rol' in d)
+                        || d.rol in [
                             'admin','tecnico',
                             'director_proyectos','analista_tx',
                             'gestor_contractual','brigadista','auditor_campo',
                             'visitante'
                            ])
-                    && visitanteSinPermisos(request.resource.data)
-                    && (!('activo' in request.resource.data)
-                        || request.resource.data.activo is bool);
+                    && visitanteSinPermisos(d)
+                    && (!('activo' in d)
+                        || d.activo is bool); }
+      allow update: if usuariosCambia(request.resource.data);
       allow delete: if isAdmin() && request.auth.uid != uid;
     }
 
@@ -190,24 +199,26 @@ service cloud.firestore {
       // El visitante (`99 §198`) la lee para el Mapa, con el mismo tope de 500 que usa la página.
       allow get:    if puedeVerCargaMapa();
       allow list:   if isTeamMember() || (esVisitanteActivo() && request.query.limit <= 500);
-      allow create: if isAdmin()
-                    && request.resource.data.keys().hasAll([
+      function subestacionesCrea(d) { return isAdmin()
+                    && d.keys().hasAll([
                         'codigo','nombre','departamento'
                        ])
-                    && request.resource.data.codigo is string
-                    && request.resource.data.codigo.size() > 0
-                    && request.resource.data.nombre is string
-                    && request.resource.data.nombre.size() > 0
-                    && isDeptoValido(request.resource.data.departamento)
-                    && (!('zona' in request.resource.data)
-                        || request.resource.data.zona == ''
-                        || isZonaValida(request.resource.data.zona));
-      allow update: if isAdmin()
-                    && (!('departamento' in request.resource.data)
-                        || isDeptoValido(request.resource.data.departamento))
-                    && (!('zona' in request.resource.data)
-                        || request.resource.data.zona == ''
-                        || isZonaValida(request.resource.data.zona));
+                    && d.codigo is string
+                    && d.codigo.size() > 0
+                    && d.nombre is string
+                    && d.nombre.size() > 0
+                    && isDeptoValido(d.departamento)
+                    && (!('zona' in d)
+                        || d.zona == ''
+                        || isZonaValida(d.zona)); }
+      allow create: if subestacionesCrea(request.resource.data);
+      function subestacionesCambia(d) { return isAdmin()
+                    && (!('departamento' in d)
+                        || isDeptoValido(d.departamento))
+                    && (!('zona' in d)
+                        || d.zona == ''
+                        || isZonaValida(d.zona)); }
+      allow update: if subestacionesCambia(request.resource.data);
       allow delete: if isAdmin();
     }
 
@@ -232,55 +243,57 @@ service cloud.firestore {
       allow get:  if puedeVerCargaMapa();
       allow list: if isTeamMember() || (esVisitanteActivo() && request.query.limit <= 500);
 
-      allow create: if isAdmin()
-        && request.resource.data.schema_version == 2
-        && request.resource.data.keys().hasAll(['identificacion','ubicacion','estado_servicio'])
-        && request.resource.data.identificacion.keys().hasAll(['codigo','nombre','tipo_activo'])
-        && request.resource.data.identificacion.codigo is string
-        && request.resource.data.identificacion.codigo.size() > 0
-        && request.resource.data.identificacion.nombre is string
-        && request.resource.data.identificacion.nombre.size() > 0
-        && isTipoActivoValido(request.resource.data.identificacion.tipo_activo)
-        && isGrupoValido(request.resource.data.identificacion.get('grupo', ''))
-        && isDeptoValido(request.resource.data.ubicacion.departamento)
-        && (!('zona' in request.resource.data.ubicacion)
-            || request.resource.data.ubicacion.zona == ''
-            || isZonaValida(request.resource.data.ubicacion.zona))
-        && isEstadoServicioValido(request.resource.data.estado_servicio)
+      function transformadoresCrea(d) { return isAdmin()
+        && d.schema_version == 2
+        && d.keys().hasAll(['identificacion','ubicacion','estado_servicio'])
+        && d.identificacion.keys().hasAll(['codigo','nombre','tipo_activo'])
+        && d.identificacion.codigo is string
+        && d.identificacion.codigo.size() > 0
+        && d.identificacion.nombre is string
+        && d.identificacion.nombre.size() > 0
+        && isTipoActivoValido(d.identificacion.tipo_activo)
+        && isGrupoValido(d.identificacion.get('grupo', ''))
+        && isDeptoValido(d.ubicacion.departamento)
+        && (!('zona' in d.ubicacion)
+            || d.ubicacion.zona == ''
+            || isZonaValida(d.ubicacion.zona))
+        && isEstadoServicioValido(d.estado_servicio)
         // Proyección v1 (si está presente) debe ser consistente.
-        && (!('codigo' in request.resource.data)
-            || request.resource.data.codigo == request.resource.data.identificacion.codigo)
-        && (!('estado' in request.resource.data)
-            || request.resource.data.estado == request.resource.data.estado_servicio
-            || (request.resource.data.estado_servicio == 'fallado'
-                && request.resource.data.estado == 'retirado'))
+        && (!('codigo' in d)
+            || d.codigo == d.identificacion.codigo)
+        && (!('estado' in d)
+            || d.estado == d.estado_servicio
+            || (d.estado_servicio == 'fallado'
+                && d.estado == 'retirado'))
         // F41 · sub-section repuesto opcional. Si está, valida enum.
-        && (!('repuesto' in request.resource.data)
-            || !('estado' in request.resource.data.repuesto)
-            || isEstadoRepuestoValido(request.resource.data.repuesto.estado));
+        && (!('repuesto' in d)
+            || !('estado' in d.repuesto)
+            || isEstadoRepuestoValido(d.repuesto.estado)); }
+      allow create: if transformadoresCrea(request.resource.data);
 
-      allow update: if isAdmin()
-        && (!('schema_version' in request.resource.data)
-            || request.resource.data.schema_version == 2)
-        && (!('estado_servicio' in request.resource.data)
-            || isEstadoServicioValido(request.resource.data.estado_servicio))
-        && (!('identificacion' in request.resource.data)
-            || !('tipo_activo' in request.resource.data.identificacion)
-            || isTipoActivoValido(request.resource.data.identificacion.tipo_activo))
-        && (!('identificacion' in request.resource.data)
-            || !('grupo' in request.resource.data.identificacion)
-            || isGrupoValido(request.resource.data.identificacion.grupo))
-        && (!('ubicacion' in request.resource.data)
-            || !('departamento' in request.resource.data.ubicacion)
-            || isDeptoValido(request.resource.data.ubicacion.departamento))
-        && (!('ubicacion' in request.resource.data)
-            || !('zona' in request.resource.data.ubicacion)
-            || request.resource.data.ubicacion.zona == ''
-            || isZonaValida(request.resource.data.ubicacion.zona))
+      function transformadoresCambia(d) { return isAdmin()
+        && (!('schema_version' in d)
+            || d.schema_version == 2)
+        && (!('estado_servicio' in d)
+            || isEstadoServicioValido(d.estado_servicio))
+        && (!('identificacion' in d)
+            || !('tipo_activo' in d.identificacion)
+            || isTipoActivoValido(d.identificacion.tipo_activo))
+        && (!('identificacion' in d)
+            || !('grupo' in d.identificacion)
+            || isGrupoValido(d.identificacion.grupo))
+        && (!('ubicacion' in d)
+            || !('departamento' in d.ubicacion)
+            || isDeptoValido(d.ubicacion.departamento))
+        && (!('ubicacion' in d)
+            || !('zona' in d.ubicacion)
+            || d.ubicacion.zona == ''
+            || isZonaValida(d.ubicacion.zona))
         // F41 · sub-section repuesto opcional. Si está, valida enum.
-        && (!('repuesto' in request.resource.data)
-            || !('estado' in request.resource.data.repuesto)
-            || isEstadoRepuestoValido(request.resource.data.repuesto.estado));
+        && (!('repuesto' in d)
+            || !('estado' in d.repuesto)
+            || isEstadoRepuestoValido(d.repuesto.estado)); }
+      allow update: if transformadoresCambia(request.resource.data);
 
       allow delete: if isAdmin();
 
@@ -326,47 +339,49 @@ service cloud.firestore {
     // ── /ordenes/{id} (sin cambios en F16, migra en F23) ──
     match /ordenes/{id} {
       allow read:   if isTeamMember();
-      allow create: if isAdmin()
-                    && request.resource.data.keys().hasAll([
+      function ordenesCrea(d) { return isAdmin()
+                    && d.keys().hasAll([
                         'codigo','titulo','transformadorId',
                         'estado','tipo','prioridad'
                        ])
-                    && request.resource.data.codigo is string
-                    && request.resource.data.codigo.size() > 0
-                    && request.resource.data.estado in [
+                    && d.codigo is string
+                    && d.codigo.size() > 0
+                    && d.estado in [
                         'planificada','en_curso','cerrada','cancelada'
                        ]
-                    && request.resource.data.tipo in [
+                    && d.tipo in [
                         'preventivo','correctivo','predictivo','emergencia',
                         'etu','reemplazo','retiro'
                        ]
-                    && request.resource.data.prioridad in [
+                    && d.prioridad in [
                         'baja','media','alta','critica'
                        ]
                     // v2: si estado_v2 viene, debe ser válido (F23)
-                    && (!('estado_v2' in request.resource.data)
-                        || request.resource.data.estado_v2 in [
+                    && (!('estado_v2' in d)
+                        || d.estado_v2 in [
                             'borrador','propuesta','revisada','autorizada',
                             'programada','en_ejecucion','ejecutada','verificada',
                             'cerrada','rechazada','cancelada'
-                           ]);
-      allow update: if isAdmin()
-                    && request.resource.data.estado in [
+                           ]); }
+      allow create: if ordenesCrea(request.resource.data);
+      function ordenesCambia(d) { return isAdmin()
+                    && d.estado in [
                         'planificada','en_curso','cerrada','cancelada'
                        ]
-                    && request.resource.data.tipo in [
+                    && d.tipo in [
                         'preventivo','correctivo','predictivo','emergencia',
                         'etu','reemplazo','retiro'
                        ]
-                    && request.resource.data.prioridad in [
+                    && d.prioridad in [
                         'baja','media','alta','critica'
                        ]
-                    && (!('estado_v2' in request.resource.data)
-                        || request.resource.data.estado_v2 in [
+                    && (!('estado_v2' in d)
+                        || d.estado_v2 in [
                             'borrador','propuesta','revisada','autorizada',
                             'programada','en_ejecucion','ejecutada','verificada',
                             'cerrada','rechazada','cancelada'
-                           ]);
+                           ]); }
+      allow update: if ordenesCambia(request.resource.data);
       allow delete: if isAdmin();
 
       match /historial/{evt} {
@@ -380,19 +395,20 @@ service cloud.firestore {
     // ── /documentos/{id} (sin cambios en F16) ──
     match /documentos/{id} {
       allow read:   if isTeamMember();
-      allow create: if isAdmin()
-                    && request.resource.data.keys().hasAll([
+      function documentosCrea(d) { return isAdmin()
+                    && d.keys().hasAll([
                         'codigo','titulo','categoria','norma_aplicable'
                        ])
-                    && request.resource.data.codigo is string
-                    && request.resource.data.codigo.size() > 0
-                    && request.resource.data.categoria in [
+                    && d.codigo is string
+                    && d.codigo.size() > 0
+                    && d.categoria in [
                         'protocolo','informe','certificado','manual','reporte','otro'
                        ]
-                    && request.resource.data.norma_aplicable in [
+                    && d.norma_aplicable in [
                         'ISO_50001','IEEE_C57_12','IEC_60076',
                         'RETIE','NTC_IEC_60364','CIGRE_WG_A2','NINGUNA'
-                       ];
+                       ]; }
+      allow create: if documentosCrea(request.resource.data);
       allow update: if isAdmin()
                     && request.resource.data.categoria in [
                         'protocolo','informe','certificado','manual','reporte','otro'
@@ -457,12 +473,13 @@ service cloud.firestore {
     // ── /fallados/{id} (F25) ──
     match /fallados/{id} {
       allow read:   if isTeamMember();
-      allow create: if isAdmin()
-                    && request.resource.data.transformadorId is string
-                    && request.resource.data.tipo_falla in
+      function falladosCrea(d) { return isAdmin()
+                    && d.transformadorId is string
+                    && d.tipo_falla in
                        ['termica','electrica','mecanica','quimica','externa','desconocida']
-                    && request.resource.data.metodo_rca in
-                       ['5_porques','ishikawa','fmea'];
+                    && d.metodo_rca in
+                       ['5_porques','ishikawa','fmea']; }
+      allow create: if falladosCrea(request.resource.data);
       allow update: if isAdmin();
       allow delete: if isAdmin();
     }
@@ -476,11 +493,12 @@ service cloud.firestore {
     // ── /contratos/{id} (F21) ──
     match /contratos/{id} {
       allow read:   if isTeamMember();
-      allow create: if isAdmin()
-                    && request.resource.data.codigo is string
-                    && request.resource.data.codigo.size() > 0
-                    && request.resource.data.estado in
-                       ['vigente','suspendido','finalizado','en_liquidacion'];
+      function contratosCrea(d) { return isAdmin()
+                    && d.codigo is string
+                    && d.codigo.size() > 0
+                    && d.estado in
+                       ['vigente','suspendido','finalizado','en_liquidacion']; }
+      allow create: if contratosCrea(request.resource.data);
       allow update: if isAdmin()
                     && request.resource.data.estado in
                        ['vigente','suspendido','finalizado','en_liquidacion'];
@@ -506,10 +524,11 @@ service cloud.firestore {
     // con validación de enum tipo. Delete solo admin.
     match /muestras/{id} {
       allow read:   if isTeamMember();
-      allow create: if isAdmin()
-                    && request.resource.data.transformadorId is string
-                    && request.resource.data.tipo in ['DGA','ADFQ','FURANOS','COMBO']
-                    && request.resource.data.fecha_muestra is string;
+      function muestrasCrea(d) { return isAdmin()
+                    && d.transformadorId is string
+                    && d.tipo in ['DGA','ADFQ','FURANOS','COMBO']
+                    && d.fecha_muestra is string; }
+      allow create: if muestrasCrea(request.resource.data);
       allow update: if isAdmin()
                     && (!('tipo' in request.resource.data)
                         || request.resource.data.tipo in ['DGA','ADFQ','FURANOS','COMBO']);
@@ -529,10 +548,11 @@ service cloud.firestore {
     // ── /propuestas_reclasificacion_fur/{id} (F18/F26 · A9.2) ──
     match /propuestas_reclasificacion_fur/{id} {
       allow read:   if isTeamMember();
-      allow create: if isAdmin()
-                    && request.resource.data.transformadorId is string
-                    && request.resource.data.estado == 'pendiente_revision_experto'
-                    && request.resource.data.referencia_normativa is string;
+      function propuestasReclasificacionFurCrea(d) { return isAdmin()
+                    && d.transformadorId is string
+                    && d.estado == 'pendiente_revision_experto'
+                    && d.referencia_normativa is string; }
+      allow create: if propuestasReclasificacionFurCrea(request.resource.data);
       allow update: if isAdmin();
       allow delete: if false;
     }
@@ -552,13 +572,14 @@ service cloud.firestore {
     // solo para SU propia firma (uid == el suyo). El estado y la cola los escribe solo el servidor.
     match /odt_afinia_config/aviso_firma {
       allow get: if hasProfile() && isAdmin();
-      allow create, update: if hasProfile() && isAdmin()
-        && request.resource.data.size() == 5
-        && request.resource.data.keys().hasOnly(['activo', 'recordatorio', 'correo', 'nombre', 'uid'])
-        && request.resource.data.activo is bool && request.resource.data.recordatorio is bool
-        && odtCumCorreo(request.resource.data.correo)
-        && request.resource.data.nombre is string && request.resource.data.nombre.matches('^\\S(.{0,78}\\S)?$')
-        && request.resource.data.uid == request.auth.uid;
+      function avisoFirmaGuarda(d) { return hasProfile() && isAdmin()
+        && d.size() == 5
+        && d.keys().hasOnly(['activo', 'recordatorio', 'correo', 'nombre', 'uid'])
+        && d.activo is bool && d.recordatorio is bool
+        && odtCumCorreo(d.correo)
+        && d.nombre is string && d.nombre.matches('^\\S(.{0,78}\\S)?$')
+        && d.uid == request.auth.uid; }
+      allow create, update: if avisoFirmaGuarda(request.resource.data);
       allow list, delete: if false;
     }
     match /odt_afinia_config/aviso_firma_estado {
@@ -587,28 +608,30 @@ service cloud.firestore {
     // En ambos casos la parte humana (codigo) es Sxx.
     match /suministros/{id} {
       allow read: if isTeamMember();
-      allow create: if isAdmin()
-                    && isCodigoSuministroValido(request.resource.data.codigo)
-                    && isSuministroDocId(id, request.resource.data.codigo)
-                    && (!('contrato_id' in request.resource.data)
-                        || request.resource.data.contrato_id == ''
-                        || isContratoIdValido(request.resource.data.contrato_id))
-                    && request.resource.data.nombre is string
-                    && request.resource.data.nombre.size() > 0
-                    && isUnidadValida(request.resource.data.unidad)
-                    && request.resource.data.stock_inicial is number
-                    && request.resource.data.stock_inicial >= 0
-                    && request.resource.data.valor_unitario is number
-                    && request.resource.data.valor_unitario >= 0;
-      allow update: if isAdmin()
+      function suministrosCrea(d) { return isAdmin()
+                    && isCodigoSuministroValido(d.codigo)
+                    && isSuministroDocId(id, d.codigo)
+                    && (!('contrato_id' in d)
+                        || d.contrato_id == ''
+                        || isContratoIdValido(d.contrato_id))
+                    && d.nombre is string
+                    && d.nombre.size() > 0
+                    && isUnidadValida(d.unidad)
+                    && d.stock_inicial is number
+                    && d.stock_inicial >= 0
+                    && d.valor_unitario is number
+                    && d.valor_unitario >= 0; }
+      allow create: if suministrosCrea(request.resource.data);
+      function suministrosCambia(d) { return isAdmin()
                     // Codigo es inmutable (PK humana).
-                    && (!('codigo' in request.resource.data)
-                        || request.resource.data.codigo == resource.data.codigo)
-                    && (!('unidad' in request.resource.data)
-                        || isUnidadValida(request.resource.data.unidad))
-                    && (!('stock_inicial' in request.resource.data)
-                        || (request.resource.data.stock_inicial is number
-                            && request.resource.data.stock_inicial >= 0));
+                    && (!('codigo' in d)
+                        || d.codigo == resource.data.codigo)
+                    && (!('unidad' in d)
+                        || isUnidadValida(d.unidad))
+                    && (!('stock_inicial' in d)
+                        || (d.stock_inicial is number
+                            && d.stock_inicial >= 0)); }
+      allow update: if suministrosCambia(request.resource.data);
       allow delete: if isAdmin();
     }
 
@@ -617,19 +640,21 @@ service cloud.firestore {
     // (legacy) o presente (N3-N5 multi-contrato).
     match /marcas/{id} {
       allow read: if isTeamMember();
-      allow create: if isAdmin()
-                    && isCodigoSuministroValido(request.resource.data.suministro_id)
-                    && (!('contrato_id' in request.resource.data)
-                        || request.resource.data.contrato_id == ''
-                        || isContratoIdValido(request.resource.data.contrato_id))
-                    && request.resource.data.marca is string
-                    && request.resource.data.marca.size() > 0;
-      allow update: if isAdmin()
-                    && (!('suministro_id' in request.resource.data)
-                        || isCodigoSuministroValido(request.resource.data.suministro_id))
-                    && (!('marca' in request.resource.data)
-                        || (request.resource.data.marca is string
-                            && request.resource.data.marca.size() > 0));
+      function marcasCrea(d) { return isAdmin()
+                    && isCodigoSuministroValido(d.suministro_id)
+                    && (!('contrato_id' in d)
+                        || d.contrato_id == ''
+                        || isContratoIdValido(d.contrato_id))
+                    && d.marca is string
+                    && d.marca.size() > 0; }
+      allow create: if marcasCrea(request.resource.data);
+      function marcasCambia(d) { return isAdmin()
+                    && (!('suministro_id' in d)
+                        || isCodigoSuministroValido(d.suministro_id))
+                    && (!('marca' in d)
+                        || (d.marca is string
+                            && d.marca.size() > 0)); }
+      allow update: if marcasCambia(request.resource.data);
       allow delete: if isAdmin();
     }
 
@@ -708,25 +733,27 @@ service cloud.firestore {
 
       allow read: if isTeamMember();
       allow create: if isAdmin() && movCamposValidos(request.resource.data);
-      allow create: if isTeamMember()
-                    && movCamposValidos(request.resource.data)
-                    && request.resource.data.tipo == 'EGRESO'
-                    && movEsDeOrden(request.resource.data)
-                    && exists(movOrdenRuta(request.resource.data.orden_es.clave))
-                    && movOrdenLoRespalda(request.resource.data)
-                    && movValorDelCatalogo(request.resource.data)
-                    && movConsumeElContador(request.resource.data)
-                    && request.resource.data.createdBy == request.auth.uid;
+      function movimientosCrea(d) { return isTeamMember()
+                    && movCamposValidos(d)
+                    && d.tipo == 'EGRESO'
+                    && movEsDeOrden(d)
+                    && exists(movOrdenRuta(d.orden_es.clave))
+                    && movOrdenLoRespalda(d)
+                    && movValorDelCatalogo(d)
+                    && movConsumeElContador(d)
+                    && d.createdBy == request.auth.uid; }
+      allow create: if movimientosCrea(request.resource.data);
       // Update permitido solo para corregir typos de campos no críticos
       // (observaciones, odt). Codigo, tipo, cantidad, suministro_id,
       // transformador_id NO se pueden cambiar — para corregir un
       // movimiento se elimina (con justificación) y se crea otro.
-      allow update: if isAdmin()
-                    && request.resource.data.codigo == resource.data.codigo
-                    && request.resource.data.tipo == resource.data.tipo
-                    && request.resource.data.cantidad == resource.data.cantidad
-                    && request.resource.data.suministro_id == resource.data.suministro_id
-                    && request.resource.data.transformador_id == resource.data.transformador_id;
+      function movimientosCambia(d) { return isAdmin()
+                    && d.codigo == resource.data.codigo
+                    && d.tipo == resource.data.tipo
+                    && d.cantidad == resource.data.cantidad
+                    && d.suministro_id == resource.data.suministro_id
+                    && d.transformador_id == resource.data.transformador_id; }
+      allow update: if movimientosCambia(request.resource.data);
       allow delete: if isAdmin();
       allow delete: if isTeamMember()
                     && movEsDeOrden(resource.data)
@@ -738,17 +765,18 @@ service cloud.firestore {
     // inmutable, regla del skill asset-tracking-system).
     match /correcciones/{id} {
       allow read: if isTeamMember();
-      allow create: if isAdmin()
-                    && request.resource.data.numero is int
-                    && request.resource.data.numero >= 1
-                    && isTipoCorreccionValido(request.resource.data.tipo)
-                    && (!('contrato_id' in request.resource.data)
-                        || request.resource.data.contrato_id == ''
-                        || isContratoIdValido(request.resource.data.contrato_id))
-                    && request.resource.data.ubicacion is string
-                    && request.resource.data.ubicacion.size() > 0
-                    && request.resource.data.justificacion is string
-                    && request.resource.data.justificacion.size() > 0;
+      function correccionesCrea(d) { return isAdmin()
+                    && d.numero is int
+                    && d.numero >= 1
+                    && isTipoCorreccionValido(d.tipo)
+                    && (!('contrato_id' in d)
+                        || d.contrato_id == ''
+                        || isContratoIdValido(d.contrato_id))
+                    && d.ubicacion is string
+                    && d.ubicacion.size() > 0
+                    && d.justificacion is string
+                    && d.justificacion.size() > 0; }
+      allow create: if correccionesCrea(request.resource.data);
       allow update: if isAdmin()
                     && (!('tipo' in request.resource.data)
                         || isTipoCorreccionValido(request.resource.data.tipo));
@@ -774,10 +802,11 @@ service cloud.firestore {
       allow create: if isTeamMember()
                     && contadorMovValido(request.resource.data)
                     && request.resource.data.ultimo == 1;
-      allow update: if isTeamMember()
-                    && contadorMovValido(request.resource.data)
-                    && request.resource.data.anio == resource.data.anio
-                    && request.resource.data.ultimo == resource.data.ultimo + 1;
+      function suministrosConfigCambia(d) { return isTeamMember()
+                    && contadorMovValido(d)
+                    && d.anio == resource.data.anio
+                    && d.ultimo == resource.data.ultimo + 1; }
+      allow update: if suministrosConfigCambia(request.resource.data);
     }
 
     // ── /acciones_refrigeracion/{id} ──
@@ -791,24 +820,26 @@ service cloud.firestore {
     // referenciado no se puede cambiar después de creado el doc.
     match /acciones_refrigeracion/{id} {
       allow read: if isTeamMember();
-      allow create: if isAdmin()
-                    && request.resource.data.transformador_id is string
-                    && request.resource.data.transformador_id.size() > 0
-                    && request.resource.data.matricula is string
-                    && request.resource.data.matricula.size() > 0
-                    && request.resource.data.accion_descripcion is string
-                    && request.resource.data.accion_descripcion.size() >= 10
-                    && request.resource.data.estado_accion in
+      function accionesRefrigeracionCrea(d) { return isAdmin()
+                    && d.transformador_id is string
+                    && d.transformador_id.size() > 0
+                    && d.matricula is string
+                    && d.matricula.size() > 0
+                    && d.accion_descripcion is string
+                    && d.accion_descripcion.size() >= 10
+                    && d.estado_accion in
                        ['planificada', 'pendiente_aprobacion', 'aprobada', 'ejecutada', 'cancelada']
-                    && request.resource.data.mix is list
-                    && request.resource.data.mix.size() >= 1
-                    && request.resource.data.fecha_accion is string
-                    && request.resource.data.fecha_accion.size() > 0;
-      allow update: if isAdmin()
-                    && (!('estado_accion' in request.resource.data)
-                        || request.resource.data.estado_accion in
+                    && d.mix is list
+                    && d.mix.size() >= 1
+                    && d.fecha_accion is string
+                    && d.fecha_accion.size() > 0; }
+      allow create: if accionesRefrigeracionCrea(request.resource.data);
+      function accionesRefrigeracionCambia(d) { return isAdmin()
+                    && (!('estado_accion' in d)
+                        || d.estado_accion in
                            ['planificada', 'pendiente_aprobacion', 'aprobada', 'ejecutada', 'cancelada'])
-                    && request.resource.data.transformador_id == resource.data.transformador_id;
+                    && d.transformador_id == resource.data.transformador_id; }
+      allow update: if accionesRefrigeracionCambia(request.resource.data);
       allow delete: if isAdmin();
     }
 
@@ -903,17 +934,19 @@ service cloud.firestore {
 
       allow get:    if isTeamMember();
       allow list:   if isTeamMember() && request.query.limit <= 501;
-      allow create: if isTeamMember() && hasProfile()
-                    && omValida(request.resource.data)
-                    && omAutor(request.resource.data.creadoPor)
-                    && request.resource.data.creadoEn == request.time
-                    && request.resource.data.version == 1;
-      allow update: if isTeamMember() && hasProfile()
-                    && omValida(request.resource.data)
-                    && !request.resource.data.diff(resource.data).affectedKeys()
+      function ordenesMaterialesCrea(d) { return isTeamMember() && hasProfile()
+                    && omValida(d)
+                    && omAutor(d.creadoPor)
+                    && d.creadoEn == request.time
+                    && d.version == 1; }
+      allow create: if ordenesMaterialesCrea(request.resource.data);
+      function ordenesMaterialesCambia(d) { return isTeamMember() && hasProfile()
+                    && omValida(d)
+                    && !d.diff(resource.data).affectedKeys()
                          .hasAny(['clave', 'tipo', 'numero', 'creadoPor', 'creadoEn',
                                   'migradaDe', 'elaboradaEn'])
-                    && request.resource.data.version == resource.data.version + 1;
+                    && d.version == resource.data.version + 1; }
+      allow update: if ordenesMaterialesCambia(request.resource.data);
       allow delete: if isTeamMember() && hasProfile()
                     && (isAdmin() || resource.data.creadoPor.uid == request.auth.uid)
                     && existsAfter(omLapida())
@@ -928,17 +961,18 @@ service cloud.firestore {
       }
       allow get:    if isTeamMember();
       allow list:   if false;
-      allow create, update: if isTeamMember() && hasProfile()
+      function ordenesMaterialesBorradasGuarda(d) { return isTeamMember() && hasProfile()
                     && exists(omOrden()) && !existsAfter(omOrden())
                     && (isAdmin() || get(omOrden()).data.creadoPor.uid == request.auth.uid)
-                    && request.resource.data.keys().hasOnly(['clave', 'borradaPor', 'borradaEn', 'orden'])
-                    && request.resource.data.clave == clave
-                    && request.resource.data.borradaPor is map
-                    && request.resource.data.borradaPor.keys().hasOnly(['uid', 'nombre'])
-                    && request.resource.data.borradaPor.uid == request.auth.uid
-                    && request.resource.data.borradaPor.nombre == profile().get('nombre', '')
-                    && request.resource.data.borradaEn == request.time
-                    && request.resource.data.orden == get(omOrden()).data;
+                    && d.keys().hasOnly(['clave', 'borradaPor', 'borradaEn', 'orden'])
+                    && d.clave == clave
+                    && d.borradaPor is map
+                    && d.borradaPor.keys().hasOnly(['uid', 'nombre'])
+                    && d.borradaPor.uid == request.auth.uid
+                    && d.borradaPor.nombre == profile().get('nombre', '')
+                    && d.borradaEn == request.time
+                    && d.orden == get(omOrden()).data; }
+      allow create, update: if ordenesMaterialesBorradasGuarda(request.resource.data);
       allow delete: if false;
     }
 
@@ -966,13 +1000,14 @@ service cloud.firestore {
     //     escribe; nadie lista. Tope 900 KB (cabe en un documento de 1 MiB).
     match /firmas/{uid} {
       allow get:    if isTeamMember() && request.auth.uid == uid;
-      allow create, update: if isTeamMember() && request.auth.uid == uid
-                    && request.resource.data.keys().hasOnly(['imagen', 'huella', 'en'])
-                    && request.resource.data.imagen is bytes
-                    && request.resource.data.imagen.size() <= 900 * 1024
-                    && request.resource.data.huella is string
-                    && request.resource.data.huella.matches('^[0-9a-f]{64}$')
-                    && request.resource.data.en == request.time;
+      function firmasGuarda(d) { return isTeamMember() && request.auth.uid == uid
+                    && d.keys().hasOnly(['imagen', 'huella', 'en'])
+                    && d.imagen is bytes
+                    && d.imagen.size() <= 900 * 1024
+                    && d.huella is string
+                    && d.huella.matches('^[0-9a-f]{64}$')
+                    && d.en == request.time; }
+      allow create, update: if firmasGuarda(request.resource.data);
       allow delete: if isSignedIn() && request.auth.uid == uid;
     }
     //   · firmas_equipo/{custodio}/personas/{persona}: firmas del EQUIPO bajo
@@ -980,14 +1015,15 @@ service cloud.firestore {
     //     escribe JUNTO con un registro NUEVO de alta o reemplazo que coincide con
     //     ella (persona, huella y autorización): sin registro no hay firma.
     function firmaConSuRegistroNuevo(persona) {
-      let ruta = /databases/$(database)/documents/firmas_equipo_registro/$(request.resource.data.registro);
+      let d = request.resource.data;
+      let ruta = /databases/$(database)/documents/firmas_equipo_registro/$(d.registro);
       let reg = getAfter(ruta).data;
       return !exists(ruta) && existsAfter(ruta)
         && reg.tipo == (resource == null ? 'alta' : 'reemplazo')
         && reg.persona == persona
         && reg.custodio == request.auth.uid
-        && reg.huella == request.resource.data.huella
-        && reg.autorizacion == request.resource.data.autorizacion;
+        && reg.huella == d.huella
+        && reg.autorizacion == d.autorizacion;
     }
     // ── Firmas DELEGADAS para Órdenes E/S (ADR-117, decisión del Ingeniero 2026-09-28) ──
     // «que los usuarios de Carlos Martelo y Jorge Rhenals, al exportar la orden, salgan
@@ -1000,7 +1036,7 @@ service cloud.firestore {
     function rutaRegDeleg(id) { return /databases/$(database)/documents/firmas_delegados_registro/$(id); }
     function delegables() { return ['MIGUEL_JIMENEZ', 'CARLOS_MARTELO', 'JORGE_RHENALS']; }
     function autorizacionOk(a) {
-      return a is map && a.keys().hasOnly(['fecha', 'medio']) && a.keys().hasAll(['fecha', 'medio'])
+      return a is map && clavesExactas(a, ['fecha', 'medio'])
         && a.fecha is string && a.fecha.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
         && a.medio is string && a.medio.size() >= 3 && a.medio.size() <= 200;
     }
@@ -1048,15 +1084,16 @@ service cloud.firestore {
       allow get:    if (request.auth.uid == custodio && hasProfile() && isAdmin() && personaDelEquipo(persona))
                     || delegadoLee(custodio, persona)
                     || delegadoFichasLee(custodio, persona);
-      allow create, update: if hasProfile() && isAdmin() && request.auth.uid == custodio && personaDelEquipo(persona)
-                    && request.resource.data.keys().hasOnly(['imagen', 'huella', 'autorizacion', 'registro', 'en'])
-                    && request.resource.data.imagen is bytes
-                    && request.resource.data.imagen.size() <= 512 * 1024
-                    && request.resource.data.huella is string
-                    && request.resource.data.huella.matches('^[0-9a-f]{64}$')
-                    && request.resource.data.registro is string
-                    && request.resource.data.en == request.time
-                    && firmaConSuRegistroNuevo(persona);
+      function personasGuarda(d) { return hasProfile() && isAdmin() && request.auth.uid == custodio && personaDelEquipo(persona)
+                    && d.keys().hasOnly(['imagen', 'huella', 'autorizacion', 'registro', 'en'])
+                    && d.imagen is bytes
+                    && d.imagen.size() <= 512 * 1024
+                    && d.huella is string
+                    && d.huella.matches('^[0-9a-f]{64}$')
+                    && d.registro is string
+                    && d.en == request.time
+                    && firmaConSuRegistroNuevo(persona); }
+      allow create, update: if personasGuarda(request.resource.data);
       // Quitar la propia copia no exige seguir siendo admin (como en Storage).
       allow delete: if isSignedIn() && request.auth.uid == custodio;
     }
@@ -1074,26 +1111,27 @@ service cloud.firestore {
       // ni con qué autorización (revisión de ADR-099).
       allow get:  if isAdmin() && resource.data.custodio == request.auth.uid;
       allow list: if isAdmin() && request.query.limit <= 50 && resource.data.custodio == request.auth.uid;
-      allow create: if isAdmin() && hasProfile()
+      function firmasEquipoRegistroCrea(d) { return isAdmin() && hasProfile()
                     && registroAtadoASuFirma(id)
-                    && request.resource.data.keys().hasOnly(['tipo', 'persona', 'autorizacion', 'huella',
+                    && d.keys().hasOnly(['tipo', 'persona', 'autorizacion', 'huella',
                                                              'custodio', 'custodioNombre', 'en'])
-                    && request.resource.data.keys().hasAll(['tipo', 'persona', 'custodio', 'custodioNombre', 'en'])
-                    && request.resource.data.tipo in ['alta', 'reemplazo', 'retiro']
-                    && personaDelEquipo(request.resource.data.persona)
-                    && request.resource.data.custodio == request.auth.uid
-                    && request.resource.data.custodioNombre == profile().get('nombre', '')
-                    && request.resource.data.en == request.time
-                    && (request.resource.data.tipo == 'retiro'
-                        || (request.resource.data.autorizacion is map
-                            && request.resource.data.autorizacion.keys().hasOnly(['fecha', 'medio'])
-                            && request.resource.data.autorizacion.fecha is string
-                            && request.resource.data.autorizacion.fecha.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
-                            && request.resource.data.autorizacion.medio is string
-                            && request.resource.data.autorizacion.medio.size() >= 3
-                            && request.resource.data.autorizacion.medio.size() <= 200
-                            && request.resource.data.huella is string
-                            && request.resource.data.huella.matches('^[0-9a-f]{64}$')));
+                    && d.keys().hasAll(['tipo', 'persona', 'custodio', 'custodioNombre', 'en'])
+                    && d.tipo in ['alta', 'reemplazo', 'retiro']
+                    && personaDelEquipo(d.persona)
+                    && d.custodio == request.auth.uid
+                    && d.custodioNombre == profile().get('nombre', '')
+                    && d.en == request.time
+                    && (d.tipo == 'retiro'
+                        || (d.autorizacion is map
+                            && d.autorizacion.keys().hasOnly(['fecha', 'medio'])
+                            && d.autorizacion.fecha is string
+                            && d.autorizacion.fecha.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+                            && d.autorizacion.medio is string
+                            && d.autorizacion.medio.size() >= 3
+                            && d.autorizacion.medio.size() <= 200
+                            && d.huella is string
+                            && d.huella.matches('^[0-9a-f]{64}$'))); }
+      allow create: if firmasEquipoRegistroCrea(request.resource.data);
       allow update, delete: if false;
     }
     match /firmas_delegados/{delegado} {
@@ -1101,10 +1139,8 @@ service cloud.firestore {
         let d = request.resource.data;
         let u = get(/databases/$(database)/documents/usuarios/$(delegado)).data;
         let reg = rutaRegDeleg(delegado + '_' + d.lote);
-        return d.keys().hasOnly(['custodio', 'custodioNombre', 'delegadoNombre', 'personaPropia', 'personas',
+        return clavesExactas(d, ['custodio', 'custodioNombre', 'delegadoNombre', 'personaPropia', 'personas',
                                  'autorizaciones', 'alcance', 'lote', 'en'])
-          && d.keys().hasAll(['custodio', 'custodioNombre', 'delegadoNombre', 'personaPropia', 'personas',
-                              'autorizaciones', 'alcance', 'lote', 'en'])
           && d.custodio == request.auth.uid && d.custodioNombre == profile().get('nombre', '')
           && delegado != request.auth.uid && u.get('activo', false) == true && d.delegadoNombre == u.get('nombre', '')
           && !esRolVisitante(u.get('rol', ''))   // no se delega en un visitante (`99 §198`)
@@ -1159,10 +1195,8 @@ service cloud.firestore {
         let d = request.resource.data;
         let u = get(/databases/$(database)/documents/usuarios/$(delegado)).data;
         let reg = rutaRegDelegF(delegado + '_' + d.lote);
-        return d.keys().hasOnly(['custodio', 'custodioNombre', 'delegadoNombre', 'personaPropia', 'personas',
+        return clavesExactas(d, ['custodio', 'custodioNombre', 'delegadoNombre', 'personaPropia', 'personas',
                                  'autorizaciones', 'alcance', 'lote', 'en'])
-          && d.keys().hasAll(['custodio', 'custodioNombre', 'delegadoNombre', 'personaPropia', 'personas',
-                              'autorizaciones', 'alcance', 'lote', 'en'])
           && d.custodio == request.auth.uid && d.custodioNombre == profile().get('nombre', '')
           && delegado != request.auth.uid && u.get('activo', false) == true && d.delegadoNombre == u.get('nombre', '')
           && !esRolVisitante(u.get('rol', ''))   // no se delega en un visitante (`99 §198`)
@@ -1270,22 +1304,21 @@ service cloud.firestore {
       allow list: if isAdmin() && request.query.limit <= 50;
       allow create: if 'emisor' in request.resource.data && folio.matches('^[A-Za-z0-9]{20}$')
                     && emisionFichasDelegadaOk(request.resource.data);
-      allow create: if isAdmin() && hasProfile()
-                    && request.resource.data.keys().hasOnly(['equipo', 'documento', 'casillas', 'huellaArchivo',
+      function fichasEmisionesCrea(d) { return isAdmin() && hasProfile()
+                    && clavesExactas(d, ['equipo', 'documento', 'casillas', 'huellaArchivo',
                                                              'custodio', 'custodioNombre', 'en'])
-                    && request.resource.data.keys().hasAll(['equipo', 'documento', 'casillas', 'huellaArchivo',
-                                                            'custodio', 'custodioNombre', 'en'])
-                    && request.resource.data.equipo is map
-                    && request.resource.data.equipo.keys().hasOnly(['matricula', 'subestacion', 'serie'])
-                    && request.resource.data.documento == 'PE.02081'
-                    && request.resource.data.casillas is list
-                    && request.resource.data.casillas.size() >= 1
-                    && request.resource.data.casillas.size() <= 5
-                    && request.resource.data.huellaArchivo is string
-                    && request.resource.data.huellaArchivo.matches('^[0-9a-f]{64}$')
-                    && request.resource.data.custodio == request.auth.uid
-                    && request.resource.data.custodioNombre == profile().get('nombre', '')
-                    && request.resource.data.en == request.time;
+                    && d.equipo is map
+                    && d.equipo.keys().hasOnly(['matricula', 'subestacion', 'serie'])
+                    && d.documento == 'PE.02081'
+                    && d.casillas is list
+                    && d.casillas.size() >= 1
+                    && d.casillas.size() <= 5
+                    && d.huellaArchivo is string
+                    && d.huellaArchivo.matches('^[0-9a-f]{64}$')
+                    && d.custodio == request.auth.uid
+                    && d.custodioNombre == profile().get('nombre', '')
+                    && d.en == request.time; }
+      allow create: if fichasEmisionesCrea(request.resource.data);
       allow update, delete: if false;
     }
 
@@ -1338,32 +1371,29 @@ service cloud.firestore {
     match /ordenes_emisiones/{folio} {
       allow get:  if isAdmin();
       allow list: if isAdmin() && request.query.limit <= 50;
-      allow create: if hasProfile() && 'emisor' in request.resource.data && folio.matches('^[A-Za-z0-9]{20}$')
-                    && request.resource.data.keys().hasOnly(['orden', 'documento', 'formato', 'casillas', 'huellaArchivo',
+      function ordenesEmisionesCrea(d) { return hasProfile() && 'emisor' in d && folio.matches('^[A-Za-z0-9]{20}$')
+                    && clavesExactas(d, ['orden', 'documento', 'formato', 'casillas', 'huellaArchivo',
                                                              'custodio', 'custodioNombre', 'emisor', 'emisorNombre',
                                                              'delegacion', 'en'])
-                    && request.resource.data.keys().hasAll(['orden', 'documento', 'formato', 'casillas', 'huellaArchivo',
-                                                            'custodio', 'custodioNombre', 'emisor', 'emisorNombre',
-                                                            'delegacion', 'en'])
-                    && emisionComunOk(request.resource.data)
-                    && emisionDelegadaOk(request.resource.data);
-      allow create: if isAdmin() && hasProfile()
-                    && request.resource.data.keys().hasOnly(['orden', 'documento', 'formato', 'casillas', 'huellaArchivo',
+                    && emisionComunOk(d)
+                    && emisionDelegadaOk(d); }
+      allow create: if ordenesEmisionesCrea(request.resource.data);
+      function ordenesEmisionesCrea2(d) { return isAdmin() && hasProfile()
+                    && clavesExactas(d, ['orden', 'documento', 'formato', 'casillas', 'huellaArchivo',
                                                              'custodio', 'custodioNombre', 'en'])
-                    && request.resource.data.keys().hasAll(['orden', 'documento', 'formato', 'casillas', 'huellaArchivo',
-                                                            'custodio', 'custodioNombre', 'en'])
-                    && request.resource.data.orden is map
-                    && request.resource.data.orden.keys().hasOnly(['tipo', 'numero', 'zona', 'fecha'])
-                    && request.resource.data.documento == 'IT.05801'
-                    && request.resource.data.formato in ['pdf', 'xlsx']
-                    && request.resource.data.casillas is list
-                    && request.resource.data.casillas.size() >= 1
-                    && request.resource.data.casillas.size() <= 3
-                    && request.resource.data.huellaArchivo is string
-                    && request.resource.data.huellaArchivo.matches('^[0-9a-f]{64}$')
-                    && request.resource.data.custodio == request.auth.uid
-                    && request.resource.data.custodioNombre == profile().get('nombre', '')
-                    && request.resource.data.en == request.time;
+                    && d.orden is map
+                    && d.orden.keys().hasOnly(['tipo', 'numero', 'zona', 'fecha'])
+                    && d.documento == 'IT.05801'
+                    && d.formato in ['pdf', 'xlsx']
+                    && d.casillas is list
+                    && d.casillas.size() >= 1
+                    && d.casillas.size() <= 3
+                    && d.huellaArchivo is string
+                    && d.huellaArchivo.matches('^[0-9a-f]{64}$')
+                    && d.custodio == request.auth.uid
+                    && d.custodioNombre == profile().get('nombre', '')
+                    && d.en == request.time; }
+      allow create: if ordenesEmisionesCrea2(request.resource.data);
       allow update, delete: if false;
     }
 
@@ -1379,15 +1409,13 @@ service cloud.firestore {
     // cambio), como las firmas del equipo (ADR-099).
     function rutaRegistroAdjunto(rid) { return /databases/$(database)/documents/fichas_adjuntos_registro/$(rid); }
     function autorAdjuntoValido(p) {
-      return p is map && p.keys().hasOnly(['uid', 'nombre']) && p.keys().hasAll(['uid', 'nombre'])
+      return p is map && clavesExactas(p, ['uid', 'nombre'])
         && p.uid == request.auth.uid && p.nombre == profile().get('nombre', '');
     }
     function metaAdjuntoValida(id) {
       let d = request.resource.data;
-      return d.keys().hasOnly(['clave', 'matricula', 'serie', 'documento', 'tipo', 'origen', 'mime', 'ancho', 'alto',
+      return clavesExactas(d, ['clave', 'matricula', 'serie', 'documento', 'tipo', 'origen', 'mime', 'ancho', 'alto',
                                'tamano', 'partes', 'huella', 'lote', 'subidoPor', 'en'])
-        && d.keys().hasAll(['clave', 'matricula', 'serie', 'documento', 'tipo', 'origen', 'mime', 'ancho', 'alto',
-                            'tamano', 'partes', 'huella', 'lote', 'subidoPor', 'en'])
         && d.clave is string && d.clave.matches('^[MS]:.{1,80}$')
         && id == 'salud_' + hashing.sha256(d.clave).toHexString().lower()
         && ((d.clave[0:2] == 'M:' && d.matricula == d.clave[2:d.clave.size()])
@@ -1427,13 +1455,14 @@ service cloud.firestore {
     match /fichas_adjuntos/{id} {
       allow get:  if isTeamMember();
       allow list: if isAdmin() && request.query.limit <= 50;
-      allow create, update: if puedeAdjuntarOperativo() && id.matches('^salud_[0-9a-f]{64}$') && metaAdjuntoValida(id)
-                    && (resource == null || resource.data.lote != request.resource.data.lote)
+      function fichasAdjuntosGuarda(d) { return puedeAdjuntarOperativo() && id.matches('^salud_[0-9a-f]{64}$') && metaAdjuntoValida(id)
+                    && (resource == null || resource.data.lote != d.lote)
                     // Revisión de ADR-118: la meta nueva va CON todas sus partes del mismo lote (no queda
                     // un Diagrama ilegible sin «retiro», ni con permiso ni por error).
                     && parteDelLote(id, 0) && parteDelLote(id, 1) && parteDelLote(id, 2)
-                    && existsAfter(rutaRegistroAdjunto(id + '_' + request.resource.data.lote))
-                    && getAfter(rutaRegistroAdjunto(id + '_' + request.resource.data.lote)).data.accion == (resource == null ? 'alta' : 'reemplazo');
+                    && existsAfter(rutaRegistroAdjunto(id + '_' + d.lote))
+                    && getAfter(rutaRegistroAdjunto(id + '_' + d.lote)).data.accion == (resource == null ? 'alta' : 'reemplazo'); }
+      allow create, update: if fichasAdjuntosGuarda(request.resource.data);
       // Quitar: la meta se va solo si en el mismo lote se van sus tres partes y queda su «retiro».
       allow delete: if isAdmin() && hasProfile()
                     && existsAfter(rutaRegistroAdjunto(id + '_' + resource.data.lote + '_retiro'))
@@ -1442,16 +1471,17 @@ service cloud.firestore {
                     && !existsAfter(/databases/$(database)/documents/fichas_adjuntos/$(id)/partes/2);
       match /partes/{n} {
         allow get: if isTeamMember();
-        allow create, update: if puedeAdjuntarOperativo() && n in ['0', '1', '2']
-                      && request.resource.data.keys().hasOnly(['bytes', 'lote'])
-                      && request.resource.data.bytes is bytes
-                      && request.resource.data.bytes.size() >= 1
-                      && request.resource.data.bytes.size() <= 900 * 1024
+        function partesGuarda(d) { return puedeAdjuntarOperativo() && n in ['0', '1', '2']
+                      && d.keys().hasOnly(['bytes', 'lote'])
+                      && d.bytes is bytes
+                      && d.bytes.size() >= 1
+                      && d.bytes.size() <= 900 * 1024
                       && existsAfter(rutaAdjunto(id))
                       // Una parte solo se escribe en la MISMA operación que cambia el lote de su meta.
                       && (!exists(rutaAdjunto(id)) || get(rutaAdjunto(id)).data.lote != getAfter(rutaAdjunto(id)).data.lote)
-                      && request.resource.data.lote == getAfter(rutaAdjunto(id)).data.lote
-                      && int(n) < getAfter(rutaAdjunto(id)).data.partes;
+                      && d.lote == getAfter(rutaAdjunto(id)).data.lote
+                      && int(n) < getAfter(rutaAdjunto(id)).data.partes; }
+        allow create, update: if partesGuarda(request.resource.data);
         allow delete: if isAdmin() && hasProfile() && n in ['0', '1', '2']
                       && (!existsAfter(rutaAdjunto(id)) || int(n) >= getAfter(rutaAdjunto(id)).data.partes);
         // Quien adjunta con permiso borra SOLO los espacios que sobran en un reemplazo (la meta sigue).
@@ -1462,25 +1492,25 @@ service cloud.firestore {
     match /fichas_adjuntos_registro/{rid} {
       allow get:  if isAdmin();
       allow list: if isAdmin() && request.query.limit <= 50;
-      allow create: if puedeAdjuntarOperativo()
+      function fichasAdjuntosRegistroCrea(d) { return puedeAdjuntarOperativo()
                     // «retiro» (quitar) solo el admin; alta y reemplazo, también quien tiene el permiso.
-                    && (isAdmin() || request.resource.data.get('accion', '') in ['alta', 'reemplazo'])
-                    && request.resource.data.keys().hasOnly(['idAdjunto', 'accion', 'lote', 'nombre', 'huella', 'tamano', 'subidoPor', 'en'])
-                    && request.resource.data.keys().hasAll(['idAdjunto', 'accion', 'lote', 'nombre', 'huella', 'tamano', 'subidoPor', 'en'])
-                    && request.resource.data.idAdjunto is string
-                    && request.resource.data.idAdjunto.matches('^salud_[0-9a-f]{64}$')
-                    && request.resource.data.accion in ['alta', 'reemplazo', 'retiro']
-                    && request.resource.data.lote is string && request.resource.data.lote.matches('^[A-Za-z0-9]{20}$')
-                    && rid == request.resource.data.idAdjunto + '_' + request.resource.data.lote + (request.resource.data.accion == 'retiro' ? '_retiro' : '')
-                    && (request.resource.data.accion == 'retiro'
-                        ? !existsAfter(rutaAdjunto(request.resource.data.idAdjunto))
-                        : (existsAfter(rutaAdjunto(request.resource.data.idAdjunto))
-                           && getAfter(rutaAdjunto(request.resource.data.idAdjunto)).data.lote == request.resource.data.lote))
-                    && request.resource.data.nombre is string && request.resource.data.nombre.size() <= 120
-                    && request.resource.data.huella is string && request.resource.data.huella.matches('^[0-9a-f]{64}$')
-                    && request.resource.data.tamano is int && request.resource.data.tamano >= 0
-                    && autorAdjuntoValido(request.resource.data.subidoPor)
-                    && request.resource.data.en == request.time;
+                    && (isAdmin() || d.get('accion', '') in ['alta', 'reemplazo'])
+                    && clavesExactas(d, ['idAdjunto', 'accion', 'lote', 'nombre', 'huella', 'tamano', 'subidoPor', 'en'])
+                    && d.idAdjunto is string
+                    && d.idAdjunto.matches('^salud_[0-9a-f]{64}$')
+                    && d.accion in ['alta', 'reemplazo', 'retiro']
+                    && d.lote is string && d.lote.matches('^[A-Za-z0-9]{20}$')
+                    && rid == d.idAdjunto + '_' + d.lote + (d.accion == 'retiro' ? '_retiro' : '')
+                    && (d.accion == 'retiro'
+                        ? !existsAfter(rutaAdjunto(d.idAdjunto))
+                        : (existsAfter(rutaAdjunto(d.idAdjunto))
+                           && getAfter(rutaAdjunto(d.idAdjunto)).data.lote == d.lote))
+                    && d.nombre is string && d.nombre.size() <= 120
+                    && d.huella is string && d.huella.matches('^[0-9a-f]{64}$')
+                    && d.tamano is int && d.tamano >= 0
+                    && autorAdjuntoValido(d.subidoPor)
+                    && d.en == request.time; }
+      allow create: if fichasAdjuntosRegistroCrea(request.resource.data);
       allow update, delete: if false;
     }
 
@@ -1494,8 +1524,7 @@ service cloud.firestore {
     function rutaRegPlaca(rid) { return /databases/$(database)/documents/placas_caracteristicas_registro/$(rid); }
     function fotoPlacaValida(f) {
       return f == null || (f is map
-        && f.keys().hasOnly(['partes', 'lote', 'huella', 'mime', 'ancho', 'alto', 'bytes', 'origen'])
-        && f.keys().hasAll(['partes', 'lote', 'huella', 'mime', 'ancho', 'alto', 'bytes', 'origen'])
+        && clavesExactas(f, ['partes', 'lote', 'huella', 'mime', 'ancho', 'alto', 'bytes', 'origen'])
         && f.partes is int && f.partes >= 1 && f.partes <= 3
         && f.lote is string && f.lote.matches('^[A-Za-z0-9]{8,40}$')
         && f.huella is string && f.huella.matches('^[0-9a-f]{64}$')
@@ -1532,44 +1561,45 @@ service cloud.firestore {
     match /placas_caracteristicas/{id} {
       allow get:  if puedeVerCargaMapa();   // el visitante: la placa del detalle de Cargabilidad (`99 §198`)
       allow list: if isAdmin() && request.query.limit <= 50;
-      allow create, update: if isAdmin() && hasProfile()
+      function placasCaracteristicasGuarda(d) { return isAdmin() && hasProfile()
                     && id.matches('^[A-Za-z0-9]{6,64}$')
-                    && request.resource.data.keys().hasOnly(['schema', 'matricula', 'datos', 'fuente', 'foto', 'carga'])
-                    && request.resource.data.keys().hasAll(['schema', 'matricula', 'datos', 'fuente', 'foto', 'carga'])
-                    && request.resource.data.schema == 1
-                    && request.resource.data.matricula is string && request.resource.data.matricula.trim().size() >= 3
-                    && request.resource.data.matricula.size() <= 40
+                    && clavesExactas(d, ['schema', 'matricula', 'datos', 'fuente', 'foto', 'carga'])
+                    && d.schema == 1
+                    && d.matricula is string && d.matricula.trim().size() >= 3
+                    && d.matricula.size() <= 40
                     // La placa es de ESE transformador: su matrícula es la del inventario.
-                    && get(/databases/$(database)/documents/transformadores/$(id)).data.get('identificacion', {}).get('matricula', '') == request.resource.data.matricula
-                    && datosPlacaValidos(request.resource.data.datos)
-                    && fuentePlacaValida(request.resource.data.fuente)
-                    && fotoPlacaValida(request.resource.data.foto)
-                    && request.resource.data.carga is map
-                    && request.resource.data.carga.keys().hasOnly(['por', 'en', 'paquete'])
-                    && request.resource.data.carga.por == request.auth.uid
-                    && request.resource.data.carga.en == request.time
-                    && request.resource.data.carga.paquete is string && request.resource.data.carga.paquete.matches('^[A-Za-z0-9-]{4,40}$')
-                    && (resource == null || resource.data.carga.paquete != request.resource.data.carga.paquete)
+                    && get(/databases/$(database)/documents/transformadores/$(id)).data.get('identificacion', {}).get('matricula', '') == d.matricula
+                    && datosPlacaValidos(d.datos)
+                    && fuentePlacaValida(d.fuente)
+                    && fotoPlacaValida(d.foto)
+                    && d.carga is map
+                    && d.carga.keys().hasOnly(['por', 'en', 'paquete'])
+                    && d.carga.por == request.auth.uid
+                    && d.carga.en == request.time
+                    && d.carga.paquete is string && d.carga.paquete.matches('^[A-Za-z0-9-]{4,40}$')
+                    && (resource == null || resource.data.carga.paquete != d.carga.paquete)
                     && partePlacaDelLote(id, 0) && partePlacaDelLote(id, 1) && partePlacaDelLote(id, 2)
-                    && existsAfter(rutaRegPlaca(id + '_' + request.resource.data.carga.paquete));
+                    && existsAfter(rutaRegPlaca(id + '_' + d.carga.paquete)); }
+      allow create, update: if placasCaracteristicasGuarda(request.resource.data);
       // Retirar: la meta se va solo con sus tres partes y deja su «retiro».
       allow delete: if isAdmin() && hasProfile()
                     && existsAfter(rutaRegPlaca(id + '_' + resource.data.carga.paquete + '_retiro'))
                     && !existsAfter(rutaPartePlaca(id, 0)) && !existsAfter(rutaPartePlaca(id, 1)) && !existsAfter(rutaPartePlaca(id, 2));
       match /partes/{n} {
         allow get: if puedeVerCargaMapa();   // la foto de la placa (`99 §198`)
-        allow create, update: if isAdmin() && hasProfile() && n in ['0', '1', '2']
-                      && request.resource.data.keys().hasOnly(['bytes', 'lote'])
-                      && request.resource.data.bytes is bytes
-                      && request.resource.data.bytes.size() >= 1
-                      && request.resource.data.bytes.size() <= 900 * 1024
+        function partesGuarda2(d) { return isAdmin() && hasProfile() && n in ['0', '1', '2']
+                      && d.keys().hasOnly(['bytes', 'lote'])
+                      && d.bytes is bytes
+                      && d.bytes.size() >= 1
+                      && d.bytes.size() <= 900 * 1024
                       // La parte 0 empieza como un JPEG (FF D8 FF).
-                      && (n != '0' || request.resource.data.bytes.toHexString()[0:6].upper() == 'FFD8FF')
+                      && (n != '0' || d.bytes.toHexString()[0:6].upper() == 'FFD8FF')
                       && existsAfter(rutaPlaca(id)) && getAfter(rutaPlaca(id)).data.foto != null
                       // Solo en la MISMA operación que cambia la carga de su meta.
                       && (!exists(rutaPlaca(id)) || get(rutaPlaca(id)).data.carga.paquete != getAfter(rutaPlaca(id)).data.carga.paquete)
-                      && request.resource.data.lote == getAfter(rutaPlaca(id)).data.foto.lote
-                      && int(n) < getAfter(rutaPlaca(id)).data.foto.partes;
+                      && d.lote == getAfter(rutaPlaca(id)).data.foto.lote
+                      && int(n) < getAfter(rutaPlaca(id)).data.foto.partes; }
+        allow create, update: if partesGuarda2(request.resource.data);
         // Borrar solo lo que sobra, o todo cuando la meta se va.
         allow delete: if isAdmin() && hasProfile() && n in ['0', '1', '2']
                       && (!existsAfter(rutaPlaca(id)) || getAfter(rutaPlaca(id)).data.foto == null
@@ -1579,54 +1609,53 @@ service cloud.firestore {
     match /placas_caracteristicas_registro/{rid} {
       allow get:  if isAdmin();
       allow list: if isAdmin() && request.query.limit <= 50;
-      allow create: if isAdmin() && hasProfile()
-                    && request.resource.data.keys().hasOnly(['idPlaca', 'accion', 'paquete', 'matricula', 'huella', 'huellaDatos', 'por', 'en'])
-                    && request.resource.data.keys().hasAll(['idPlaca', 'accion', 'paquete', 'matricula', 'huella', 'huellaDatos', 'por', 'en'])
-                    && request.resource.data.idPlaca is string && request.resource.data.idPlaca.matches('^[A-Za-z0-9]{6,64}$')
-                    && request.resource.data.accion in ['alta', 'reemplazo', 'retiro']
-                    && request.resource.data.paquete is string && request.resource.data.paquete.matches('^[A-Za-z0-9-]{4,40}$')
-                    && request.resource.data.matricula is string && request.resource.data.matricula.size() <= 40
-                    && rid == request.resource.data.idPlaca + '_' + request.resource.data.paquete
-                              + (request.resource.data.accion == 'retiro' ? '_retiro' : '')
+      function placasCaracteristicasRegistroCrea(d) { return isAdmin() && hasProfile()
+                    && clavesExactas(d, ['idPlaca', 'accion', 'paquete', 'matricula', 'huella', 'huellaDatos', 'por', 'en'])
+                    && d.idPlaca is string && d.idPlaca.matches('^[A-Za-z0-9]{6,64}$')
+                    && d.accion in ['alta', 'reemplazo', 'retiro']
+                    && d.paquete is string && d.paquete.matches('^[A-Za-z0-9-]{4,40}$')
+                    && d.matricula is string && d.matricula.size() <= 40
+                    && rid == d.idPlaca + '_' + d.paquete
+                              + (d.accion == 'retiro' ? '_retiro' : '')
                     // Un «retiro» solo de una placa que EXISTÍA con ese paquete y se va en esta misma operación.
-                    && (request.resource.data.accion == 'retiro'
-                        ? (exists(rutaPlaca(request.resource.data.idPlaca))
-                           && get(rutaPlaca(request.resource.data.idPlaca)).data.carga.paquete == request.resource.data.paquete
-                           && !existsAfter(rutaPlaca(request.resource.data.idPlaca)))
-                        : (existsAfter(rutaPlaca(request.resource.data.idPlaca))
-                           && getAfter(rutaPlaca(request.resource.data.idPlaca)).data.carga.paquete == request.resource.data.paquete))
-                    && request.resource.data.huella is string && request.resource.data.huella.matches('^([0-9a-f]{64}|sinfoto)$')
-                    && request.resource.data.huellaDatos is string && request.resource.data.huellaDatos.matches('^[0-9a-f]{64}$')
-                    && request.resource.data.por == request.auth.uid && request.resource.data.en == request.time;
+                    && (d.accion == 'retiro'
+                        ? (exists(rutaPlaca(d.idPlaca))
+                           && get(rutaPlaca(d.idPlaca)).data.carga.paquete == d.paquete
+                           && !existsAfter(rutaPlaca(d.idPlaca)))
+                        : (existsAfter(rutaPlaca(d.idPlaca))
+                           && getAfter(rutaPlaca(d.idPlaca)).data.carga.paquete == d.paquete))
+                    && d.huella is string && d.huella.matches('^([0-9a-f]{64}|sinfoto)$')
+                    && d.huellaDatos is string && d.huellaDatos.matches('^[0-9a-f]{64}$')
+                    && d.por == request.auth.uid && d.en == request.time; }
+      allow create: if placasCaracteristicasRegistroCrea(request.resource.data);
       allow update, delete: if false;
     }
 
     match /responsables_ordenes/{id} {
       allow get:  if isTeamMember();
       allow list: if isTeamMember() && isAdmin() && request.query.limit <= 50;
-      allow create, update: if isTeamMember() && isAdmin() && hasProfile()
-                    && request.resource.data.keys().hasOnly(['nombre', 'cedula', 'autorizacion',
+      function responsablesOrdenesGuarda(d) { return isTeamMember() && isAdmin() && hasProfile()
+                    && clavesExactas(d, ['nombre', 'cedula', 'autorizacion',
                                                              'actualizadoPor', 'actualizadoEn'])
-                    && request.resource.data.keys().hasAll(['nombre', 'cedula', 'autorizacion',
-                                                            'actualizadoPor', 'actualizadoEn'])
-                    && request.resource.data.nombre is string
-                    && request.resource.data.nombre.size() <= 80
-                    && request.resource.data.nombre.matches('^[A-ZÑ]+( [A-ZÑ]+)*$')
-                    && id == request.resource.data.nombre.replace(' ', '_')
-                    && request.resource.data.cedula is string
-                    && request.resource.data.cedula.matches('^[0-9]{5,12}$')
-                    && request.resource.data.autorizacion is map
-                    && request.resource.data.autorizacion.keys().hasOnly(['fecha', 'medio'])
-                    && request.resource.data.autorizacion.fecha is string
-                    && request.resource.data.autorizacion.fecha.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
-                    && request.resource.data.autorizacion.medio is string
-                    && request.resource.data.autorizacion.medio.size() >= 3
-                    && request.resource.data.autorizacion.medio.size() <= 120
-                    && request.resource.data.actualizadoPor is map
-                    && request.resource.data.actualizadoPor.keys().hasOnly(['uid', 'nombre'])
-                    && request.resource.data.actualizadoPor.uid == request.auth.uid
-                    && request.resource.data.actualizadoPor.nombre == profile().get('nombre', '')
-                    && request.resource.data.actualizadoEn == request.time;
+                    && d.nombre is string
+                    && d.nombre.size() <= 80
+                    && d.nombre.matches('^[A-ZÑ]+( [A-ZÑ]+)*$')
+                    && id == d.nombre.replace(' ', '_')
+                    && d.cedula is string
+                    && d.cedula.matches('^[0-9]{5,12}$')
+                    && d.autorizacion is map
+                    && d.autorizacion.keys().hasOnly(['fecha', 'medio'])
+                    && d.autorizacion.fecha is string
+                    && d.autorizacion.fecha.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+                    && d.autorizacion.medio is string
+                    && d.autorizacion.medio.size() >= 3
+                    && d.autorizacion.medio.size() <= 120
+                    && d.actualizadoPor is map
+                    && d.actualizadoPor.keys().hasOnly(['uid', 'nombre'])
+                    && d.actualizadoPor.uid == request.auth.uid
+                    && d.actualizadoPor.nombre == profile().get('nombre', '')
+                    && d.actualizadoEn == request.time; }
+      allow create, update: if responsablesOrdenesGuarda(request.resource.data);
       allow delete: if isTeamMember() && isAdmin();
     }
 
@@ -1653,20 +1682,21 @@ service cloud.firestore {
     match /bitacora_cargas/{id} {
       allow get: if isTeamMember();
       allow list: if isTeamMember() && request.query.limit <= 5;
-      allow create: if hasProfile() && isAdmin()
-                    && request.resource.data.keys().hasOnly(['version', 'hojas', 'registros', 'predictivo', 'izaje', 'garantias',
+      function bitacoraCargasCrea(d) { return hasProfile() && isAdmin()
+                    && d.keys().hasOnly(['version', 'hojas', 'registros', 'predictivo', 'izaje', 'garantias',
                                                              'cotizaciones', 'renglones', 'archivo', 'cargadoPor', 'cargadoEn'])
-                    && request.resource.data.keys().hasAll(['version', 'registros', 'archivo', 'cargadoPor', 'cargadoEn'])
-                    && request.resource.data.version == 1
-                    && request.resource.data.registros is list
-                    && request.resource.data.registros.size() > 0
-                    && request.resource.data.registros.size() <= 3000
-                    && request.resource.data.archivo is string
-                    && request.resource.data.archivo.size() <= 200
-                    && request.resource.data.cargadoPor is map
-                    && request.resource.data.cargadoPor.keys().hasOnly(['uid', 'nombre'])
-                    && request.resource.data.cargadoPor.uid == request.auth.uid
-                    && request.resource.data.cargadoEn == request.time;
+                    && d.keys().hasAll(['version', 'registros', 'archivo', 'cargadoPor', 'cargadoEn'])
+                    && d.version == 1
+                    && d.registros is list
+                    && d.registros.size() > 0
+                    && d.registros.size() <= 3000
+                    && d.archivo is string
+                    && d.archivo.size() <= 200
+                    && d.cargadoPor is map
+                    && d.cargadoPor.keys().hasOnly(['uid', 'nombre'])
+                    && d.cargadoPor.uid == request.auth.uid
+                    && d.cargadoEn == request.time; }
+      allow create: if bitacoraCargasCrea(request.resource.data);
       allow update, delete: if false;
     }
 
@@ -1677,22 +1707,23 @@ service cloud.firestore {
     match /bitacora_predictivo_cargas/{id} {
       allow get: if isTeamMember();
       allow list: if isTeamMember() && request.query.limit <= 5;
-      allow create: if hasProfile() && isAdmin()
-                    && request.resource.data.keys().hasOnly(['version', 'hojaPruebas', 'hojaTermografia', 'pruebas', 'termografias',
+      function bitacoraPredictivoCargasCrea(d) { return hasProfile() && isAdmin()
+                    && d.keys().hasOnly(['version', 'hojaPruebas', 'hojaTermografia', 'pruebas', 'termografias',
                                                              'archivo', 'cargadoPor', 'cargadoEn'])
-                    && request.resource.data.keys().hasAll(['version', 'pruebas', 'termografias', 'archivo', 'cargadoPor', 'cargadoEn'])
-                    && request.resource.data.version == 1
-                    && request.resource.data.pruebas is list
-                    && request.resource.data.termografias is list
-                    && request.resource.data.pruebas.size() <= 3000
-                    && request.resource.data.termografias.size() <= 3000
-                    && request.resource.data.pruebas.size() + request.resource.data.termografias.size() > 0
-                    && request.resource.data.archivo is string
-                    && request.resource.data.archivo.size() <= 200
-                    && request.resource.data.cargadoPor is map
-                    && request.resource.data.cargadoPor.keys().hasOnly(['uid', 'nombre'])
-                    && request.resource.data.cargadoPor.uid == request.auth.uid
-                    && request.resource.data.cargadoEn == request.time;
+                    && d.keys().hasAll(['version', 'pruebas', 'termografias', 'archivo', 'cargadoPor', 'cargadoEn'])
+                    && d.version == 1
+                    && d.pruebas is list
+                    && d.termografias is list
+                    && d.pruebas.size() <= 3000
+                    && d.termografias.size() <= 3000
+                    && d.pruebas.size() + d.termografias.size() > 0
+                    && d.archivo is string
+                    && d.archivo.size() <= 200
+                    && d.cargadoPor is map
+                    && d.cargadoPor.keys().hasOnly(['uid', 'nombre'])
+                    && d.cargadoPor.uid == request.auth.uid
+                    && d.cargadoEn == request.time; }
+      allow create: if bitacoraPredictivoCargasCrea(request.resource.data);
       allow update, delete: if false;
     }
 
@@ -1702,20 +1733,21 @@ service cloud.firestore {
     match /bitacora_izaje_cargas/{id} {
       allow get: if isTeamMember();
       allow list: if isTeamMember() && request.query.limit <= 20;
-      allow create: if hasProfile() && isAdmin()
-                    && request.resource.data.keys().hasOnly(['version', 'registros', 'odtSinFila', 'archivo', 'cargadoPor', 'cargadoEn'])
-                    && request.resource.data.keys().hasAll(['version', 'registros', 'archivo', 'cargadoPor', 'cargadoEn'])
-                    && request.resource.data.version == 1
-                    && request.resource.data.registros is list
-                    && request.resource.data.registros.size() > 0
-                    && request.resource.data.registros.size() <= 1000
-                    && request.resource.data.get('odtSinFila', []) is list
-                    && request.resource.data.archivo is string
-                    && request.resource.data.archivo.size() <= 200
-                    && request.resource.data.cargadoPor is map
-                    && request.resource.data.cargadoPor.keys().hasOnly(['uid', 'nombre'])
-                    && request.resource.data.cargadoPor.uid == request.auth.uid
-                    && request.resource.data.cargadoEn == request.time;
+      function bitacoraIzajeCargasCrea(d) { return hasProfile() && isAdmin()
+                    && d.keys().hasOnly(['version', 'registros', 'odtSinFila', 'archivo', 'cargadoPor', 'cargadoEn'])
+                    && d.keys().hasAll(['version', 'registros', 'archivo', 'cargadoPor', 'cargadoEn'])
+                    && d.version == 1
+                    && d.registros is list
+                    && d.registros.size() > 0
+                    && d.registros.size() <= 1000
+                    && d.get('odtSinFila', []) is list
+                    && d.archivo is string
+                    && d.archivo.size() <= 200
+                    && d.cargadoPor is map
+                    && d.cargadoPor.keys().hasOnly(['uid', 'nombre'])
+                    && d.cargadoPor.uid == request.auth.uid
+                    && d.cargadoEn == request.time; }
+      allow create: if bitacoraIzajeCargasCrea(request.resource.data);
       allow update, delete: if false;
     }
 
@@ -1725,19 +1757,20 @@ service cloud.firestore {
     match /oltc_listado_cargas/{id} {
       allow get: if isTeamMember();
       allow list: if isTeamMember() && request.query.limit <= 5;
-      allow create: if hasProfile() && isAdmin()
-                    && request.resource.data.keys().hasOnly(['version', 'hoja', 'registros', 'archivo', 'cargadoPor', 'cargadoEn'])
-                    && request.resource.data.keys().hasAll(['version', 'registros', 'archivo', 'cargadoPor', 'cargadoEn'])
-                    && request.resource.data.version == 1
-                    && request.resource.data.registros is list
-                    && request.resource.data.registros.size() > 0
-                    && request.resource.data.registros.size() <= 500
-                    && request.resource.data.archivo is string
-                    && request.resource.data.archivo.size() <= 200
-                    && request.resource.data.cargadoPor is map
-                    && request.resource.data.cargadoPor.keys().hasOnly(['uid', 'nombre'])
-                    && request.resource.data.cargadoPor.uid == request.auth.uid
-                    && request.resource.data.cargadoEn == request.time;
+      function oltcListadoCargasCrea(d) { return hasProfile() && isAdmin()
+                    && d.keys().hasOnly(['version', 'hoja', 'registros', 'archivo', 'cargadoPor', 'cargadoEn'])
+                    && d.keys().hasAll(['version', 'registros', 'archivo', 'cargadoPor', 'cargadoEn'])
+                    && d.version == 1
+                    && d.registros is list
+                    && d.registros.size() > 0
+                    && d.registros.size() <= 500
+                    && d.archivo is string
+                    && d.archivo.size() <= 200
+                    && d.cargadoPor is map
+                    && d.cargadoPor.keys().hasOnly(['uid', 'nombre'])
+                    && d.cargadoPor.uid == request.auth.uid
+                    && d.cargadoEn == request.time; }
+      allow create: if oltcListadoCargasCrea(request.resource.data);
       allow update, delete: if false;
     }
 
@@ -1762,9 +1795,10 @@ service cloud.firestore {
       allow list: if isTeamMember() && request.query.limit <= 500;
       allow create: if isAdmin() && hasProfile() && valido(request.resource.data);
       // Solo se AGREGA `anulado`: si ya estaba, no sale en addedKeys y se niega.
-      allow update: if isAdmin() && hasProfile() && anulacion(request.resource.data.anulado)
-                    && request.resource.data.diff(resource.data).affectedKeys() == ['anulado'].toSet()
-                    && request.resource.data.diff(resource.data).addedKeys() == ['anulado'].toSet();
+      function oltcMantenimientosCambia(d) { return isAdmin() && hasProfile() && anulacion(d.anulado)
+                    && d.diff(resource.data).affectedKeys() == ['anulado'].toSet()
+                    && d.diff(resource.data).addedKeys() == ['anulado'].toSet(); }
+      allow update: if oltcMantenimientosCambia(request.resource.data);
     }
 
     // ── PRUEBAS ELÉCTRICAS 2027 (pages/pruebas-electricas-2027.html, 2026-12-28) ──
@@ -1774,21 +1808,21 @@ service cloud.firestore {
     match /plan_pe2027_cargas/{id} {
       allow get: if isTeamMember();
       allow list: if isTeamMember() && request.query.limit <= 5;
-      allow create: if hasProfile() && isAdmin()
-                    && request.resource.data.keys().hasOnly(['version', 'html', 'resumen', 'archivo', 'cargadoPor', 'cargadoEn'])
-                    && request.resource.data.keys().hasAll(['version', 'html', 'resumen', 'archivo', 'cargadoPor', 'cargadoEn'])
-                    && request.resource.data.version == 1
-                    && request.resource.data.html is string
-                    && request.resource.data.html.size() > 0
-                    && request.resource.data.html.size() <= 950000
-                    && request.resource.data.resumen is map
-                    && request.resource.data.resumen.keys().hasOnly(['base', 'completo', 'pruebas', 'termografias'])
-                    && request.resource.data.archivo is string
-                    && request.resource.data.archivo.size() <= 200
-                    && request.resource.data.cargadoPor is map
-                    && request.resource.data.cargadoPor.keys().hasOnly(['uid', 'nombre'])
-                    && request.resource.data.cargadoPor.uid == request.auth.uid
-                    && request.resource.data.cargadoEn == request.time;
+      function planPe2027CargasCrea(d) { return hasProfile() && isAdmin()
+                    && clavesExactas(d, ['version', 'html', 'resumen', 'archivo', 'cargadoPor', 'cargadoEn'])
+                    && d.version == 1
+                    && d.html is string
+                    && d.html.size() > 0
+                    && d.html.size() <= 950000
+                    && d.resumen is map
+                    && d.resumen.keys().hasOnly(['base', 'completo', 'pruebas', 'termografias'])
+                    && d.archivo is string
+                    && d.archivo.size() <= 200
+                    && d.cargadoPor is map
+                    && d.cargadoPor.keys().hasOnly(['uid', 'nombre'])
+                    && d.cargadoPor.uid == request.auth.uid
+                    && d.cargadoEn == request.time; }
+      allow create: if planPe2027CargasCrea(request.resource.data);
       allow update, delete: if false;
     }
 
@@ -1799,29 +1833,30 @@ service cloud.firestore {
     match /ids_inspecciones/{huella} {
       allow get: if isTeamMember();
       allow list: if isTeamMember() && request.query.limit <= 400;
-      allow create: if hasProfile() && isAdmin() && huella.matches('^[0-9a-f]{64}$')
-                    && request.resource.data.keys().hasOnly(['version', 'frente', 'trimestre', 'anio', 'fecha', 'contrato', 'orden', 'lugar',
+      function idsInspeccionesCrea(d) { return hasProfile() && isAdmin() && huella.matches('^[0-9a-f]{64}$')
+                    && d.keys().hasOnly(['version', 'frente', 'trimestre', 'anio', 'fecha', 'contrato', 'orden', 'lugar',
                                                              'municipio', 'personas', 'horaInicial', 'horaFinal', 'respuestas', 'soportes',
                                                              'archivo', 'cargadoPor', 'cargadoEn'])
-                    && request.resource.data.version == 1
-                    && request.resource.data.frente in ['CDM_G1', 'TYS_G2', 'TYS_G3', 'MOTOTRANSPORTAMOS', 'APPLUS_BRIGADA',
+                    && d.version == 1
+                    && d.frente in ['CDM_G1', 'TYS_G2', 'TYS_G3', 'MOTOTRANSPORTAMOS', 'APPLUS_BRIGADA',
                                                         'APPLUS_PREDICTIVO', 'UT_CIDET_CDM']
-                    && request.resource.data.trimestre in [1, 2, 3, 4]
-                    && request.resource.data.anio is int && request.resource.data.anio >= 2020 && request.resource.data.anio <= 2100
-                    && request.resource.data.fecha.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
-                    && request.resource.data.contrato.matches('^[0-9]{0,20}$')
-                    && request.resource.data.orden is string && request.resource.data.orden.size() <= 40
-                    && request.resource.data.lugar is string && request.resource.data.lugar.size() <= 200
-                    && request.resource.data.municipio is string && request.resource.data.municipio.size() <= 120
-                    && request.resource.data.personas is int
-                    && request.resource.data.horaInicial is string && request.resource.data.horaInicial.size() <= 12
-                    && request.resource.data.horaFinal is string && request.resource.data.horaFinal.size() <= 12
-                    && request.resource.data.respuestas.matches('^[SNA_]{85}$')
-                    && request.resource.data.soportes is int
-                    && request.resource.data.archivo is string && request.resource.data.archivo.size() <= 200
-                    && request.resource.data.cargadoPor.keys().hasOnly(['uid', 'nombre'])
-                    && request.resource.data.cargadoPor.uid == request.auth.uid
-                    && request.resource.data.cargadoEn == request.time;
+                    && d.trimestre in [1, 2, 3, 4]
+                    && d.anio is int && d.anio >= 2020 && d.anio <= 2100
+                    && d.fecha.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+                    && d.contrato.matches('^[0-9]{0,20}$')
+                    && d.orden is string && d.orden.size() <= 40
+                    && d.lugar is string && d.lugar.size() <= 200
+                    && d.municipio is string && d.municipio.size() <= 120
+                    && d.personas is int
+                    && d.horaInicial is string && d.horaInicial.size() <= 12
+                    && d.horaFinal is string && d.horaFinal.size() <= 12
+                    && d.respuestas.matches('^[SNA_]{85}$')
+                    && d.soportes is int
+                    && d.archivo is string && d.archivo.size() <= 200
+                    && d.cargadoPor.keys().hasOnly(['uid', 'nombre'])
+                    && d.cargadoPor.uid == request.auth.uid
+                    && d.cargadoEn == request.time; }
+      allow create: if idsInspeccionesCrea(request.resource.data);
       allow update, delete: if false;
     }
 
@@ -1841,54 +1876,59 @@ service cloud.firestore {
     match /scada_series/{id} {
       allow get: if puedeVerCargaMapa();   // también el visitante (`99 §198`)
       allow list: if false;
-      allow create, update: if scadaAdmin()
+      function scadaSeriesGuarda(d) { return scadaAdmin()
         && id.matches('[a-z0-9_-]{1,40}__[a-z0-9_-]{1,40}__20[0-9]{2}-(0[1-9]|1[0-2])')
-        && request.resource.data.keys().hasOnly(['schema', 'claveId', 'clave', 'est', 'elem', 'mes', 'n', 'formato', 'niveles',
+        && d.keys().hasOnly(['schema', 'claveId', 'clave', 'est', 'elem', 'mes', 'n', 'formato', 'niveles',
              'cargaId', 'actualizadoPor', 'actualizadoEn'])
-        && request.resource.data.schema == 1 && request.resource.data.formato == 'v32le+m8+b8'
-        && id == request.resource.data.claveId + '__' + request.resource.data.mes
-        && request.resource.data.n is int && request.resource.data.n >= 672 && request.resource.data.n <= 744
-        && request.resource.data.niveles is map && request.resource.data.niveles.size() <= 6
-        && request.resource.data.cargaId is string
-        && scadaSello(request.resource.data);
+        && d.schema == 1 && d.formato == 'v32le+m8+b8'
+        && id == d.claveId + '__' + d.mes
+        && d.n is int && d.n >= 672 && d.n <= 744
+        && d.niveles is map && d.niveles.size() <= 6
+        && d.cargaId is string
+        && scadaSello(d); }
+      allow create, update: if scadaSeriesGuarda(request.resource.data);
       allow delete: if false;
     }
     match /scada_resumen/{mes} {
       allow get: if puedeVerCargaMapa();   // también el visitante (`99 §198`)
       allow list: if false;
-      allow create, update: if scadaAdmin()
-        && mes.matches('20[0-9]{2}-(0[1-9]|1[0-2])') && request.resource.data.mes == mes
-        && request.resource.data.keys().hasOnly(['schema', 'mes', 'claves', 'cargaId', 'actualizadoPor', 'actualizadoEn'])
-        && request.resource.data.claves is map && request.resource.data.cargaId is string
-        && (resource == null || request.resource.data.claves.keys().hasAll(resource.data.claves.keys()))
-        && scadaSello(request.resource.data);
+      function scadaResumenGuarda(d) { return scadaAdmin()
+        && mes.matches('20[0-9]{2}-(0[1-9]|1[0-2])') && d.mes == mes
+        && d.keys().hasOnly(['schema', 'mes', 'claves', 'cargaId', 'actualizadoPor', 'actualizadoEn'])
+        && d.claves is map && d.cargaId is string
+        && (resource == null || d.claves.keys().hasAll(resource.data.claves.keys()))
+        && scadaSello(d); }
+      allow create, update: if scadaResumenGuarda(request.resource.data);
       allow delete: if false;
     }
     match /scada_catalogo/{id} {
       allow get: if puedeVerCargaMapa();   // también el visitante (`99 §198`)
       allow list: if false;
-      allow create, update: if scadaAdmin() && id == 'estado'
-        && request.resource.data.keys().hasOnly(['schema', 'meses', 'puntos', 'cargaId', 'actualizadoPor', 'actualizadoEn'])
-        && request.resource.data.meses is map && request.resource.data.puntos is map && request.resource.data.cargaId is string
-        && (resource == null || (request.resource.data.meses.keys().hasAll(resource.data.meses.keys())
-            && request.resource.data.puntos.keys().hasAll(resource.data.puntos.keys())))
-        && scadaSello(request.resource.data);
+      function scadaCatalogoGuarda(d) { return scadaAdmin() && id == 'estado'
+        && d.keys().hasOnly(['schema', 'meses', 'puntos', 'cargaId', 'actualizadoPor', 'actualizadoEn'])
+        && d.meses is map && d.puntos is map && d.cargaId is string
+        && (resource == null || (d.meses.keys().hasAll(resource.data.meses.keys())
+            && d.puntos.keys().hasAll(resource.data.puntos.keys())))
+        && scadaSello(d); }
+      allow create, update: if scadaCatalogoGuarda(request.resource.data);
       allow delete: if false;
     }
     // Registro de cada carga: se abre 'iniciada' ANTES del primer lote y se cierra UNA vez, por su autor.
     match /scada_cargas/{id} {
       allow get: if isTeamMember();
       allow list: if isTeamMember() && request.query.limit <= 20;
-      allow create: if scadaAdmin()
-        && request.resource.data.keys().hasOnly(['estado', 'modo', 'meses', 'carpeta', 'plan', 'simulacion', 'abiertaEn', 'por'])
-        && request.resource.data.estado == 'iniciada'
-        && request.resource.data.modo in ['completar', 'reemplazar', 'ensayo']
-        && request.resource.data.abiertaEn == request.time && scadaQuien(request.resource.data.por);
-      allow update: if scadaAdmin()
+      function scadaCargasCrea(d) { return scadaAdmin()
+        && d.keys().hasOnly(['estado', 'modo', 'meses', 'carpeta', 'plan', 'simulacion', 'abiertaEn', 'por'])
+        && d.estado == 'iniciada'
+        && d.modo in ['completar', 'reemplazar', 'ensayo']
+        && d.abiertaEn == request.time && scadaQuien(d.por); }
+      allow create: if scadaCargasCrea(request.resource.data);
+      function scadaCargasCambia(d) { return scadaAdmin()
         && resource.data.estado == 'iniciada' && resource.data.por.uid == request.auth.uid
-        && request.resource.data.estado in ['completa', 'parcial', 'fallida']
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['estado', 'escrituras', 'duracion_ms', 'error', 'detalle', 'cerradoEn'])
-        && request.resource.data.cerradoEn == request.time;
+        && d.estado in ['completa', 'parcial', 'fallida']
+        && d.diff(resource.data).affectedKeys().hasOnly(['estado', 'escrituras', 'duracion_ms', 'error', 'detalle', 'cerradoEn'])
+        && d.cerradoEn == request.time; }
+      allow update: if scadaCargasCambia(request.resource.data);
       allow delete: if false;
     }
     // Homologación: UN documento con versión (rev) y un registro ATADO a cada cambio. Las filas no
@@ -1906,14 +1946,15 @@ service cloud.firestore {
     match /scada_homologacion/{id} {
       allow get: if puedeVerCargaMapa();   // también el visitante (`99 §198`)
       allow list: if false;
-      allow create, update: if scadaAdmin() && id == 'vigente'
-        && request.resource.data.keys().hasOnly(['schema', 'rev', 'fuente', 'filas', 'ultimoRegistro', 'actualizadoPor', 'actualizadoEn'])
-        && request.resource.data.schema == 1
-        && request.resource.data.rev == (resource == null ? 1 : resource.data.rev + 1)
-        && request.resource.data.filas is map && request.resource.data.filas.size() <= 400
-        && (resource == null || request.resource.data.filas.size() >= resource.data.filas.size())
-        && scadaSello(request.resource.data)
-        && homologacionConSuRegistro();
+      function scadaHomologacionGuarda(d) { return scadaAdmin() && id == 'vigente'
+        && d.keys().hasOnly(['schema', 'rev', 'fuente', 'filas', 'ultimoRegistro', 'actualizadoPor', 'actualizadoEn'])
+        && d.schema == 1
+        && d.rev == (resource == null ? 1 : resource.data.rev + 1)
+        && d.filas is map && d.filas.size() <= 400
+        && (resource == null || d.filas.size() >= resource.data.filas.size())
+        && scadaSello(d)
+        && homologacionConSuRegistro(); }
+      allow create, update: if scadaHomologacionGuarda(request.resource.data);
       allow delete: if false;
     }
     function registroAtadoAVigente(id) {
@@ -1938,12 +1979,13 @@ service cloud.firestore {
     match /scada_homologacion_registro/{id} {
       allow get: if isTeamMember();
       allow list: if isTeamMember() && request.query.limit <= 20;
-      allow create: if scadaAdmin()
-        && request.resource.data.keys().hasOnly(['tipo', 'rev', 'filaId', 'antes', 'despues', 'resumen', 'por', 'en'])
-        && request.resource.data.tipo in ['carga_excel', 'confirmacion', 'reapertura']
-        && request.resource.data.rev is int
-        && scadaQuien(request.resource.data.por) && request.resource.data.en == request.time
-        && registroAtadoAVigente(id);
+      function scadaHomologacionRegistroCrea(d) { return scadaAdmin()
+        && d.keys().hasOnly(['tipo', 'rev', 'filaId', 'antes', 'despues', 'resumen', 'por', 'en'])
+        && d.tipo in ['carga_excel', 'confirmacion', 'reapertura']
+        && d.rev is int
+        && scadaQuien(d.por) && d.en == request.time
+        && registroAtadoAVigente(id); }
+      allow create: if scadaHomologacionRegistroCrea(request.resource.data);
       allow update, delete: if false;
     }
 
@@ -2210,12 +2252,13 @@ service cloud.firestore {
       allow list: if facAdmin() && request.query.limit <= 200;
       allow create: if facAdmin() && facActaMeta(id);
       // Solo el estado: uno de los 4, distinto del que tenía, con la hora del servidor y quién (su perfil).
-      allow update: if facAdmin()
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['estado', 'estadoEn', 'estadoPor'])
-        && request.resource.data.estado in ['preparada', 'enviada', 'aprobada', 'anulada']
-        && request.resource.data.estado != resource.data.estado
-        && request.resource.data.estadoEn == request.time
-        && facActaQuien(request.resource.data.estadoPor);
+      function facturacionActasCambia(d) { return facAdmin()
+        && d.diff(resource.data).affectedKeys().hasOnly(['estado', 'estadoEn', 'estadoPor'])
+        && d.estado in ['preparada', 'enviada', 'aprobada', 'anulada']
+        && d.estado != resource.data.estado
+        && d.estadoEn == request.time
+        && facActaQuien(d.estadoPor); }
+      allow update: if facturacionActasCambia(request.resource.data);
       allow delete: if false;
 
       match /partes/{p} {
@@ -2265,9 +2308,10 @@ service cloud.firestore {
       allow create: if facAdmin() && facId(id) && facCarga(request.resource.data)
         && request.resource.data.version == 1
         && existsAfter(facRutaVersion(id, '1'));
-      allow update: if facAdmin() && facId(id) && facCarga(request.resource.data)
-        && request.resource.data.version == resource.data.version + 1
-        && existsAfter(facRutaVersion(id, string(request.resource.data.version)));
+      function facturacionGeneradoresCambia(d) { return facAdmin() && facId(id) && facCarga(d)
+        && d.version == resource.data.version + 1
+        && existsAfter(facRutaVersion(id, string(d.version))); }
+      allow update: if facturacionGeneradoresCambia(request.resource.data);
       allow delete: if false;
 
       match /versiones/{n} {
@@ -2299,15 +2343,16 @@ service cloud.firestore {
         && rastroTexto(d, 'nav', 40) && rastroTexto(d, 'so', 40) && rastroTexto(d, 'tipo', 40) && rastroTexto(d, 'pantalla', 40);
     }
     match /actividad_visitante/{uid}/eventos/{id} {
-      allow create: if esVisitanteActivo() && request.auth.uid == uid
-        && request.resource.data.keys().hasOnly(['tipo', 'pagina', 'detalle', 'disp', 'ingreso', 'sesion', 'en'])
-        && request.resource.data.keys().hasAll(['tipo', 'pagina', 'ingreso', 'sesion', 'en'])
-        && request.resource.data.tipo in ['pagina', 'equipo', 'ruta', 'control', 'clic', 'seleccion', 'intento']
-        && rastroTexto(request.resource.data, 'pagina', 40) && rastroTexto(request.resource.data, 'ingreso', 40)
-        && rastroTexto(request.resource.data, 'sesion', 40)
-        && (!('detalle' in request.resource.data) || rastroDetalle(request.resource.data.detalle))
-        && (!('disp' in request.resource.data) || rastroDisp(request.resource.data.disp))
-        && request.resource.data.en == request.time;
+      function eventosCrea(d) { return esVisitanteActivo() && request.auth.uid == uid
+        && d.keys().hasOnly(['tipo', 'pagina', 'detalle', 'disp', 'ingreso', 'sesion', 'en'])
+        && d.keys().hasAll(['tipo', 'pagina', 'ingreso', 'sesion', 'en'])
+        && d.tipo in ['pagina', 'equipo', 'ruta', 'control', 'clic', 'seleccion', 'intento']
+        && rastroTexto(d, 'pagina', 40) && rastroTexto(d, 'ingreso', 40)
+        && rastroTexto(d, 'sesion', 40)
+        && (!('detalle' in d) || rastroDetalle(d.detalle))
+        && (!('disp' in d) || rastroDisp(d.disp))
+        && d.en == request.time; }
+      allow create: if eventosCrea(request.resource.data);
       allow get, list: if isAdmin();
       allow update: if false;
       allow delete: if isAdmin();
@@ -2333,7 +2378,7 @@ service cloud.firestore {
         && request.auth.uid in get(ibrRutaConfig()).data.editores;
     }
     function ibrAutor(p) {
-      return p is map && p.keys().hasOnly(['uid', 'nombre']) && p.keys().hasAll(['uid', 'nombre'])
+      return p is map && clavesExactas(p, ['uid', 'nombre'])
         && p.uid == request.auth.uid && p.nombre == profile().get('nombre', '');
     }
     function ibrHuella(h) { return h is string && h.matches('^[0-9a-f]{64}$'); }
@@ -2369,7 +2414,7 @@ service cloud.firestore {
     // (misma clave y mismo nombre) y su imagen está en la carpeta de ESE firmante (Storage o Firestore).
     // Así nadie estampa la firma de otro escribiendo directo a la base.
     function ibrFirmaVersion(e, c) {
-      return e is map && e.keys().hasOnly(['rol', 'clave', 'nombre', 'firma']) && e.keys().hasAll(['rol', 'clave', 'nombre', 'firma'])
+      return e is map && clavesExactas(e, ['rol', 'clave', 'nombre', 'firma'])
         && e.rol in ['elaborado', 'revisado', 'aprobado']
         && e.clave is string && e.clave.matches('^f-[a-z0-9-]{1,38}$')
         && c.firmas[e.rol].firmante == e.clave
@@ -2389,96 +2434,98 @@ service cloud.firestore {
     match /informes_brigada_config/{doc} {
       allow get: if isTeamMember() && doc == 'general';
       allow list: if false;
-      allow create, update: if doc == 'general' && hasProfile() && isAdmin()
-        && request.resource.data.keys().hasOnly(['editores', 'contrato_defecto', 'almacen', 'firmantes', 'ingenieros', 'tecnicos', 'marca', 'actualizadoPor', 'actualizadoEn'])
-        && request.resource.data.keys().hasAll(['editores', 'contrato_defecto', 'almacen', 'firmantes', 'marca', 'actualizadoPor', 'actualizadoEn'])
-        && request.resource.data.editores is list && request.resource.data.editores.size() <= 10
-        && request.resource.data.contrato_defecto is string && request.resource.data.contrato_defecto.size() <= 20
-        && request.resource.data.almacen in ['storage', 'firestore']
-        && request.resource.data.firmantes is list && request.resource.data.firmantes.size() <= 20
+      function informesBrigadaConfigGuarda(d) { return doc == 'general' && hasProfile() && isAdmin()
+        && d.keys().hasOnly(['editores', 'contrato_defecto', 'almacen', 'firmantes', 'ingenieros', 'tecnicos', 'marca', 'actualizadoPor', 'actualizadoEn'])
+        && d.keys().hasAll(['editores', 'contrato_defecto', 'almacen', 'firmantes', 'marca', 'actualizadoPor', 'actualizadoEn'])
+        && d.editores is list && d.editores.size() <= 10
+        && d.contrato_defecto is string && d.contrato_defecto.size() <= 20
+        && d.almacen in ['storage', 'firestore']
+        && d.firmantes is list && d.firmantes.size() <= 20
         // Personal de 2.2 (listas desplegables; 2026-10-15): opcionales, listas cortas de nombres.
-        && request.resource.data.get('ingenieros', []) is list && request.resource.data.get('ingenieros', []).size() <= 30
-        && request.resource.data.get('tecnicos', []) is list && request.resource.data.get('tecnicos', []).size() <= 30
-        && request.resource.data.marca is map
-        && ibrSello(request.resource.data);
+        && d.get('ingenieros', []) is list && d.get('ingenieros', []).size() <= 30
+        && d.get('tecnicos', []) is list && d.get('tecnicos', []).size() <= 30
+        && d.marca is map
+        && ibrSello(d); }
+      allow create, update: if informesBrigadaConfigGuarda(request.resource.data);
       allow delete: if false;
     }
 
     match /informes_brigada/{id} {
       allow get: if isTeamMember();
       allow list: if isTeamMember() && request.query.limit <= 200;
-      allow create: if ibrEditor()
-        && request.resource.data.keys().hasOnly(ibrClaves())
-        && request.resource.data.keys().hasAll(['esquema', 'modelo', 'actividad', 'equipo_ref', 'estado', 'version', 'rev',
+      function informesBrigadaCrea(d) { return ibrEditor()
+        && d.keys().hasOnly(ibrClaves())
+        && d.keys().hasAll(['esquema', 'modelo', 'actividad', 'equipo_ref', 'estado', 'version', 'rev',
                                                 'contenido', 'creadoPor', 'creadoEn', 'actualizadoPor', 'actualizadoEn'])
-        && request.resource.data.esquema == 'ibr@1'
-        && request.resource.data.modelo == 'F60-REFRIG@1'
-        && ibrActividad(request.resource.data.actividad)
-        && ibrEquipoRef(request.resource.data.equipo_ref)
-        && request.resource.data.estado == 'borrador' && request.resource.data.version == 0 && request.resource.data.rev == 1
-        && request.resource.data.contenido is map
-        && request.resource.data.get('anulacion', null) == null
-        && !('emitidoPor' in request.resource.data) && !('emitidoEn' in request.resource.data)
-        && ibrAutor(request.resource.data.creadoPor) && request.resource.data.creadoEn == request.time
-        && ibrSello(request.resource.data);
-      allow update: if resource.data.estado != 'anulado'
-        && request.resource.data.keys().hasOnly(ibrClaves())
-        && ibrFijos(request.resource.data, resource.data)
-        && request.resource.data.rev == resource.data.rev + 1
-        && request.resource.data.contenido is map
-        && ibrSello(request.resource.data)
+        && d.esquema == 'ibr@1'
+        && d.modelo == 'F60-REFRIG@1'
+        && ibrActividad(d.actividad)
+        && ibrEquipoRef(d.equipo_ref)
+        && d.estado == 'borrador' && d.version == 0 && d.rev == 1
+        && d.contenido is map
+        && d.get('anulacion', null) == null
+        && !('emitidoPor' in d) && !('emitidoEn' in d)
+        && ibrAutor(d.creadoPor) && d.creadoEn == request.time
+        && ibrSello(d); }
+      allow create: if informesBrigadaCrea(request.resource.data);
+      function informesBrigadaCambia(d) { return resource.data.estado != 'anulado'
+        && d.keys().hasOnly(ibrClaves())
+        && ibrFijos(d, resource.data)
+        && d.rev == resource.data.rev + 1
+        && d.contenido is map
+        && ibrSello(d)
         && (
           // 1) guardar el borrador
-          (ibrEditor() && resource.data.estado == 'borrador' && request.resource.data.estado == 'borrador'
-            && request.resource.data.version == resource.data.version
-            && ibrEmisionIgual(request.resource.data, resource.data)
-            && request.resource.data.get('anulacion', null) == null)
+          (ibrEditor() && resource.data.estado == 'borrador' && d.estado == 'borrador'
+            && d.version == resource.data.version
+            && ibrEmisionIgual(d, resource.data)
+            && d.get('anulacion', null) == null)
           // 2) corregir un emitido: vuelve a borrador sin tocar contenido ni versión
-          || (ibrEditor() && resource.data.estado == 'emitido' && request.resource.data.estado == 'borrador'
-            && request.resource.data.version == resource.data.version
-            && request.resource.data.contenido == resource.data.contenido
-            && ibrEmisionIgual(request.resource.data, resource.data)
-            && request.resource.data.get('anulacion', null) == null)
+          || (ibrEditor() && resource.data.estado == 'emitido' && d.estado == 'borrador'
+            && d.version == resource.data.version
+            && d.contenido == resource.data.contenido
+            && ibrEmisionIgual(d, resource.data)
+            && d.get('anulacion', null) == null)
           // 3) emitir: versión + 1 con su copia congelada idéntica en la misma escritura
-          || (ibrEditor() && resource.data.estado == 'borrador' && request.resource.data.estado == 'emitido'
-            && request.resource.data.version == resource.data.version + 1
-            && ibrAutor(request.resource.data.emitidoPor) && request.resource.data.emitidoEn == request.time
-            && request.resource.data.get('anulacion', null) == null
-            && existsAfter(ibrRutaVersion(id, string(request.resource.data.version)))
-            && getAfter(ibrRutaVersion(id, string(request.resource.data.version))).data.contenido == request.resource.data.contenido)
+          || (ibrEditor() && resource.data.estado == 'borrador' && d.estado == 'emitido'
+            && d.version == resource.data.version + 1
+            && ibrAutor(d.emitidoPor) && d.emitidoEn == request.time
+            && d.get('anulacion', null) == null
+            && existsAfter(ibrRutaVersion(id, string(d.version)))
+            && getAfter(ibrRutaVersion(id, string(d.version))).data.contenido == d.contenido)
           // 4) anular: solo un administrador con perfil; el contenido no cambia
-          || (hasProfile() && isAdmin() && request.resource.data.estado == 'anulado'
-            && request.resource.data.version == resource.data.version
-            && request.resource.data.contenido == resource.data.contenido
-            && ibrEmisionIgual(request.resource.data, resource.data)
-            && request.resource.data.anulacion is map
-            && request.resource.data.anulacion.keys().hasOnly(['motivo', 'por', 'en'])
-            && request.resource.data.anulacion.keys().hasAll(['motivo', 'por', 'en'])
-            && request.resource.data.anulacion.motivo is string
-            && request.resource.data.anulacion.motivo.size() >= 10 && request.resource.data.anulacion.motivo.size() <= 500
-            && ibrAutor(request.resource.data.anulacion.por)
-            && request.resource.data.anulacion.en == request.time)
-        );
+          || (hasProfile() && isAdmin() && d.estado == 'anulado'
+            && d.version == resource.data.version
+            && d.contenido == resource.data.contenido
+            && ibrEmisionIgual(d, resource.data)
+            && d.anulacion is map
+            && clavesExactas(d.anulacion, ['motivo', 'por', 'en'])
+            && d.anulacion.motivo is string
+            && d.anulacion.motivo.size() >= 10 && d.anulacion.motivo.size() <= 500
+            && ibrAutor(d.anulacion.por)
+            && d.anulacion.en == request.time)
+        ); }
+      allow update: if informesBrigadaCambia(request.resource.data);
       allow delete: if false;
 
       match /versiones/{n} {
         allow get: if isTeamMember();
         allow list: if isTeamMember() && request.query.limit <= 50;
-        allow create: if ibrEditor()
+        function versionesCrea(d) { return ibrEditor()
           && n.matches('^[1-9][0-9]{0,3}$')
           && getAfter(ibrRutaInforme(id)).data.estado == 'emitido'
           && getAfter(ibrRutaInforme(id)).data.version == int(n)
           && get(ibrRutaInforme(id)).data.version == int(n) - 1
-          && request.resource.data.keys().hasOnly(['version', 'contenido', 'huella', 'motivo', 'firmas', 'marca', 'emitidoPor', 'en'])
-          && request.resource.data.keys().hasAll(['version', 'contenido', 'huella', 'motivo', 'firmas', 'marca', 'emitidoPor', 'en'])
-          && request.resource.data.version == int(n)
-          && request.resource.data.contenido == getAfter(ibrRutaInforme(id)).data.contenido
-          && ibrHuella(request.resource.data.huella)
-          && request.resource.data.motivo is string && request.resource.data.motivo.size() <= 500
-          && (int(n) == 1 || request.resource.data.motivo.size() >= 10)
-          && ibrFirmasVersion(request.resource.data.firmas, request.resource.data.contenido)
-          && request.resource.data.marca is map
-          && ibrAutor(request.resource.data.emitidoPor) && request.resource.data.en == request.time;
+          && clavesExactas(d, ['version', 'contenido', 'huella', 'motivo', 'firmas', 'marca', 'emitidoPor', 'en'])
+          && d.version == int(n)
+          && d.contenido == getAfter(ibrRutaInforme(id)).data.contenido
+          && ibrHuella(d.huella)
+          && d.motivo is string && d.motivo.size() <= 500
+          && (int(n) == 1 || d.motivo.size() >= 10)
+          && ibrFirmasVersion(d.firmas, d.contenido)
+          && d.marca is map
+          && ibrAutor(d.emitidoPor) && d.en == request.time; }
+        allow create: if versionesCrea(request.resource.data);
         allow update, delete: if false;
       }
 
@@ -2486,18 +2533,18 @@ service cloud.firestore {
       match /archivos/{a} {
         allow get: if isTeamMember();
         allow list: if false;
-        allow create: if ibrEditor() && a.matches('^a[A-Za-z0-9]{20}$')
-          && request.resource.data.keys().hasOnly(['bytes', 'mime', 'ancho', 'alto', 'tamano', 'huella', 'subidoPor', 'en'])
-          && request.resource.data.keys().hasAll(['bytes', 'mime', 'ancho', 'alto', 'tamano', 'huella', 'subidoPor', 'en'])
-          && request.resource.data.bytes is bytes
-          && request.resource.data.bytes.size() >= 1 && request.resource.data.bytes.size() <= 700 * 1024
-          && request.resource.data.tamano == request.resource.data.bytes.size()
-          && request.resource.data.mime in ['image/jpeg', 'image/png']
-          && request.resource.data.ancho is int && request.resource.data.ancho >= 1 && request.resource.data.ancho <= 4000
-          && request.resource.data.alto is int && request.resource.data.alto >= 1 && request.resource.data.alto <= 4000
-          && ibrHuella(request.resource.data.huella)
-          && ibrAutor(request.resource.data.subidoPor) && request.resource.data.en == request.time
-          && get(ibrRutaInforme(id)).data.estado == 'borrador';
+        function archivosCrea(d) { return ibrEditor() && a.matches('^a[A-Za-z0-9]{20}$')
+          && clavesExactas(d, ['bytes', 'mime', 'ancho', 'alto', 'tamano', 'huella', 'subidoPor', 'en'])
+          && d.bytes is bytes
+          && d.bytes.size() >= 1 && d.bytes.size() <= 700 * 1024
+          && d.tamano == d.bytes.size()
+          && d.mime in ['image/jpeg', 'image/png']
+          && d.ancho is int && d.ancho >= 1 && d.ancho <= 4000
+          && d.alto is int && d.alto >= 1 && d.alto <= 4000
+          && ibrHuella(d.huella)
+          && ibrAutor(d.subidoPor) && d.en == request.time
+          && get(ibrRutaInforme(id)).data.estado == 'borrador'; }
+        allow create: if archivosCrea(request.resource.data);
         allow update: if false;
         // Solo de un borrador que nunca se emitió (un anulado queda congelado con sus fotos).
         allow delete: if ibrEditor() && get(ibrRutaInforme(id)).data.version == 0
@@ -2512,38 +2559,37 @@ service cloud.firestore {
     match /informes_brigada_fichas/{f} {
       allow get: if isTeamMember();
       allow list: if isTeamMember() && request.query.limit <= 100;
-      allow create: if ibrEditor() && f.matches('^[a-z0-9_-]{3,80}$')
-        && request.resource.data.keys().hasOnly(['titulo', 'marca', 'modelo', 'almacen', 'ruta', 'mime', 'ancho', 'alto',
+      function informesBrigadaFichasCrea(d) { return ibrEditor() && f.matches('^[a-z0-9_-]{3,80}$')
+        && clavesExactas(d, ['titulo', 'marca', 'modelo', 'almacen', 'ruta', 'mime', 'ancho', 'alto',
                                                  'tamano', 'huella', 'subidoPor', 'en'])
-        && request.resource.data.keys().hasAll(['titulo', 'marca', 'modelo', 'almacen', 'ruta', 'mime', 'ancho', 'alto',
-                                                'tamano', 'huella', 'subidoPor', 'en'])
-        && request.resource.data.titulo is string && request.resource.data.titulo.size() >= 3 && request.resource.data.titulo.size() <= 120
-        && request.resource.data.mime in ['image/jpeg', 'image/png']
-        && request.resource.data.tamano is int && request.resource.data.tamano >= 1
-        && ibrHuella(request.resource.data.huella)
-        && ((request.resource.data.almacen == 'storage'
-              && request.resource.data.ruta == 'informes_brigada_marca/fichas/' + f
-              && request.resource.data.tamano <= 2 * 1024 * 1024)
-          || (request.resource.data.almacen == 'firestore'
-              && request.resource.data.ruta == 'informes_brigada_fichas/' + f + '/partes/0'
+        && d.titulo is string && d.titulo.size() >= 3 && d.titulo.size() <= 120
+        && d.mime in ['image/jpeg', 'image/png']
+        && d.tamano is int && d.tamano >= 1
+        && ibrHuella(d.huella)
+        && ((d.almacen == 'storage'
+              && d.ruta == 'informes_brigada_marca/fichas/' + f
+              && d.tamano <= 2 * 1024 * 1024)
+          || (d.almacen == 'firestore'
+              && d.ruta == 'informes_brigada_fichas/' + f + '/partes/0'
               && exists(ibrRutaParteFicha(f))
-              && get(ibrRutaParteFicha(f)).data.huella == request.resource.data.huella
-              && get(ibrRutaParteFicha(f)).data.bytes.size() == request.resource.data.tamano))
-        && ibrAutor(request.resource.data.subidoPor) && request.resource.data.en == request.time;
+              && get(ibrRutaParteFicha(f)).data.huella == d.huella
+              && get(ibrRutaParteFicha(f)).data.bytes.size() == d.tamano))
+        && ibrAutor(d.subidoPor) && d.en == request.time; }
+      allow create: if informesBrigadaFichasCrea(request.resource.data);
       allow update: if false;
       allow delete: if false;   // nadie borra una ficha: las versiones emitidas la siguen usando
 
       match /partes/{p} {
         allow get: if isTeamMember();
         allow list: if false;
-        allow create: if ibrEditor() && p == '0' && f.matches('^[a-z0-9_-]{3,80}$')
-          && request.resource.data.keys().hasOnly(['bytes', 'mime', 'huella', 'subidoPor', 'en'])
-          && request.resource.data.keys().hasAll(['bytes', 'mime', 'huella', 'subidoPor', 'en'])
-          && request.resource.data.bytes is bytes
-          && request.resource.data.bytes.size() >= 1 && request.resource.data.bytes.size() <= 900 * 1024
-          && request.resource.data.mime in ['image/jpeg', 'image/png']
-          && ibrHuella(request.resource.data.huella)
-          && ibrAutor(request.resource.data.subidoPor) && request.resource.data.en == request.time;
+        function partesCrea(d) { return ibrEditor() && p == '0' && f.matches('^[a-z0-9_-]{3,80}$')
+          && clavesExactas(d, ['bytes', 'mime', 'huella', 'subidoPor', 'en'])
+          && d.bytes is bytes
+          && d.bytes.size() >= 1 && d.bytes.size() <= 900 * 1024
+          && d.mime in ['image/jpeg', 'image/png']
+          && ibrHuella(d.huella)
+          && ibrAutor(d.subidoPor) && d.en == request.time; }
+        allow create: if partesCrea(request.resource.data);
         allow update: if false;
         allow delete: if false;   // las versiones emitidas siguen usando la ficha
       }
@@ -2586,7 +2632,7 @@ service cloud.firestore {
         && e.get('serie', '') is string && e.get('serie', '').size() <= 80;
     }
     function ibgMeta(d, gid) {
-      return d.keys().hasOnly(ibgClaves()) && d.keys().hasAll(ibgClaves())
+      return clavesExactas(d, ibgClaves())
         && d.esquema == 'ibg@1'
         && d.tipo in ['pdf', 'docx', 'doc']
         && ibgNombre(d.nombre)
@@ -2631,20 +2677,21 @@ service cloud.firestore {
     match /informes_brigada_guardados/{gid} {
       allow get: if isTeamMember();
       allow list: if isTeamMember() && request.query.limit <= 200;
-      allow create: if ibrEditor() && ibgMeta(request.resource.data, gid)
-        && (ibgSubido(request.resource.data, gid)
-          || (ibgFormaGenerado(request.resource.data, gid) && ibgDeVersion(request.resource.data)));
-      allow update: if hasProfile() && isAdmin()
+      function informesBrigadaGuardadosCrea(d) { return ibrEditor() && ibgMeta(d, gid)
+        && (ibgSubido(d, gid)
+          || (ibgFormaGenerado(d, gid) && ibgDeVersion(d))); }
+      allow create: if informesBrigadaGuardadosCrea(request.resource.data);
+      function informesBrigadaGuardadosCambia(d) { return hasProfile() && isAdmin()
         && resource.data.estado == 'vigente'
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['estado', 'retiro'])
-        && request.resource.data.estado == 'retirado'
-        && request.resource.data.retiro is map
-        && request.resource.data.retiro.keys().hasOnly(['motivo', 'por', 'en'])
-        && request.resource.data.retiro.keys().hasAll(['motivo', 'por', 'en'])
-        && request.resource.data.retiro.motivo is string
-        && request.resource.data.retiro.motivo.size() >= 10 && request.resource.data.retiro.motivo.size() <= 500
-        && ibrAutor(request.resource.data.retiro.por)
-        && request.resource.data.retiro.en == request.time;
+        && d.diff(resource.data).affectedKeys().hasOnly(['estado', 'retiro'])
+        && d.estado == 'retirado'
+        && d.retiro is map
+        && clavesExactas(d.retiro, ['motivo', 'por', 'en'])
+        && d.retiro.motivo is string
+        && d.retiro.motivo.size() >= 10 && d.retiro.motivo.size() <= 500
+        && ibrAutor(d.retiro.por)
+        && d.retiro.en == request.time; }
+      allow update: if informesBrigadaGuardadosCambia(request.resource.data);
       allow delete: if false;
     }
 
@@ -2653,29 +2700,29 @@ service cloud.firestore {
       allow get: if (resource.data.clase == 'firma' && ibrEditor())
                  || (resource.data.clase == 'logo' && isTeamMember());
       allow list: if false;
-      allow create: if hasProfile() && isAdmin()
+      function informesBrigadaBinCrea(d) { return hasProfile() && isAdmin()
         && b.matches('^(logo|firma)_[a-z0-9-]{2,40}_[0-9a-f]{16}$')
-        && request.resource.data.keys().hasOnly(['clase', 'clave', 'bytes', 'mime', 'ancho', 'alto', 'tamano', 'huella',
+        && d.keys().hasOnly(['clase', 'clave', 'bytes', 'mime', 'ancho', 'alto', 'tamano', 'huella',
                                                  'autorizacion', 'subidoPor', 'en'])
-        && request.resource.data.keys().hasAll(['clase', 'clave', 'bytes', 'mime', 'ancho', 'alto', 'tamano', 'huella',
+        && d.keys().hasAll(['clase', 'clave', 'bytes', 'mime', 'ancho', 'alto', 'tamano', 'huella',
                                                 'subidoPor', 'en'])
-        && request.resource.data.clase in ['logo', 'firma']
-        && b == request.resource.data.clase + '_' + request.resource.data.clave + '_' + request.resource.data.huella[0:16]
-        && request.resource.data.bytes is bytes
-        && request.resource.data.bytes.size() >= 1 && request.resource.data.bytes.size() <= 900 * 1024
-        && request.resource.data.tamano == request.resource.data.bytes.size()
-        && ibrHuella(request.resource.data.huella)
-        && ((request.resource.data.clase == 'logo' && request.resource.data.mime in ['image/png', 'image/jpeg']
-              && request.resource.data.clave in ['applus-encabezado', 'together-encabezado', 'applus-portada', 'together-portada', 'afinia-portada']
-              && !('autorizacion' in request.resource.data))
-          || (request.resource.data.clase == 'firma' && request.resource.data.mime == 'image/png'
-              && request.resource.data.autorizacion is map
-              && request.resource.data.autorizacion.keys().hasOnly(['fecha', 'medio'])
-              && request.resource.data.autorizacion.keys().hasAll(['fecha', 'medio'])
-              && request.resource.data.autorizacion.fecha is string
-              && request.resource.data.autorizacion.fecha.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
-              && request.resource.data.autorizacion.medio is string && request.resource.data.autorizacion.medio.size() >= 3))
-        && ibrAutor(request.resource.data.subidoPor) && request.resource.data.en == request.time;
+        && d.clase in ['logo', 'firma']
+        && b == d.clase + '_' + d.clave + '_' + d.huella[0:16]
+        && d.bytes is bytes
+        && d.bytes.size() >= 1 && d.bytes.size() <= 900 * 1024
+        && d.tamano == d.bytes.size()
+        && ibrHuella(d.huella)
+        && ((d.clase == 'logo' && d.mime in ['image/png', 'image/jpeg']
+              && d.clave in ['applus-encabezado', 'together-encabezado', 'applus-portada', 'together-portada', 'afinia-portada']
+              && !('autorizacion' in d))
+          || (d.clase == 'firma' && d.mime == 'image/png'
+              && d.autorizacion is map
+              && clavesExactas(d.autorizacion, ['fecha', 'medio'])
+              && d.autorizacion.fecha is string
+              && d.autorizacion.fecha.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+              && d.autorizacion.medio is string && d.autorizacion.medio.size() >= 3))
+        && ibrAutor(d.subidoPor) && d.en == request.time; }
+      allow create: if informesBrigadaBinCrea(request.resource.data);
       allow update: if false;
       // Un logo no se borra (las versiones emitidas lo usan); una firma sí: el titular puede revocar su autorización.
       allow delete: if hasProfile() && isAdmin() && resource.data.clase == 'firma';

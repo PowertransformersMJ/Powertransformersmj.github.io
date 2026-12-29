@@ -231,9 +231,9 @@ describe('aislamiento y repo PÚBLICO', () => {
     assert.deepEqual(allowsDe(BLOQUE_ST).map((a) => a.ops), ['get', 'create', 'list, update, delete']);
   });
 
-  test('no escribe `request.resource.data.rol in [` (tests/acceso_por_rol.test.js exige 2 en todo el archivo)', () => {
-    assert.ok(!BLOQUE.includes('request.resource.data.rol in ['));
-    assert.equal(REGLAS.split('request.resource.data.rol in [').length - 1, 2);
+  test('no escribe `d.rol in [` (tests/acceso_por_rol.test.js exige 2, las de /usuarios)', () => {
+    assert.ok(!/\b(d|data)\.rol in \[/.test(BLOQUE));
+    assert.equal([...REGLAS.matchAll(/\.rol in \[\s*'admin'/g)].length, 2);
   });
 
   test('sin apellidos del equipo, correos ni números de 8 cifras o más; texto en NFC; ninguna cadena con «//»', () => {
