@@ -1,15 +1,16 @@
 // Bitácora de transformadores AT · pantalla. La página pages/bitacora.html la carga con import() (L-102).
 // Tres pestañas: las dos primeras (orden del Ingeniero, 2026-12-21): «Mantenimiento especializado» (libro BITACORA TRAFOS AT, solo su
 // hoja Ejecucion_TX → `bitacora_cargas`) y «Mantenimiento predictivo» (libro BITACORA DE PREDICTIVO: pruebas eléctricas
-// y termografía → `bitacora_predictivo_cargas`). De cada colección se lee la ÚLTIMA carga; nada se borra ni se pisa.
+// y termografía → `bitacora_predictivo_cargas`). Arriba, el AÑO (2026-12-28): de cada colección se muestra la última carga de
+// ese año, que sale de las fechas de sus registros (domain/bitacora_anios.js); nada se borra ni se pisa.
 // Solo un administrador con perfil activo ve los paneles «Cargar Excel». Los datos viven en Firestore, nunca en este
 // repositorio público. Las pestañas son radios + CSS: se ven y cambian aunque falle el JavaScript de la página.
-import { collection, query, orderBy, limit, getDocs, addDoc, serverTimestamp }
+import { collection, query, orderBy, limit, startAfter, getDocs, addDoc, serverTimestamp }
   from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 import { getDbSafe } from '../../firebase-init.js';
 import {
   COL_CARGAS, MESES, leerLibro, avisosDe, resumir, registrosDelMes, pesos, millones, equiposEspecializado, resumenOrdenes,
-  NOMBRE_ORDEN,
+  NOMBRE_ORDEN, pendienteDe,
 } from '../../domain/bitacora.js';
 import {
   COL_CARGAS_PRED, leerLibroPredictivo, resumirPredictivo, avisosPredictivo,
@@ -23,6 +24,7 @@ import {
   COL_CARGAS_IZAJE, MAX_CARGAS_IZAJE, leerLibroIzaje, unirCargasIzaje, resumirIzaje, avisosIzaje,
 } from '../../domain/bitacora_izaje.js';
 import { pintarIzaje } from './izaje.js';
+import { anioDe, cuentaPorAnio, ultimaPorAnio, unirPorAnio, aniosDe, anioInicial } from '../../domain/bitacora_anios.js';
 
 const SHEETJS_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
 let _sheetjs = null;
@@ -77,20 +79,27 @@ const SECCIONES = [
   },
 ];
 
+/** Botones de año. El que está puesto manda en las tres pestañas. */
+export function pintarAnios(anios, actual) {
+  return anios.map((a) => `<input type="radio" name="bit-anio" id="bit-a-${a}" class="bit-radio" value="${a}"${a === actual ? ' checked' : ''}>
+    <label for="bit-a-${a}" class="bit-pestana bit-anio">${a}</label>`).join('');
+}
+
 export function marco() {
   const pestanas = SECCIONES.map((s, i) => `<input type="radio" name="bit-pestana" id="bit-p-${s.id}" class="bit-radio"${i === 0 ? ' checked' : ''}>
     <label for="bit-p-${s.id}" class="bit-pestana">${s.titulo}</label>`).join('');
   const paneles = SECCIONES.map((s) => `<div class="bit-panel" data-panel="${s.id}">
     <section class="bit-carga" data-bit="${s.id}-carga" hidden>
       <h2>Cargar el Excel · ${s.titulo}</h2>
-      <p class="bit-ayuda">${s.ayuda} Primero se muestra lo que se leyó; se guarda solo al confirmar. La carga anterior no se borra${s.unir ? '' : ': queda guardada y la nueva pasa a ser la que se ve'}.</p>
+      <p class="bit-ayuda">${s.ayuda} Primero se muestra lo que se leyó; se guarda solo al confirmar. El año sale de las fechas del archivo: cargar un año no cambia los demás. La carga anterior no se borra${s.unir ? '' : ': queda guardada y la nueva pasa a ser la que se ve en su año'}.</p>
       <input type="file" accept=".xlsx,.xlsm,.xls,.xlsb" data-bit="${s.id}-archivo" aria-label="Archivo Excel · ${s.titulo}">
       <div data-bit="${s.id}-previa" class="bit-previa" role="status" aria-live="polite"></div>
     </section>
     <p class="bit-origen" data-bit="${s.id}-origen"></p>
     <div data-bit="${s.id}-cuerpo"><p class="bit-nota">Cargando…</p></div>
   </div>`).join('');
-  return `<div class="bit-pestanas" role="group" aria-label="Sección de la bitácora">${pestanas}</div>${paneles}`;
+  return `<div class="bit-pestanas bit-anios" role="group" aria-label="Año de la bitácora" data-bit="anios" hidden></div>
+  <div class="bit-pestanas" role="group" aria-label="Sección de la bitácora">${pestanas}</div>${paneles}`;
 }
 
 /** Tablero ESPECIALIZADO a partir del libro (lo que devolvió `leerLibro` o lo guardado en Firestore). */
@@ -127,7 +136,7 @@ export function pintarTablero(libro) {
       <p class="bit-nota">${s.condicionCritica} registros sobre equipos en condición 4 o 5.</p></section>
   </div>
 
-  <section class="bit-card"><h2>Dinero ejecutado por mes <small>millones de pesos · solo registros con VALOR (contratistas)</small></h2>${barrasValorMes(s.valorPorMes)}
+  <section class="bit-card"><h2>Dinero ejecutado por mes <small>millones de pesos · solo registros con VALOR</small></h2>${barrasValorMes(s.valorPorMes)}
     ${s.valorPorMes.some((v, i) => !v && Object.values(s.porMesGrupo[i]).some(Boolean))
       ? `<p class="bit-nota">Meses con trabajos pero sin VALOR en el Excel: ${s.valorPorMes.map((v, i) => (!v && Object.values(s.porMesGrupo[i]).some(Boolean) ? capital(MESES[i]) : null)).filter(Boolean).join(', ')}.</p>` : ''}</section>
 
@@ -220,6 +229,7 @@ function registro(r) {
       ${r.valor != null ? `<span class="bit-chip bit-plata">${pesos(r.valor)}</span>` : ''}
       ${doc('Informe', r.informe)}${doc('Ficha', r.ficha)}
       ${r.reemplazo ? `<span class="bit-chip bit-aviso">Reemplazo: ${esc(r.reemplazo)}</span>` : ''}
+      ${pendienteDe(r) ? `<span class="bit-chip bit-aviso">Pendiente: ${esc(pendienteDe(r))}</span>` : ''}
     </div></div></div>`;
 }
 
@@ -251,35 +261,60 @@ export async function montarBitacora(raiz) {
   const esAdmin = sesion.role === 'admin' && sesion.profile?.activo === true;
   SECCIONES.forEach((s) => { q(`${s.id}-carga`).hidden = !esAdmin; });
 
-  const ultimo = { esp: null, pred: null, izaje: null };
-  const leerUltima = async (s) => {
-    const snap = await getDocs(query(collection(db, s.col), orderBy('cargadoEn', 'desc'), limit(s.cuantas || 1)));
-    if (snap.empty) return null;
-    return s.unir ? s.unir(snap.docs.map((d) => d.data())) : snap.docs[0].data();
+  const datos = { esp: {}, pred: {}, izaje: {} };   // { sección: { año: libro } }
+  let anio = null;
+  // Libros de un año entero: se recorren las cargas, de la más nueva hacia atrás, hasta tener la última de cada año con botón.
+  // De a 5 porque es el tope que permiten las reglas por consulta; con una sola página, varias cargas de 2026 taparían 2025.
+  const TANDA = 5;
+  const leerCargas = async (s) => {
+    const base = [orderBy('cargadoEn', 'desc')];
+    if (s.unir) {
+      const snap = await getDocs(query(collection(db, s.col), ...base, limit(s.cuantas)));
+      return unirPorAnio(snap.docs.map((d) => d.data()), s.unir);
+    }
+    let porAnio = {}; let ultimoDoc = null;
+    for (;;) {
+      const snap = await getDocs(query(collection(db, s.col), ...base, ...(ultimoDoc ? [startAfter(ultimoDoc)] : []), limit(TANDA)));
+      porAnio = ultimaPorAnio(snap.docs.map((d) => d.data()), porAnio);
+      if (snap.docs.length < TANDA || aniosDe([porAnio]).every((a) => porAnio[a])) return porAnio;
+      ultimoDoc = snap.docs[snap.docs.length - 1];
+    }
   };
+  /** Especializado de todos los años: un hallazgo de diciembre puede haberse atendido en enero del siguiente. */
+  const espTodos = () => ({ registros: Object.values(datos.esp).flatMap((l) => l.registros || []) });
   const pintar = (s) => {
-    const d = ultimo[s.id];
+    const d = datos[s.id][anio];
     if (!d) {
       q(`${s.id}-origen`).textContent = '';
-      q(`${s.id}-cuerpo`).innerHTML = `<section class="bit-card bit-vacio"><h2>Aún no se ha cargado la bitácora de ${s.titulo.toLowerCase()}</h2>
+      q(`${s.id}-cuerpo`).innerHTML = `<section class="bit-card bit-vacio"><h2>Aún no se ha cargado la bitácora de ${s.titulo.toLowerCase()} de ${anio}</h2>
         <p>${esAdmin ? 'Cargue el Excel con el recuadro de arriba.' : 'Un administrador debe cargar el Excel.'}</p></section>`;
       return;
     }
     q(`${s.id}-origen`).innerHTML = (d.usadas || [d]).map((c) => `Fuente: <b>${esc(c.archivo)}</b> · cargado el ${esc(fechaCorta(c.cargadoEn))} por ${esc(c.cargadoPor?.nombre || '—')}`).join('<br>');
-    q(`${s.id}-cuerpo`).innerHTML = s.id === 'esp' ? pintarTablero(d) : s.id === 'pred' ? pintarPredictivo(d, ultimo.esp) : pintarIzaje(d);
+    q(`${s.id}-cuerpo`).innerHTML = s.id === 'esp' ? pintarTablero(d) : s.id === 'pred' ? pintarPredictivo(d, espTodos()) : pintarIzaje(d);
     activarBuscadores(q(`${s.id}-cuerpo`));
   };
-  const recargar = async () => {
+  const pintarTodo = () => {
+    q('anios').innerHTML = pintarAnios(aniosDe(Object.values(datos)), anio);
+    q('anios').hidden = false;
+    SECCIONES.forEach((s) => { if (!s.error) pintar(s); });
+  };
+  q('anios').addEventListener('change', (e) => {
+    anio = Number(e.target.value);
+    SECCIONES.forEach((s) => { if (!s.error) pintar(s); });
+  });
+  const recargar = async (verAnio) => {
     await Promise.all(SECCIONES.map(async (s) => {
-      try { ultimo[s.id] = await leerUltima(s); } catch (err) {
+      try { datos[s.id] = await leerCargas(s); } catch (err) {
         console.error(`[bitacora] lectura ${s.id}:`, err);
-        ultimo[s.id] = null;
+        datos[s.id] = {};
         q(`${s.id}-cuerpo`).innerHTML = `<p class="bit-nota">No se pudo leer: ${esc(err.code || err.message)}</p>`;
         s.error = true; return;
       }
       s.error = false;
     }));
-    SECCIONES.forEach((s) => { if (!s.error) pintar(s); });
+    anio = verAnio || anio || anioInicial(Object.values(datos));
+    pintarTodo();
   };
   await recargar();
 
@@ -301,7 +336,15 @@ export async function montarBitacora(raiz) {
         previa.innerHTML = `<p class="bit-error">${esc(f.name)}: no se encontraron registros para ${s.titulo.toLowerCase()}. No se guarda nada.</p>`;
         return;
       }
-      previa.innerHTML = `<p>${esc(f.name)}: ${r.texto}.</p><button type="button" class="btn btn-primary" data-bit="${s.id}-confirmar">Guardar esta carga</button>`;
+      const suAnio = anioDe(libro);
+      if (!suAnio) {
+        previa.innerHTML = `<p class="bit-error">${esc(f.name)}: ningún registro trae una fecha válida, así que no se sabe de qué año es. No se guarda nada.</p>`;
+        return;
+      }
+      const otros = Object.entries(cuentaPorAnio(libro)).filter(([a]) => Number(a) !== suAnio);
+      const avisoAnio = `<p><b>Año ${suAnio}</b>, según las fechas del archivo${datos[s.id][suAnio] && !s.unir ? `: pasa a ser lo que se ve en ${suAnio}` : ''}. Los demás años no cambian.</p>${otros.length
+        ? `<p class="${s.unir ? '' : 'bit-error'}">${s.unir ? 'También trae' : 'Revise antes de guardar: hay'} ${otros.map(([a, n]) => `${n} registros con fecha de ${esc(a)}`).join(' y ')}${s.unir ? ', que se verán en su año' : `; se verían dentro de ${suAnio}`}.</p>` : ''}`;
+      previa.innerHTML = `<p>${esc(f.name)}: ${r.texto}.</p>${avisoAnio}<button type="button" class="btn btn-primary" data-bit="${s.id}-confirmar">Guardar esta carga</button>`;
       q(`${s.id}-confirmar`).addEventListener('click', async () => {
         q(`${s.id}-confirmar`).disabled = true;
         try {
@@ -311,9 +354,9 @@ export async function montarBitacora(raiz) {
             cargadoPor: { uid: sesion.user.uid, nombre: sesion.profile?.nombre || '' },
             cargadoEn: serverTimestamp(),
           });
-          previa.innerHTML = `<p class="bit-ok-t">✔ Guardada: ${r.n} registros.</p>`;
+          previa.innerHTML = `<p class="bit-ok-t">✔ Guardada en ${suAnio}: ${r.n} registros.</p>`;
           q(`${s.id}-archivo`).value = '';
-          await recargar();
+          await recargar(suAnio);
         } catch (err) {
           console.error(`[bitacora] guardar ${s.id}:`, err);
           previa.innerHTML = `<p class="bit-error">No se guardó: ${esc(err.code || err.message)}</p>`;

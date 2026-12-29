@@ -90,6 +90,10 @@
 .bit-pestana:hover { background: #eef4ff; }
 .bit-radio:checked + .bit-pestana { background: var(--brand, #007aff); color: #fff; }
 .bit-radio:focus-visible + .bit-pestana { outline: 2px solid var(--brand, #007aff); outline-offset: 2px; }
+.bit-anios { margin-bottom: 10px; }
+.bit-anios[hidden] { display: none; }
+.bit-anio { font-size: 1.05rem; font-weight: 700; padding: 8px 26px; font-variant-numeric: tabular-nums; }
+.bit-radio:checked + .bit-anio { background: #14386b; }
 .bit-panel { display: none; }
 .bit-raiz:has(#bit-p-esp:checked) .bit-panel[data-panel="esp"],
 .bit-raiz:has(#bit-p-pred:checked) .bit-panel[data-panel="pred"],
