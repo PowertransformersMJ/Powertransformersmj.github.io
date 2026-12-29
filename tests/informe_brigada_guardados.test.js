@@ -773,7 +773,7 @@ describe('14 · amarres con firestore.rules y storage.rules (el texto exacto)', 
     assert.ok(linea(BF, `&& d.version is int && d.version >= 1 && d.version <= ${TOPES_GUARDADOS.versionMax}`));
     assert.ok(linea(BF, `&& d.reemplazo is int && d.reemplazo >= 0 && d.reemplazo <= ${TOPES_GUARDADOS.reemplazos}`));
     assert.ok(linea(BF, `allow list: if isTeamMember() && request.query.limit <= ${TOPES_GUARDADOS.lista};`));
-    assert.ok(linea(BF, `&& request.resource.data.retiro.motivo.size() >= ${TOPES_GUARDADOS.motivoMin} && request.resource.data.retiro.motivo.size() <= ${TOPES_GUARDADOS.motivoMax}`));
+    assert.ok(linea(BF, `&& d.retiro.motivo.size() >= ${TOPES_GUARDADOS.motivoMin} && d.retiro.motivo.size() <= ${TOPES_GUARDADOS.motivoMax}`));
     assert.ok(linea(BS, `&& request.resource.contentType == '${TIPO_SUBIDA}'`));
     assert.ok(TOPES_GUARDADOS.deEquipo <= TOPES_GUARDADOS.lista && TOPES_GUARDADOS.deInforme <= TOPES_GUARDADOS.lista && TOPES_GUARDADOS.porHuella <= TOPES_GUARDADOS.lista);
     assert.ok(TOPES_GUARDADOS.informesPagina <= 200, 'la regla de informes_brigada deja limit <= 200');

@@ -119,10 +119,10 @@ describe('amarre con firestore.rules (`ibrActividad`): la misma regla', () => {
       assert.equal(reglaAcepta('ab' + c + 'c'), false, 'U+' + c.codePointAt(0).toString(16));
       assert.equal(normalizarActividad('ab' + c + 'c'), 'abc');
     }
-    const crear = /match \/informes_brigada\/\{id\} \{[\s\S]*?allow create: if ([\s\S]*?);/.exec(REGLAS);
-    assert.ok(crear && crear[1].includes('&& ibrActividad(request.resource.data.actividad)'));
+    const crear = /match \/informes_brigada\/\{id\} \{[\s\S]*?function informesBrigadaCrea\(d\) \{ return ([\s\S]*?); \}\s*allow create: if informesBrigadaCrea\(request\.resource\.data\);/.exec(REGLAS);
+    assert.ok(crear && crear[1].includes('&& ibrActividad(d.actividad)'));
     assert.ok(!/actividad == '/.test(crear[1]), 'ya no exige el texto fijo de refrigeración');
-    assert.ok(crear[1].includes("request.resource.data.modelo == 'F60-REFRIG@1'"), 'el modelo sigue siendo el único que existe');
+    assert.ok(crear[1].includes("d.modelo == 'F60-REFRIG@1'"), 'el modelo sigue siendo el único que existe');
   });
   test('la actividad sigue sin cambiar después de crear (ibrFijos intacto)', () => {
     assert.match(REGLAS, /function ibrFijos\(d, r\) \{\n\s+return d\.esquema == r\.esquema && d\.modelo == r\.modelo && d\.actividad == r\.actividad/);

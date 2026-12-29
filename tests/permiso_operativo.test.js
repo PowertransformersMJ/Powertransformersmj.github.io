@@ -42,7 +42,7 @@ describe('las piezas usan el MISMO permiso', () => {
     const r = leer('firestore.rules');
     assert.match(r, new RegExp("hasAny\\(\\['" + PERMISO_ADJUNTAR_OPERATIVO.replace('.', '\\.') + "'\\]\\)"));
     assert.match(r, /allow delete: if isAdmin\(\) && hasProfile\(\)\s*&& existsAfter\(rutaRegistroAdjunto\(id \+ '_' \+ resource\.data\.lote \+ '_retiro'\)\)/);
-    assert.match(r, /\(isAdmin\(\) \|\| request\.resource\.data\.get\('accion', ''\) in \['alta', 'reemplazo'\]\)/);
+    assert.match(r, /\(isAdmin\(\) \|\| d\.get\('accion', ''\) in \['alta', 'reemplazo'\]\)/);
   });
   test('los datos: adjunta quien tiene el permiso; quita solo el admin', () => {
     const d = leer('assets', 'js', 'data', 'fichas_adjuntos.js');

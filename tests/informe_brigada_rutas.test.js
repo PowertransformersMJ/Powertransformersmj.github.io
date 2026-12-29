@@ -442,7 +442,7 @@ describe('amarres: las constantes son las de las reglas y las de la plataforma',
     assert.ok(REGLAS_FS.includes(`'${MODELO_REFRIGERACION}'`));
     // La actividad (2026-10-26): ya no el texto fijo de refrigeración sino la regla de informe_brigada_actividad.js
     // (el patrón y los topes se amarran en tests/informe_brigada_actividad.test.js).
-    assert.ok(REGLAS_FS.includes('&& ibrActividad(request.resource.data.actividad)'));
+    assert.ok(REGLAS_FS.includes('&& ibrActividad(d.actividad)'));
     assert.ok(!REGLAS_FS.includes(`actividad == '${ACTIVIDAD_REFRIGERACION}'`));
     assert.ok(REGLAS_FS.includes('700 * 1024'));
     assert.ok(REGLAS_FS.includes('900 * 1024'));

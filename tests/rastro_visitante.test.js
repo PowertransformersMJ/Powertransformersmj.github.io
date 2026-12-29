@@ -107,7 +107,7 @@ describe('amarres', () => {
   test('los tipos del dominio son los de las reglas', () => {
     const todo = leer('firestore.rules');
     const reglas = todo.slice(todo.indexOf('Rastro de actividad del visitante'), todo.indexOf('// ── Resto: cerrado por defecto'));
-    const m = reglas.match(/request\.resource\.data\.tipo in \[([^\]]*)\]/);
+    const m = reglas.match(/\bd\.tipo in \[([^\]]*)\]/);
     assert.ok(m);
     assert.deepEqual([...m[1].matchAll(/'([a-z]+)'/g)].map((x) => x[1]), [...TIPOS_EVENTO]);
     const claves = reglas.match(/d\.keys\(\)\.hasOnly\(\[('mat'[^\]]*)\]\)/);
