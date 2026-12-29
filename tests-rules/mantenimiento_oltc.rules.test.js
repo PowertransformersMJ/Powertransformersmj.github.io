@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { test, before, after, describe } from 'node:test';
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
 import {
-  doc, setDoc, getDoc, getDocs, deleteDoc, updateDoc, collection, query, orderBy, limit, serverTimestamp, Timestamp,
+  doc, setDoc, getDoc, getDocs, deleteDoc, updateDoc, collection, query, orderBy, limit, serverTimestamp, Timestamp, writeBatch,
 } from 'firebase/firestore';
 
 const REGLAS = readFileSync('firestore.rules', 'utf8');
@@ -133,4 +133,40 @@ describe('OLTC · mantenimientos registrados', () => {
     await assertSucceeds(updateDoc(d('oltc_admin'), anula('oltc_admin'))); await assertFails(updateDoc(d('oltc_admin'), anula('oltc_admin', { motivo: 'otra vez' })));
   });
   test('nadie borra', async () => { for (const u of ['oltc_admin', 'oltc_tecnico']) await assertFails(deleteDoc(doc(db(u), COLM, 'oltc_m1'))); });
+});
+
+const COLL = 'oltc_lecturas';
+const lect = (uid, extra = {}) => ({
+  version: 1, equipo: { serie: '900001', matricula: 'T9-FICTICIA', subestacion: 'FICTICIA' }, fecha: '2026-01-02', operaciones: 1000, contadorNuevo: false,
+  creadoPor: { uid, nombre: uid }, creadoEn: serverTimestamp(), ...extra,
+});
+describe('OLTC · lecturas del contador', () => {
+  before(() => testEnv.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), COLL, 'oltc_l1'), { ...lect('oltc_admin'), creadoEn: Timestamp.now() })));
+  const lista = (d, n) => getDocs(query(collection(d, COLL), orderBy('fecha', 'desc'), limit(n)));
+  test('lee el equipo con límite; visitante, inactivo y anónimo NO', async () => {
+    await assertSucceeds(getDoc(doc(db('oltc_tecnico'), COLL, 'oltc_l1'))); await assertSucceeds(lista(db('oltc_tecnico'), 1000));
+    await assertFails(lista(db('oltc_tecnico'), 1001)); await assertFails(getDocs(collection(db('oltc_admin'), COLL)));
+    for (const d of [db('oltc_visit'), db('oltc_inact'), anon()]) { await assertFails(getDoc(doc(d, COLL, 'oltc_l1'))); await assertFails(lista(d, 5)); }
+  });
+  test('crea solo el admin activo, también junto con el mantenimiento', async () => {
+    await assertSucceeds(setDoc(doc(db('oltc_admin'), COLL, 'oltc_ok'), lect('oltc_admin'))); await assertSucceeds(setDoc(doc(db('oltc_admin'), COLL, 'oltc_cero'), lect('oltc_admin', { operaciones: 0, contadorNuevo: true })));
+    for (const u of ['oltc_tecnico', 'oltc_visit', 'oltc_admin_inact']) await assertFails(setDoc(doc(db(u), COLL, `oltc_no_${u}`), lect(u)));
+    await assertFails(setDoc(doc(anon(), COLL, 'oltc_no_anon'), lect('anon')));
+    const d = db('oltc_admin'); const lote = writeBatch(d);
+    lote.set(doc(d, COLM, 'oltc_lote'), mant('oltc_admin')); lote.set(doc(d, COLL, 'oltc_lote'), lect('oltc_admin')); await assertSucceeds(lote.commit());
+  });
+  test('la forma se exige campo por campo', async () => {
+    const malos = [{ operaciones: '1000' }, { operaciones: 10.5 }, { operaciones: -1 }, { operaciones: 5000001 }, { operaciones: null }, { contadorNuevo: 'no' }, { fecha: '02/01/2026' }, { fecha: 5 }, { version: 2 },
+      { equipo: { serie: 'x' } }, { equipo: { serie: '1', matricula: '2', subestacion: '3', otro: 1 } }, { equipo: { serie: 1, matricula: '2', subestacion: '3' } },
+      { creadoPor: { uid: 'oltc_tecnico', nombre: 'x' } }, { creadoPor: { uid: 'oltc_admin' } }, { creadoEn: Timestamp.fromMillis(0) }, { otro: 1 }, anula('oltc_admin')];
+    for (const [i, x] of malos.entries()) await assertFails(setDoc(doc(db('oltc_admin'), COLL, `oltc_mal_${i}`), lect('oltc_admin', x)));
+    for (const falta of Object.keys(lect('oltc_admin'))) { const d = lect('oltc_admin'); delete d[falta]; await assertFails(setDoc(doc(db('oltc_admin'), COLL, `oltc_falta_${falta}`), d)); }
+  });
+  test('anular: solo el admin, con motivo, a su nombre, sin tocar lo demás y una sola vez; nadie borra', async () => {
+    const d = (u) => doc(db(u), COLL, 'oltc_l1');
+    for (const u of ['oltc_tecnico', 'oltc_admin_inact']) await assertFails(updateDoc(d(u), anula(u)));
+    for (const x of [anula('oltc_admin', { motivo: '' }), anula('oltc_tecnico'), anula('oltc_admin', { otro: 1 }), { ...anula('oltc_admin'), operaciones: 5 }, { operaciones: 5 }]) await assertFails(updateDoc(d('oltc_admin'), x));
+    await assertSucceeds(updateDoc(d('oltc_admin'), anula('oltc_admin'))); await assertFails(updateDoc(d('oltc_admin'), anula('oltc_admin', { motivo: 'otra vez' })));
+    for (const u of ['oltc_admin', 'oltc_tecnico']) await assertFails(deleteDoc(d(u)));
+  });
 });
