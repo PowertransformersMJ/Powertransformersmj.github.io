@@ -130,7 +130,7 @@ export function pintarOltc(libro, hoy, { mantenimientos = [], lecturas = [], adm
     ${kpi('', 'Fuera de servicio', s.total - s.enServicio, { cond: 'FUERA' }, [['RESPALDO', 'respaldos'], ['MOVIL', 'móviles'], ['FUERA DE LA POSICION', 'por ubicar']]
     .map(([c, t]) => detalle({ cond: c }, `${s.condiciones[c]} ${t}`)).join(' · '))}
   </section>
-  <p class="oltc-regla"><b>En aceite (OILTAP):</b> ${miles(O.operaciones)} operaciones o ${O.anios} años, lo primero que ocurra. <b>En vacío (VACUTAP):</b> ${miles(V.operaciones)} operaciones, sin plazo en años.</p>
+  <p class="bit-card oltc-regla"><b>En aceite (OILTAP):</b> ${miles(O.operaciones)} operaciones o ${O.anios} años, lo primero que ocurra. <b>En vacío (VACUTAP):</b> ${miles(V.operaciones)} operaciones, sin plazo en años.</p>
 
   ${s.vencidos.length ? `<section class="bit-card bit-alerta-roja"><h2>Vencidos <small>${s.vencidos.length} en servicio, del más antiguo al más reciente</small></h2>${tablaVencimientos(s.vencidos)}</section>` : ''}
   ${s.porAnio.length ? `<section class="bit-card"><h2>Cuántos tocan cada año <small>en servicio, por el plazo de ${O.anios} años</small></h2>${barrasH(s.porAnio.map(([a, n]) => [String(a), n]), { color: '#007aff', etiqueta: 70, W: 760, fila: 32 })}</section>` : ''}
