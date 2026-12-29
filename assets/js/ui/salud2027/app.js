@@ -7,7 +7,7 @@ import { getDbSafe } from '../../firebase-init.js';
 import { macroactividades } from '../../domain/salud2027_macro.js';
 import {
   COL_MUESTRAS, COL_EQUIPOS, TIPOS, FALTAN, leerCSV, normalizarMuestra, idMuestra, enAlcance, banda, enAlerta, ordenPeorPrimero,
-  variableLoteEquipos, normalizarEquipo, idEquipo, VARIABLES_FILTRO, OPCIONES_NOTA, pasaFiltroNotas, notaFiltro as notaFiltroSalud, indiceSalud, ETIQUETA_CONDICION
+  variableLoteEquipos, normalizarEquipo, idEquipo, VARIABLES_FILTRO, OPCIONES_NOTA, pasaFiltroNotas, notaFiltro as notaFiltroSalud, indiceSalud, gasesCombustibles, ETIQUETA_CONDICION
 } from '../../domain/salud2027.js';
 
 function esperarSesion(ms = 30000) {
@@ -58,8 +58,9 @@ const MARCO = `
         <tbody data-s27="cuerpo"><tr><td colspan="15" class="s27-sin">Cargando…</td></tr></tbody>
       </table>
     </div>
-    <p class="s27-ayuda">Índice de salud = 35 % DGA + 30 % EDAD + 15 % ADFQ + 5 % FUR, CRG, PYT y HER; la condición es el índice redondeado
-      hacia arriba. Solo se calcula con las 7 variables. CRG en 5 sube la condición a mínimo 4; FUR 4–5 y C2H2 en 5 van como aviso.
+    <p class="s27-ayuda">Índice de salud (MO.00418 Ed. 03, pesos AHP) = 26 % DGA + 26 % FUR + 14 % ADFQ + 14 % CRG + 8 % EDAD + 7 % HER + 5 % PYT;
+      la condición es el índice al entero más cercano (menos de 1,5 → 1 … desde 4,5 → 5). Solo se calcula con las 7 variables.
+      Suben a mínimo 4: CRG en 5, y gases combustibles (TDGC + CO + C2H2) por encima de 4.630 ppm. FUR 4–5 y C2H2 en 5 van como aviso.
       EDAD: años desde la fabricación (placa) hasta el año de corte. CRG: carga del periodo de Cargabilidad SCADA (cifras firmes;
       una provisional queda «sin dato», salvo que el Ingeniero la acepte para ese equipo: entonces se dice debajo).</p>
   </div>`;
@@ -91,7 +92,7 @@ export async function montarSalud2027(raiz) {
     return `${chip(e.HER)}<span class="s27-sub" title="${esc([e.her_fuente, e.her_nota].filter(Boolean).join(' · '))}">su Excel</span>`;
   };
   const celdaIndice = (m) => {
-    const r = indiceSalud(notasDe(m), { c2h2: m.n_c2h2, correccion: correccionDe(m) });
+    const r = indiceSalud(notasDe(m), { c2h2: m.n_c2h2, correccion: correccionDe(m), gases: gasesCombustibles(m) });
     if (r.condicion == null) return `<span class="s27-sin">incompleto: falta ${esc(r.faltan.join(', '))}</span>`;
     const hi = String(Math.round(r.hi * 100) / 100).replace('.', ',');
     return `${chip(r.condicion)}<span class="s27-sub" title="Índice ${hi} → condición ${r.porPesos}">${ETIQUETA_CONDICION[r.condicion]}</span>` +
@@ -100,7 +101,7 @@ export async function montarSalud2027(raiz) {
   };
   // Macroactividades (`ADR-268`): seguimiento de su condición + lo que dispara cada variable, con el porqué.
   const celdaMacro = (m) => {
-    const r = indiceSalud(notasDe(m), { c2h2: m.n_c2h2, correccion: correccionDe(m) });
+    const r = indiceSalud(notasDe(m), { c2h2: m.n_c2h2, correccion: correccionDe(m), gases: gasesCombustibles(m) });
     if (r.condicion == null) return '<span class="s27-sin">sin índice</span>';
     const e = equipos.get(String(m.xl_matricula || '').trim()) || {};
     const a = macroactividades(notasDe(m), { condicion: r.condicion, c2h2: m.n_c2h2, crgPct: e.crg_pct, hallazgo: e.her_hallazgo });
@@ -140,7 +141,7 @@ export async function montarSalud2027(raiz) {
   const notasDe = (m) => {
     const e = equipos.get(String(m.xl_matricula || '').trim()) || {};
     const n = { DGA: m.DGA, ADFQ: m.ADFQ, EDAD: e.EDAD, FUR: e.FUR, CRG: e.CRG, PYT: e.PYT, HER: e.HER };
-    return { ...n, Salud: indiceSalud(n, { c2h2: m.n_c2h2, correccion: correccionDe(m) }).condicion };
+    return { ...n, Salud: indiceSalud(n, { c2h2: m.n_c2h2, correccion: correccionDe(m), gases: gasesCombustibles(m) }).condicion };
   };
   const boton = (clave, txt, on) =>
     `<button type="button" class="s27-chip${on ? ' s27-on' : ''}" data-s27-filtro="${clave}" aria-pressed="${on}">${txt}</button>`;

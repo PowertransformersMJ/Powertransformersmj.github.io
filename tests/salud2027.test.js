@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import {
   leerCSV, normalizarMuestra, banda, enAlcance, enAlerta, idMuestra, ordenPeorPrimero, COL_MUESTRAS,
   COL_EQUIPOS, esLoteEquipos, variableLoteEquipos, normalizarEquipo, idEquipo, FALTAN,
-  VARIABLES_FILTRO, pasaFiltroNotas, notaFiltro, indiceSalud, PESOS
+  VARIABLES_FILTRO, pasaFiltroNotas, notaFiltro, indiceSalud, PESOS, condicionCercana, gasesCombustibles, ppm
 } from '../assets/js/domain/salud2027.js';
 
 describe('Salud 2027 · CSV', () => {
@@ -186,22 +186,37 @@ describe('Salud 2027 · HER e índice de salud con las 7 variables (`99 §259`)'
   test('los pesos de la Tabla 10 suman 100 %', () => {
     assert.equal(Math.round(Object.values(PESOS).reduce((a, b) => a + b, 0) * 1000), 1000);
   });
-  test('HI = Σ peso × nota y la condición sube SIEMPRE hacia arriba', () => {
-    const r = indiceSalud(todas);
-    assert.equal(Math.round(r.hi * 100), 300); // .35*3 + .15*1 + .30*5 + .05*(1+2+1+2) = 3,00 (con ruido de coma flotante)
-    assert.equal(r.condicion, 3, '3,00 no sube a 4 por el ruido de la suma');
-    const r2 = indiceSalud({ ...todas, HER: 3 }); // 3,05
-    assert.equal(r2.condicion, 4, '3,05 sube a 4');
-    const uno = indiceSalud({ DGA: 2, ADFQ: 2, EDAD: 2, FUR: 2, CRG: 2, PYT: 2, HER: 2 });
-    assert.equal(uno.condicion, 2, '2,00 se queda en 2');
+  test('pesos AHP de la Ed. 03 (D-09): DGA 26 · FUR 26 · ADFQ 14 · CRG 14 · EDAD 8 · HER 7 · PYT 5', () => {
+    assert.deepEqual({ ...PESOS }, { DGA: 0.26, FUR: 0.26, ADFQ: 0.14, CRG: 0.14, EDAD: 0.08, HER: 0.07, PYT: 0.05 });
+  });
+  test('HI = Σ peso × nota y la condición va al entero MÁS CERCANO (D-09)', () => {
+    const r = indiceSalud(todas); // .26*3 + .14*1 + .08*5 + .26*1 + .14*2 + .05*1 + .07*2 = 2,05
+    assert.equal(Math.round(r.hi * 100), 205);
+    assert.equal(r.condicion, 2, '2,05 va a 2');
+    assert.equal(condicionCercana(1.49), 1); assert.equal(condicionCercana(1.5), 2);
+    assert.equal(condicionCercana(4.49), 4); assert.equal(condicionCercana(4.5), 5);
+    const uno = indiceSalud({ DGA: 1, ADFQ: 1, EDAD: 1, FUR: 1, CRG: 1, PYT: 1, HER: 1 });
+    assert.equal(uno.condicion, 1, 'con la Ed. 03 un equipo puede llegar a 1');
+  });
+  test('piso D-14: TDGC + CO + C2H2 > 4 630 ppm ⇒ mínimo 4; solo eleva', () => {
+    // Tres Palmas T1, reporte 110925: TDGC 33135,6 · CO 244 · C2H2 «6,7»
+    const g = gasesCombustibles({ TDGC: 33135.6, CO: '244', C2H2: '6,7' });
+    assert.equal(Math.round(g), 33386);
+    const n = { DGA: 3, ADFQ: 5, EDAD: 4, FUR: 2, CRG: 1, PYT: 1, HER: 1 }; // HI 2,58 → 3
+    assert.equal(indiceSalud(n).condicion, 3);
+    const r = indiceSalud(n, { gases: g });
+    assert.equal(r.porPesos, 3); assert.equal(r.condicion, 4); assert.match(r.reclasificacion, /Gases combustibles .* > 4\.630 ⇒ mínimo 4/);
+    assert.equal(indiceSalud(n, { gases: 4630 }).condicion, 3, 'en 4 630 justo no aplica (es «por encima de»)');
+    assert.equal(ppm('<0,1'), 0); assert.equal(ppm(''), null);
+    assert.equal(gasesCombustibles({ TDGC: 10, CO: '', C2H2: '0' }), null, 'sin un gas no hay piso');
   });
   test('sin las 7 variables no hay índice y dice cuál falta', () => {
     const r = indiceSalud({ ...todas, HER: null, PYT: undefined });
     assert.equal(r.condicion, null); assert.deepEqual(r.faltan, ['PYT', 'HER']);
   });
   test('CRG en 5 ⇒ mínimo 4 (lo manda el documento); FUR 4–5 y C2H2 5 solo avisan', () => {
-    const r = indiceSalud({ DGA: 1, ADFQ: 1, EDAD: 1, FUR: 5, CRG: 5, PYT: 1, HER: 1 }, { c2h2: 5 });
-    assert.equal(r.porPesos, 2); assert.equal(r.condicion, 4);
+    const r = indiceSalud({ DGA: 1, ADFQ: 1, EDAD: 1, FUR: 5, CRG: 5, PYT: 1, HER: 1 }, { c2h2: 5 }); // HI 2,60 → 3
+    assert.equal(r.porPesos, 3); assert.equal(r.condicion, 4);
     assert.match(r.reclasificacion, /CRG en 5/);
     assert.equal(r.avisos.length, 2);
   });
@@ -216,11 +231,11 @@ describe('Salud 2027 · HER e índice de salud con las 7 variables (`99 §259`)'
 
 describe('Salud 2027 · corrección de experto del Ingeniero (`99 §260`)', () => {
   test('fija la condición, la justificación queda visible y el aviso de FUR ya no se repite', () => {
-    const n = { DGA: 3, ADFQ: 1, EDAD: 5, FUR: 5, CRG: 1, PYT: 1, HER: 1 };
+    const n = { DGA: 3, ADFQ: 1, EDAD: 5, FUR: 5, CRG: 1, PYT: 1, HER: 1 }; // HI 2,92 → 3
     const sin = indiceSalud(n);
-    assert.equal(sin.condicion, 4); assert.equal(sin.avisos.length, 1);
+    assert.equal(sin.condicion, 3); assert.equal(sin.avisos.length, 1);
     const con = indiceSalud(n, { correccion: { condicion: '5', justificacion: 'FUR en 5' } });
-    assert.equal(con.condicion, 5); assert.match(con.reclasificacion, /Corrección del Ingeniero: 4 → 5\. FUR en 5/);
+    assert.equal(con.condicion, 5); assert.match(con.reclasificacion, /Corrección del Ingeniero: 3 → 5\. FUR en 5/);
     assert.equal(con.avisos.length, 0);
     assert.equal(variableLoteEquipos(leerCSV('matricula,correccion_condicion,correccion_justificacion\nX,5,y\n')), 'correccion_condicion');
   });

@@ -97,24 +97,55 @@ export function pasaFiltroNotas(notas, filtros) {
   return VARIABLES_FILTRO.every((k) => !filtros?.[k]?.size || filtros[k].has(notaFiltro(notas?.[k])));
 }
 
-/** Pesos de la Tabla 10 del Anexo (su docs/40 §2; suman 100 %). */
-export const PESOS = Object.freeze({ DGA: 0.35, EDAD: 0.30, ADFQ: 0.15, FUR: 0.05, CRG: 0.05, PYT: 0.05, HER: 0.05 });
+/** Pesos AHP de la Ed. 03 del Anexo (D-09 de su `99 §27`; suman 100 %). Reemplazan la Tabla 10 de la Ed. 02 (su `99 §30`). */
+export const PESOS = Object.freeze({ DGA: 0.26, FUR: 0.26, ADFQ: 0.14, CRG: 0.14, EDAD: 0.08, HER: 0.07, PYT: 0.05 });
 export const ETIQUETA_CONDICION = Object.freeze({ 1: 'Muy bueno', 2: 'Bueno', 3: 'Medio', 4: 'Pobre', 5: 'Muy pobre' });
+/** Orden de las columnas de la tabla (y del «falta …»): no depende del orden de los pesos. */
+const ORDEN_VARIABLES = Object.freeze(['DGA', 'ADFQ', 'EDAD', 'FUR', 'CRG', 'PYT', 'HER']);
+/** Piso por gases combustibles muy altos (D-14): TDGC + CO + C2H2 por encima de este valor ⇒ condición mínimo 4. */
+export const PISO_GASES_PPM = 4630;
 
-/** Índice de salud (su docs/40 §1 y §4; `99 §259`).
- *  HI = Σ peso × nota (cada nota es la ENTERA que se ve). Condición = HI SIEMPRE hacia arriba.
- *  Reclasificación que el documento manda: CRG en 5 ⇒ condición mínimo 4 (se dice por qué).
+/** Condición desde el HI: al entero MÁS CERCANO (D-09: < 1,5 → 1 … ≥ 4,5 → 5). Las notas de cada variable siguen enteras. */
+export function condicionCercana(hi) {
+  if (hi == null || Number.isNaN(hi)) return null;
+  return Math.min(5, Math.max(1, Math.floor(hi + 0.5 + 1e-9)));
+}
+
+/** ppm de un valor del certificado («6,7», «<0,1», 244): un «<» (bajo el límite del laboratorio) cuenta 0. null si no hay dato. */
+export function ppm(v) {
+  if (v == null || v === '') return null;
+  const t = String(v).trim();
+  if (t.startsWith('<')) return 0;
+  const x = Number(t.replace('>', '').replace(',', '.'));
+  return Number.isNaN(x) ? null : x;
+}
+
+/** Gases combustibles de la muestra para el piso D-14: TDGC + CO + C2H2 (ppm). null si falta alguno. */
+export function gasesCombustibles(m) {
+  const g = [ppm(m?.TDGC), ppm(m?.CO), ppm(m?.C2H2)];
+  return g.includes(null) ? null : g[0] + g[1] + g[2];
+}
+
+/** Índice de salud con la Ed. 03 (D-09 y D-14 de su `99 §27`; aplicado en su `99 §30`).
+ *  HI = Σ peso × nota (cada nota es la ENTERA que se ve). Condición = HI al entero MÁS CERCANO.
+ *  Reclasificaciones (solo llevan a una condición más severa): CRG en 5 ⇒ mínimo 4; TDGC + CO + C2H2 > 4 630 ppm ⇒ mínimo 4.
  *  Las que el documento deja a juicio del Profesional NO se aplican; van como aviso: FUR 4–5 y C2H2 en 5.
  *  Corrección de experto (`99 §260`): si el Ingeniero fijó la condición, manda la suya y se muestra su justificación.
  *  Sin las 7 variables no hay índice: devuelve qué falta. */
-export function indiceSalud(notas, { c2h2, correccion } = {}) {
-  const n = Object.fromEntries(Object.keys(PESOS).map((k) => [k, banda(notas?.[k])]));
-  const faltan = Object.keys(PESOS).filter((k) => n[k] == null);
+export function indiceSalud(notas, { c2h2, correccion, gases } = {}) {
+  const n = Object.fromEntries(ORDEN_VARIABLES.map((k) => [k, banda(notas?.[k])]));
+  const faltan = ORDEN_VARIABLES.filter((k) => n[k] == null); // mismo orden que las columnas de la tabla
   if (faltan.length) return { hi: null, condicion: null, faltan, avisos: [], reclasificacion: '' };
   const hi = Object.entries(PESOS).reduce((s, [k, w]) => s + w * n[k], 0);
-  const porPesos = banda(hi);
-  let condicion = porPesos, reclasificacion = '';
-  if (n.CRG === 5 && condicion < 4) { condicion = 4; reclasificacion = `CRG en 5 ⇒ mínimo 4 (por pesos: ${porPesos})`; }
+  const porPesos = condicionCercana(hi);
+  let condicion = porPesos;
+  const motivos = [];
+  if (n.CRG === 5 && condicion < 4) { condicion = 4; motivos.push(`CRG en 5 ⇒ mínimo 4 (por pesos: ${porPesos})`); }
+  if (gases != null && gases > PISO_GASES_PPM && condicion < 4) {
+    condicion = 4;
+    motivos.push(`Gases combustibles ${Math.round(gases).toLocaleString('es-CO')} ppm > 4.630 ⇒ mínimo 4 (por pesos: ${porPesos})`);
+  }
+  let reclasificacion = motivos.join(' · ');
   // Corrección de experto (Anexo §4; su docs/40 §4): el Profesional fija la condición con justificación escrita, siempre visible.
   if (correccion && banda(correccion.condicion) != null) {
     const antes = condicion; condicion = banda(correccion.condicion);
