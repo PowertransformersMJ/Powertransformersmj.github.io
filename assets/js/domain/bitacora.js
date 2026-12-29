@@ -179,9 +179,15 @@ export function avisosDe(libro) {
     }
     if (r.aliado && GRUPOS.includes(r.aliado)) av.push(`Fila ${r.fila}${quien}: ALIADO = «${r.aliado}»; en el resto de la hoja ese es un GRUPO, no un aliado.`);
   }
+  for (const r of regs) {
+    const quien = r.matricula ? ` (${r.matricula})` : '';
+    if (r.tipo && r.tipo !== 'N/A' && !NOMBRE_ORDEN[r.tipo]) av.push(`Fila ${r.fila}${quien}: CON/ODT/EME = «${r.tipo}», que no es CON, ODT ni EME.`);
+    if (r.reemplazo && siNo(r.reemplazo) === 'SI') av.push(`Fila ${r.fila}${quien}: REEMPLAZO dice «SI», sin decir qué se reemplazó.`);
+  }
   if (regs.every((r) => !r.backlog)) av.push(`Columna BACKLOG: vacía en los ${regs.length} registros.`);
-  const conValor = regs.filter((r) => r.valor != null).length;
-  av.push(`Columna VALOR: llena en ${conValor} de ${regs.length} registros (los de brigada BT no llevan valor).`);
+  const conValor = regs.filter((r) => r.valor != null);
+  const bt = regs.filter((r) => r.grupo === 'BT').length;
+  av.push(`Columna VALOR: llena en ${conValor.length} de ${regs.length} registros${bt ? ` (en los de brigada BT, ${conValor.filter((r) => r.grupo === 'BT').length} de ${bt})` : ''}.`);
   const sinNumero = regs.filter((r) => !r.numero).length;
   if (sinNumero) av.push(`Columna NUMERO (consignación u ODT): vacía en ${sinNumero} registros.`);
   const distintas = new Set(regs.map((r) => r.actividad)).size;
@@ -214,6 +220,9 @@ const ordenDesc = (m) => [...m.entries()].sort((a, b) => b[1] - a[1]);
 export const esGenerico = (mat) => /^ZONA /.test(txt(mat).toUpperCase());
 /** Un equipo concreto: ni un código de zona ni una posición genérica (RESPALDO, BANCADA, MOVIL a secas). */
 export const esEquipo = (mat) => !!mat && !esGenerico(mat) && !/^(RESPALDO|BANCADA|MOVIL)$/i.test(txt(mat));
+
+/** Lo que quedó pendiente en el equipo (columna BACKLOG); «N/A» y vacío = nada. */
+export const pendienteDe = (r) => (siNo(r?.backlog) ? '' : txt(r?.backlog));
 
 /** Todos los agregados de la pantalla. */
 export function resumir(libro) {
