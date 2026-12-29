@@ -22,7 +22,7 @@
 .oltc-kpi-b::after { content: ''; position: absolute; inset: 0; border-radius: var(--r-lg, 20px); }
 .oltc-kpi-b:focus-visible { outline: none; }
 .oltc-kpi-b:focus-visible::after, .oltc-kpi-b[aria-pressed="true"]::after { outline: 3px solid var(--brand, #007aff); outline-offset: 1px; }
-.oltc-det { position: relative; z-index: 1; padding: 2px 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-decoration: underline; text-decoration-color: rgba(62,83,120,.4); text-underline-offset: 3px; }
+.oltc-det { text-align: left; position: relative; z-index: 1; padding: 2px 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-decoration: underline; text-decoration-color: rgba(62,83,120,.4); text-underline-offset: 3px; }
 .oltc-det:hover, .oltc-det[aria-pressed="true"] { color: #0a5fd0; font-weight: 600; }
 @media (prefers-reduced-motion: reduce) { .oltc-kpi { transition: none; } .oltc-kpi:hover { transform: none; } }
 /* Registrar mantenimientos: formulario, lista e historial. */
@@ -57,3 +57,11 @@
   .oltc-tabla td { display: block; padding: 2px 0; border: 0; }
   .oltc-tabla td[data-l]::before { content: attr(data-l) ": "; color: #5a6b87; }
 }
+/* Vencimientos y lecturas del contador. */
+.oltc-regla { margin: 0 0 18px; color: #2a3a55; }
+@media (min-width: 1101px) { .oltc-kpis { grid-template-columns: repeat(4, 1fr); } }
+.oltc-vencido { color: #b3261e; font-weight: 600; }
+.oltc-n { font-weight: 600; font-variant-numeric: tabular-nums; }
+.oltc-venc td:first-child { white-space: normal; }
+.oltc-campos .oltc-casilla { flex-direction: row; align-items: center; gap: 10px; align-self: end; min-height: 42px; font-weight: 400; cursor: pointer; }
+.oltc-campos .oltc-casilla input { width: 20px; min-height: 20px; height: 20px; padding: 0; flex: none; }
