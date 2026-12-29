@@ -58,7 +58,7 @@
   .oltc-tabla td[data-l]::before { content: attr(data-l) ": "; color: #5a6b87; }
 }
 /* Vencimientos y lecturas del contador. */
-.oltc-regla { margin: 0 0 18px; color: #2a3a55; }
+.oltc-regla { color: #2a3a55; line-height: 1.5; }
 @media (min-width: 1101px) { .oltc-kpis { grid-template-columns: repeat(4, 1fr); } }
 .oltc-vencido { color: #b3261e; font-weight: 600; }
 .oltc-n { font-weight: 600; font-variant-numeric: tabular-nums; }
