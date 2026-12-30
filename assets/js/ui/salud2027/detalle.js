@@ -30,6 +30,20 @@ function escala(clave, nota, titulo = '') {
   return `<div class="s27-esc">${titulo ? `<small>${esc(titulo)}</small>` : ''}<div class="s27-esc-b">${ESCALAS[clave].map(([n, t]) =>
     `<span class="s27-esc-n${b === n ? ` s27-on s27-c${n}` : ''}"><b>${n}</b>${esc(t)}</span>`).join('')}</div></div>`;
 }
+/** CO y CO2 (opción B, su `99 §34`): escala con los límites IEEE C57.104-2019 «Tabla 1 / Tabla 2» que el certificado imprime
+ *  para ESE equipo. ≤ T1 → 1 · ≤ T2 → 2 · ≤ 1,5 × T2 → 3 · ≤ 2 × T2 → 4 · > 2 × T2 → 5. null si el certificado no los trae. */
+export function escalaLimites(t1, t2) {
+  const a = ppm(t1), b = ppm(t2);
+  if (a == null || b == null) return null;
+  return [[5, `> ${fmt(2 * b)}`], [4, `${fmt(1.5 * b)}–${fmt(2 * b)}`], [3, `${fmt(b)}–${fmt(1.5 * b)}`], [2, `${fmt(a)}–${fmt(b)}`], [1, `≤ ${fmt(a)}`]];
+}
+function escalaGas(m, gas, nota) {
+  const k = gas.toLowerCase(), b = escalaLimites(m[`lim_${k}_t1`], m[`lim_${k}_t2`]);
+  if (!b) return escala(gas, nota, `${gas} (ppm, escala fija del documento)`);
+  const n = banda(nota);
+  return `<div class="s27-esc"><small>${gas} (ppm) · límites IEEE C57.104-2019 de su certificado: Tabla 1 = ${fmt(ppm(m[`lim_${k}_t1`]))}, Tabla 2 = ${fmt(ppm(m[`lim_${k}_t2`]))}</small><div class="s27-esc-b">${
+    b.map(([x, t]) => `<span class="s27-esc-n${n === x ? ` s27-on s27-c${x}` : ''}"><b>${x}</b>${esc(t)}</span>`).join('')}</div></div>`;
+}
 function tabla(filas, cab = ['Parámetro', 'Valor', 'Nota']) {
   return `<table class="s27-det-t"><thead><tr>${cab.map((c) => `<th>${c}</th>`).join('')}</tr></thead><tbody>${
     filas.map((f) => `<tr>${f.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
@@ -66,8 +80,8 @@ function cardDGA(m) {
   ];
   const prom = sub.reduce((a, b) => a + b, 0) / 4;
   return tarjeta('DGA · gases disueltos', m.DGA,
-    tabla(filas) + escala('TDGC', m.n_tdgc, 'TDGC (ppm)') + escala('CO', m.n_co, 'CO (ppm)') +
-    escala('CO2', m.n_co2, 'CO2 (ppm)') + escala('C2H2', m.n_c2h2, 'C2H2 (ppm)'),
+    tabla(filas) + escala('TDGC', m.n_tdgc, 'TDGC (ppm)') + escalaGas(m, 'CO', m.n_co) +
+    escalaGas(m, 'CO2', m.n_co2) + escala('C2H2', m.n_c2h2, 'C2H2 (ppm)'),
     `DGA = (${sub.join(' + ')}) ÷ 4 = ${fmt(prom, 2)} → hacia arriba = <b>${banda(m.DGA)}</b> · Certificado ${txt(m.reporte)} · muestra ${txt(m.fecha_muestra)}`);
 }
 

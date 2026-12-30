@@ -61,6 +61,7 @@ const MARCO = `
     </div>
     <p class="s27-ayuda">Índice de salud (MO.00418 Ed. 03, pesos AHP) = 26 % DGA + 26 % FUR + 14 % ADFQ + 14 % CRG + 8 % EDAD + 7 % HER + 5 % PYT;
       la condición es el índice al entero más cercano (menos de 1,5 → 1 … desde 4,5 → 5). Solo se calcula con las 7 variables.
+      CO y CO2 se califican contra los límites IEEE C57.104-2019 que trae cada certificado (≤ Tabla 1 → 1 · ≤ Tabla 2 → 2 · ≤ 1,5 × Tabla 2 → 3 · ≤ 2 × Tabla 2 → 4 · más → 5).
       Suben a mínimo 4: CRG en 5, y gases combustibles (TDGC + CO + C2H2) por encima de 4.630 ppm. FUR 4–5 y C2H2 en 5 van como aviso.
       EDAD: años desde la fabricación (placa) hasta el año de corte. CRG: carga del periodo de Cargabilidad SCADA (cifras firmes;
       una provisional queda «sin dato», salvo que el Ingeniero la acepte para ese equipo: entonces se dice debajo).</p>
