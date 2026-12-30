@@ -7,12 +7,12 @@ import { indiceSalud, gasesCombustibles } from '../assets/js/domain/salud2027.js
 
 // Datos INVENTADOS (el repo es público: nada de certificados reales).
 const m = { reporte: '900001', fecha_muestra: '2026-01-15', H2: '1200', CH4: '800', C2H4: '3,1', C2H6: '500', TDGC: 2503.1,
-  CO: '310', CO2: '2100', C2H2: '2,4', n_tdgc: 5, n_co: 3, n_co2: 2, n_c2h2: 1, DGA: 3,
-  RD: ' 22', TI: ' 27,0', NN: '<0,02', IC: '>1350', n_rd: 3, n_ic: null, ADFQ: 3 };
+  CO: '310', CO2: '2100', C2H2: '2,4', n_tdgc: 5, n_co: 3, n_co2: 2, n_c2h2: 1, DGA: 4.25, kv: '34,5',
+  RD: ' 22', TI: ' 27,0', NN: '<0,02', IC: '>1350', n_rd: 5, n_ic: 2, ADFQ: 4.4 };
 const e = { EDAD: 2, ano_fab: 2010, edad_anos: 17, edad_corte: 2027, FUR: 1, fur_excel_ppb: '120', fur_nuevo_ppb: '45',
-  fur_reporte: '900002 (2026-01-15)', fur_acumulado_ppb: 165, CRG: 2, crg_pct: 62.5, crg_periodo: '2026-01_2026-12',
+  fur_reporte: '900002 (2026-01-15)', fur_acumulado_ppb: 120, fur_fuente: 'Mayor entre el Excel 2026 y el 2-FAL del certificado', CRG: 2, crg_pct: 72.5, crg_periodo: '2026-01_2026-12',
   crg_clase: 'firme', crg_leido: '2026-12-10', PYT: 1, HER: 1 };
-const notas = { DGA: 3, ADFQ: 3, EDAD: 2, FUR: 1, CRG: 2, PYT: 1, HER: 1 };
+const notas = { DGA: 4.25, ADFQ: 4.4, EDAD: 2, FUR: 1, CRG: 2, PYT: 1, HER: 1 };
 
 describe('Salud 2027 · detalle por variable (ADR-298)', () => {
   test('cada variable con sus parámetros, su cálculo y el índice paso a paso', () => {
@@ -21,10 +21,11 @@ describe('Salud 2027 · detalle por variable (ADR-298)', () => {
     for (const t of ['Índice de salud (Ed. 03)', 'DGA · gases disueltos', 'ADFQ · aceite', 'FUR · furanos', 'CRG · cargabilidad',
       'EDAD', 'HER · hermeticidad', 'PYT · protecciones y telecontrol']) assert.ok(h.includes(t), t);
     assert.match(h, /1200 ppm/); assert.match(h, /2\.503,1/);
-    assert.match(h, /DGA = \(5 \+ 3 \+ 2 \+ 1\) ÷ 4 = 2,75/);
-    assert.match(h, /el ADFQ da <b>3<\/b> en ambos casos/);
-    assert.match(h, /2,02 → 2/); assert.match(h, /2\.816 ppm \(≤ 4\.630\)/); assert.match(h, /ninguna/);
-    assert.match(h, /17 años/); assert.match(h, /62,5 %/); assert.match(h, /165 ppb/);
+    assert.match(h, /DGA = 0,7 × 5 \+ 0,3 × 2,5 = <b>4,25<\/b>/);
+    assert.match(h, /ADFQ = 0,8 × 5 \+ 0,2 × 2 = <b>4,4<\/b> · NN «<?(&lt;)?0,02»: .*se usa la nota más severa \(2\)/);
+    assert.match(h, /34,5 kV \(hasta 69 kV\)/);
+    assert.match(h, /2,54 → 3/); assert.match(h, /2\.816 ppm \(≤ 4\.630\)/); assert.match(h, /ninguna/);
+    assert.match(h, /17 años/); assert.match(h, /72,5 %/); assert.match(h, /120 ppb/); assert.match(h, /el mayor/);
   });
   test('sin datos del equipo, cada tarjeta dice «sin dato» y no se rompe', () => {
     const h = htmlDetalle({}, undefined, {}, indiceSalud({}), null);
@@ -46,6 +47,10 @@ describe('Salud 2027 · detalle por variable (ADR-298)', () => {
     assert.match(h, /CO \(ppm\) · límites IEEE C57\.104-2019 de su certificado: Tabla 1 = 900, Tabla 2 = 1\.100/);
     assert.match(h, /CO2 \(ppm\) · límites IEEE C57\.104-2019 de su certificado: Tabla 1 = 5\.000, Tabla 2 = 7\.000/);
     assert.match(htmlDetalle(m, e, notas, indiceSalud(notas), 0), /CO \(ppm, escala fija del documento\)/);
+  });
+  test('equipo de más de 69 kV: su propia escala de rigidez; un aceite tratado sí suma (ADR-301)', () => {
+    const h = htmlDetalle({ ...m, kv: '110' }, { ...e, fur_fuente: 'Excel 2026 + 2-FAL del certificado (suma: aceite tratado)' }, notas, indiceSalud(notas), 0);
+    assert.match(h, /110 kV \(más de 69 kV\)/); assert.match(h, /≥ 52/); assert.match(h, /<b>Suma<\/b>/);
   });
   test('Chedong: DP y % de vida desde el 2-FAL; bajo 14 ppb no se estima', () => {
     const c = chedong(3456);

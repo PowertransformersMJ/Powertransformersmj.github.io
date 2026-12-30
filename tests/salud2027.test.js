@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import {
   leerCSV, normalizarMuestra, banda, enAlcance, enAlerta, idMuestra, ordenPeorPrimero, COL_MUESTRAS,
   COL_EQUIPOS, esLoteEquipos, variableLoteEquipos, normalizarEquipo, idEquipo, FALTAN,
-  VARIABLES_FILTRO, pasaFiltroNotas, notaFiltro, indiceSalud, PESOS, condicionCercana, gasesCombustibles, ppm
+  VARIABLES_FILTRO, pasaFiltroNotas, notaFiltro, indiceSalud, PESOS, condicionCercana, gasesCombustibles, ppm, textoNota
 } from '../assets/js/domain/salud2027.js';
 
 describe('Salud 2027 · CSV', () => {
@@ -25,9 +25,9 @@ describe('Salud 2027 · CSV', () => {
   });
 });
 
-describe('Salud 2027 · banda SIEMPRE hacia arriba (su 99 §3)', () => {
-  test('2,00 → 2; 2,01 → 3; 1 → 1; 5 → 5', () => {
-    assert.equal(banda(2), 2); assert.equal(banda(2.01), 3); assert.equal(banda(1), 1); assert.equal(banda(5), 5);
+describe('Salud 2027 · banda al entero más cercano (Ed. 03, ADR-301)', () => {
+  test('2,00 → 2; 2,49 → 2; 2,50 → 3; 1 → 1; 5 → 5', () => {
+    assert.equal(banda(2), 2); assert.equal(banda(2.49), 2); assert.equal(banda(2.5), 3); assert.equal(banda(1), 1); assert.equal(banda(5), 5);
   });
   test('sin dato → null', () => { assert.equal(banda(null), null); assert.equal(banda(NaN), null); });
 });
@@ -38,8 +38,8 @@ describe('Salud 2027 · alcance y alerta', () => {
     assert.ok(!enAlcance({ zona: 'ORIENTE' })); assert.ok(enAlcance({ zona: '' }));
   });
   test('alerta con banda 4–5 en DGA o ADFQ, o C2H2 en 5', () => {
-    assert.ok(enAlerta({ DGA: 3.25 })); // banda 4
-    assert.ok(!enAlerta({ DGA: 3.0, ADFQ: 1 }));
+    assert.ok(enAlerta({ DGA: 3.5 })); // banda 4
+    assert.ok(!enAlerta({ DGA: 3.4, ADFQ: 1 }));
     assert.ok(enAlerta({ ADFQ: 4.2 }));
     assert.ok(enAlerta({ DGA: 1, n_c2h2: 5 }));
   });
@@ -72,14 +72,14 @@ describe('Salud 2027 · los recuadros llevan al detalle con un clic (`99 §248.8
   });
 });
 
-describe('Salud 2027 · calificaciones ENTERAS, sin decimales (`99 §248.9`)', () => {
-  test('la pantalla muestra la banda entera, nunca toFixed', () => {
+describe('Salud 2027 · notas con sus decimales, coma y sin ceros de más (Ed. 03, ADR-301)', () => {
+  test('la pantalla muestra la nota con textoNota, nunca toFixed', () => {
     const t = readFileSync('assets/js/ui/salud2027/app.js', 'utf8');
     assert.ok(!/toFixed\(/.test(t), 'no debe haber toFixed en la pantalla');
-    assert.match(t, /s27-c\$\{b\}">\$\{b\}</);
+    assert.match(t, /s27-c\$\{b\}">\$\{textoNota\(v\)\}</);
   });
-  test('2,25 → 3; 1,8 → 2; 3,0 → 3 (hacia arriba)', () => {
-    assert.equal(banda(2.25), 3); assert.equal(banda(1.8), 2); assert.equal(banda(3.0), 3);
+  test('1,45 → «1,45»; 3 → «3»; 4,2 → «4,2»; sin dato → vacío', () => {
+    assert.equal(textoNota(1.45), '1,45'); assert.equal(textoNota(3), '3'); assert.equal(textoNota(4.2), '4,2'); assert.equal(textoNota(null), '');
   });
 });
 
@@ -161,9 +161,9 @@ describe('Salud 2027 · FUR por equipo: Excel + 2-FAL nuevo acumulado (`99 §257
 
 describe('Salud 2027 · filtros por tipo y por nota de cada variable (`99 §258`)', () => {
   test('sin opciones marcadas no filtra; varias notas a la vez; «sin dato» es una opción', () => {
-    const n = { DGA: 3.25, ADFQ: 1, EDAD: 5, FUR: null, CRG: 2, PYT: 1 };
+    const n = { DGA: 3.5, ADFQ: 1, EDAD: 5, FUR: null, CRG: 2, PYT: 1 };
     assert.ok(pasaFiltroNotas(n, {}));
-    assert.ok(pasaFiltroNotas(n, { DGA: new Set(['4', '5']) }), 'DGA 3,25 sube a banda 4');
+    assert.ok(pasaFiltroNotas(n, { DGA: new Set(['4', '5']) }), 'DGA 3,5 cae en la banda 4');
     assert.ok(!pasaFiltroNotas(n, { DGA: new Set(['3']) }));
     assert.ok(pasaFiltroNotas(n, { FUR: new Set(['sin']) }));
     assert.ok(!pasaFiltroNotas(n, { FUR: new Set(['1']) }));
@@ -172,7 +172,7 @@ describe('Salud 2027 · filtros por tipo y por nota de cada variable (`99 §258`
   });
   test('las seis variables y la pantalla con botones de tipo, de nota y «Quitar filtros»', () => {
     assert.deepEqual([...VARIABLES_FILTRO], ['DGA', 'ADFQ', 'EDAD', 'FUR', 'CRG', 'PYT', 'HER', 'Salud']);
-    assert.equal(notaFiltro(null), 'sin'); assert.equal(notaFiltro(2.01), '3');
+    assert.equal(notaFiltro(null), 'sin'); assert.equal(notaFiltro(2.01), '2');
     const t = readFileSync('assets/js/ui/salud2027/app.js', 'utf8');
     assert.match(t, /data-s27-filtro=/);
     assert.match(t, /Quitar filtros/);
@@ -214,11 +214,19 @@ describe('Salud 2027 · HER e índice de salud con las 7 variables (`99 §259`)'
     const r = indiceSalud({ ...todas, HER: null, PYT: undefined });
     assert.equal(r.condicion, null); assert.deepEqual(r.faltan, ['PYT', 'HER']);
   });
-  test('CRG en 5 ⇒ mínimo 4 (lo manda el documento); FUR 4–5 y C2H2 5 solo avisan', () => {
-    const r = indiceSalud({ DGA: 1, ADFQ: 1, EDAD: 1, FUR: 5, CRG: 5, PYT: 1, HER: 1 }, { c2h2: 5 }); // HI 2,60 → 3
-    assert.equal(r.porPesos, 3); assert.equal(r.condicion, 4);
-    assert.match(r.reclasificacion, /CRG en 5/);
-    assert.equal(r.avisos.length, 2);
+  test('los decimales de cada nota entran al índice; solo se redondea la condición (ADR-301)', () => {
+    const r = indiceSalud({ DGA: 1.45, ADFQ: 1.8, EDAD: 1, FUR: 1, CRG: 3, PYT: 1, HER: 1 });
+    assert.equal(Math.round(r.hi * 1000) / 1000, 1.509); assert.equal(r.condicion, 2);
+  });
+  test('reclasificaciones de la Ed. 03: CRG 5, FUR 4 y 5, C2H2 5 y carga > 110 % (ADR-301)', () => {
+    const uno = { DGA: 1, ADFQ: 1, EDAD: 1, FUR: 1, CRG: 1, PYT: 1, HER: 1 };
+    const c = (n, o) => indiceSalud({ ...uno, ...n }, o);
+    assert.equal(c({ CRG: 5 }, { crgPct: 105 }).condicion, 4); assert.match(c({ CRG: 5 }).reclasificacion, /CRG en 5 ⇒ mínimo 4 \(por pesos: 2\)/);
+    assert.equal(c({ CRG: 5 }, { crgPct: 110 }).condicion, 4, 'en 110 justo no');
+    const s = c({ CRG: 5 }, { crgPct: 118.2 }); assert.equal(s.condicion, 5); assert.match(s.reclasificacion, /Carga 118,2 % > 110 % ⇒ condición 5/);
+    assert.equal(c({ FUR: 4 }).condicion, 4); assert.equal(c({ FUR: 5 }).condicion, 5);
+    const g = c({}, { c2h2: 5 }); assert.equal(g.condicion, 4); assert.equal(g.avisos.length, 1);
+    assert.equal(c({ CRG: 4 }, { crgPct: 98 }).condicion, 1, 'carga 95–100 no reclasifica: el Anexo tal como está');
   });
   test('un lote de HER se reconoce y la pantalla muestra HER e índice', () => {
     assert.equal(variableLoteEquipos(leerCSV('matricula,zona,HER\nX,BOLIVAR,3\n')), 'HER');
@@ -230,12 +238,12 @@ describe('Salud 2027 · HER e índice de salud con las 7 variables (`99 §259`)'
 });
 
 describe('Salud 2027 · corrección de experto del Ingeniero (`99 §260`)', () => {
-  test('fija la condición, la justificación queda visible y el aviso de FUR ya no se repite', () => {
+  test('fija la condición, y la justificación queda visible', () => {
     const n = { DGA: 3, ADFQ: 1, EDAD: 5, FUR: 5, CRG: 1, PYT: 1, HER: 1 }; // HI 2,92 → 3
     const sin = indiceSalud(n);
-    assert.equal(sin.condicion, 3); assert.equal(sin.avisos.length, 1);
-    const con = indiceSalud(n, { correccion: { condicion: '5', justificacion: 'FUR en 5' } });
-    assert.equal(con.condicion, 5); assert.match(con.reclasificacion, /Corrección del Ingeniero: 3 → 5\. FUR en 5/);
+    assert.equal(sin.porPesos, 3); assert.equal(sin.condicion, 5, 'FUR en 5 lleva a 5');
+    const con = indiceSalud(n, { correccion: { condicion: '4', justificacion: 'criterio' } });
+    assert.equal(con.condicion, 4); assert.match(con.reclasificacion, /Corrección del Ingeniero: 5 → 4\. criterio/);
     assert.equal(con.avisos.length, 0);
     assert.equal(variableLoteEquipos(leerCSV('matricula,correccion_condicion,correccion_justificacion\nX,5,y\n')), 'correccion_condicion');
   });
