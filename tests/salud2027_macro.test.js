@@ -35,6 +35,10 @@ describe('Salud 2027 · macroactividades', () => {
     const a = macroactividades({ ...uno, CRG: 5 }, { condicion: 4, crgPct: 118.2 });
     assert.match(a.find((x) => x.por.startsWith('CRG 5')).que, /Aumento de capacidad/);
   });
+  test('nota con decimales dispara por su entero más cercano y el porqué la dice entera (ADR-301)', () => {
+    assert.deepEqual(por(macroactividades({ ...uno, ADFQ: 1.2, DGA: 1.45 }, { condicion: 1 })), ['Seguimiento PSM (condición 1)']);
+    assert.ok(por(macroactividades({ ...uno, ADFQ: 4.2 }, { condicion: 2 })).includes('ADFQ 4'));
+  });
   test('hallazgo con HER 1 → reparación de componentes', () => {
     const a = macroactividades(uno, { condicion: 2, hallazgo: 'Buchholz con óxido' });
     assert.equal(a[1].por, 'Hallazgo en fotos (HER 1)');

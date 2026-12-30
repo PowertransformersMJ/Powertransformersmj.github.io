@@ -5,10 +5,10 @@ import { collection, getDocs, doc, writeBatch, serverTimestamp }
   from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 import { getDbSafe } from '../../firebase-init.js';
 import { macroactividades } from '../../domain/salud2027_macro.js';
-import { htmlDetalle } from './detalle.js';
+import { htmlDetalle, furSumado } from './detalle.js';
 import {
   COL_MUESTRAS, COL_EQUIPOS, TIPOS, FALTAN, leerCSV, normalizarMuestra, idMuestra, enAlcance, banda, enAlerta, ordenPeorPrimero,
-  variableLoteEquipos, normalizarEquipo, idEquipo, VARIABLES_FILTRO, OPCIONES_NOTA, pasaFiltroNotas, notaFiltro as notaFiltroSalud, indiceSalud, gasesCombustibles, ETIQUETA_CONDICION
+  variableLoteEquipos, normalizarEquipo, idEquipo, VARIABLES_FILTRO, OPCIONES_NOTA, pasaFiltroNotas, notaFiltro as notaFiltroSalud, indiceSalud, gasesCombustibles, textoNota, ETIQUETA_CONDICION
 } from '../../domain/salud2027.js';
 
 function esperarSesion(ms = 30000) {
@@ -20,17 +20,17 @@ function esperarSesion(ms = 30000) {
 }
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-/** Calificación ENTERA, sin decimales (orden del Ingeniero, `99 §248.9`): siempre hacia arriba, como el índice. */
+/** Nota con sus decimales (Ed. 03, ADR-301: reemplaza el «siempre entera» de `99 §248.9`); el color es el del entero más cercano. */
 function chip(v) {
   const b = banda(v);
   if (b == null) return '<span class="s27-sin">sin dato</span>';
-  return `<span class="s27-nota s27-c${b}">${b}</span>`;
+  return `<span class="s27-nota s27-c${b}">${textoNota(v)}</span>`;
 }
 
 const MARCO = `
   <div class="s27-carga" data-s27="carga" hidden>
     <h2>Cargar lote de certificados</h2>
-    <p class="s27-ayuda">Archivo <code>calificacion_aceite.csv</code> (muestras de aceite) o de un equipo: <code>crg_equipos.csv</code> (CRG desde Cargabilidad SCADA), <code>edad_equipos.csv</code> (EDAD desde la placa) <code>pyt_equipos.csv</code> (PYT del Excel) <code>fur_equipos.csv</code> (FUR del Excel + 2-FAL nuevo) <code>her_equipos.csv</code> (HER, su Excel de hermeticidad) o <code>correcciones_equipos.csv</code> (su corrección de experto) de Salud de Activos 2027. Primero se muestra; se guarda solo al confirmar.</p>
+    <p class="s27-ayuda">Archivo <code>calificacion_aceite.csv</code> (muestras de aceite) o de un equipo: <code>crg_equipos.csv</code> (CRG desde Cargabilidad SCADA), <code>edad_equipos.csv</code> (EDAD desde la placa) <code>pyt_equipos.csv</code> (PYT del Excel) <code>fur_equipos.csv</code> (FUR: Excel y 2-FAL nuevo) <code>her_equipos.csv</code> (HER, su Excel de hermeticidad) o <code>correcciones_equipos.csv</code> (su corrección de experto) de Salud de Activos 2027. Primero se muestra; se guarda solo al confirmar.</p>
     <input type="file" accept=".csv" data-s27="archivo">
     <div data-s27="previa" class="s27-previa"></div>
   </div>
@@ -48,9 +48,9 @@ const MARCO = `
       <table class="s27-tabla">
         <thead><tr>
           <th>Subestación</th><th>Equipo</th><th>Tipo</th><th>Serie</th><th>Muestra</th>
-          <th title="Promedio de TDGC, CO, CO2 y C2H2">DGA</th><th title="0,8 × rigidez + 0,2 × IC">ADFQ</th>
+          <th title="0,7 × la mayor de TDGC y C2H2 + 0,3 × el promedio de CO y CO2">DGA</th><th title="0,8 × rigidez + 0,2 × IC">ADFQ</th>
           <th title="Años desde la fabricación hasta el año de corte (placa)">EDAD</th>
-          <th title="Furanos (2-FAL): nota del Excel 2026; si hay 2-FAL nuevo, se acumula al del Excel y se califica">FUR</th>
+          <th title="Furanos (2-FAL): el mayor entre el Excel 2026 y el 2-FAL nuevo; solo se suman si el aceite fue tratado">FUR</th>
           <th title="Cargabilidad SCADA, carga del periodo (cifra firme, o provisional que el Ingeniero aceptó)">CRG</th>
           <th title="Protecciones y telecontrol: nota «ESTUDIOS PYT» del Excel 2026">PYT</th>
           <th title="Hermeticidad: nota del Excel de hermeticidad del Ingeniero">HER</th>
@@ -62,7 +62,9 @@ const MARCO = `
     <p class="s27-ayuda">Índice de salud (MO.00418 Ed. 03, pesos AHP) = 26 % DGA + 26 % FUR + 14 % ADFQ + 14 % CRG + 8 % EDAD + 7 % HER + 5 % PYT;
       la condición es el índice al entero más cercano (menos de 1,5 → 1 … desde 4,5 → 5). Solo se calcula con las 7 variables.
       CO y CO2 se califican contra los límites IEEE C57.104-2019 que trae cada certificado (≤ Tabla 1 → 1 · ≤ Tabla 2 → 2 · ≤ 1,5 × Tabla 2 → 3 · ≤ 2 × Tabla 2 → 4 · más → 5).
-      Suben a mínimo 4: CRG en 5, y gases combustibles (TDGC + CO + C2H2) por encima de 4.630 ppm. FUR 4–5 y C2H2 en 5 van como aviso.
+      DGA = 0,7 × la mayor nota de TDGC y C2H2 + 0,3 × el promedio de CO y CO2; las notas entran con sus decimales y solo se redondea la condición.
+      Rigidez a 2 mm según la tensión del equipo (hasta 69 kV, o más). CRG: más de 100 % → 5 · 95–100 → 4 · 85–&lt; 95 → 3 · 70–&lt; 85 → 2 · menos → 1.
+      Suben a mínimo 4: CRG en 5, FUR en 4, C2H2 en 5 y gases combustibles (TDGC + CO + C2H2) por encima de 4.630 ppm. Van a 5: FUR en 5 y carga por encima de 110 %.
       EDAD: años desde la fabricación (placa) hasta el año de corte. CRG: carga del periodo de Cargabilidad SCADA (cifras firmes;
       una provisional queda «sin dato», salvo que el Ingeniero la acepte para ese equipo: entonces se dice debajo).</p>
   </div>`;
@@ -84,7 +86,7 @@ export async function montarSalud2027(raiz) {
     const e = equipos.get(String(m.xl_matricula || '').trim());
     if (!e || e.FUR == null) return `<span class="s27-sin" title="${esc(e?.fur_nota || '')}">sin dato</span>`;
     const sub = e.fur_acumulado_ppb != null
-      ? `${esc(e.fur_excel_ppb || '0')} + ${esc(e.fur_nuevo_ppb)} = ${String(e.fur_acumulado_ppb).replace('.', ',')} ppb`
+      ? `${String(e.fur_acumulado_ppb).replace('.', ',')} ppb · ${furSumado(e) ? `${esc(e.fur_excel_ppb || '0')} + ${esc(e.fur_nuevo_ppb)}` : `mayor de ${esc(e.fur_excel_ppb || '—')} y ${esc(e.fur_nuevo_ppb)}`}`
       : String(e.fur_fuente || '').startsWith('Reporte') ? `${esc(e.fur_excel_ppb)} ppb · su reporte` : 'Excel 2026'; // `§299`
     return `${chip(e.FUR)}<span class="s27-sub" title="${esc([e.fur_fuente, e.fur_reporte, e.fur_nota].filter(Boolean).join(' · '))}">${sub}</span>`;
   };
@@ -94,16 +96,16 @@ export async function montarSalud2027(raiz) {
     return `${chip(e.HER)}<span class="s27-sub" title="${esc([e.her_fuente, e.her_nota].filter(Boolean).join(' · '))}">su Excel</span>`;
   };
   const celdaIndice = (m) => {
-    const r = indiceSalud(notasDe(m), { c2h2: m.n_c2h2, correccion: correccionDe(m), gases: gasesCombustibles(m) });
+    const r = indiceSalud(notasDe(m), { c2h2: m.n_c2h2, correccion: correccionDe(m), gases: gasesCombustibles(m), crgPct: crgPctDe(m) });
     if (r.condicion == null) return `<span class="s27-sin">incompleto: falta ${esc(r.faltan.join(', '))}</span>`;
     const hi = String(Math.round(r.hi * 100) / 100).replace('.', ',');
     return `${chip(r.condicion)}<span class="s27-sub" title="Índice ${hi} → condición ${r.porPesos}">${ETIQUETA_CONDICION[r.condicion]}</span>` +
       (r.reclasificacion ? `<span class="s27-sub s27-reclas">${esc(r.reclasificacion)}</span>` : '') +
       r.avisos.map((a) => `<span class="s27-sub s27-aviso27">${esc(a)}</span>`).join('');
   };
-  // Macroactividades (`ADR-268`): seguimiento de su condición + lo que dispara cada variable, con el porqué.
+  // Macroactividades (`ADR-268`; la nota con decimales dispara por su banda, ADR-301): seguimiento de su condición + lo que dispara cada variable, con el porqué.
   const celdaMacro = (m) => {
-    const r = indiceSalud(notasDe(m), { c2h2: m.n_c2h2, correccion: correccionDe(m), gases: gasesCombustibles(m) });
+    const r = indiceSalud(notasDe(m), { c2h2: m.n_c2h2, correccion: correccionDe(m), gases: gasesCombustibles(m), crgPct: crgPctDe(m) });
     if (r.condicion == null) return '<span class="s27-sin">sin índice</span>';
     const e = equipos.get(String(m.xl_matricula || '').trim()) || {};
     const a = macroactividades(notasDe(m), { condicion: r.condicion, c2h2: m.n_c2h2, crgPct: e.crg_pct, hallazgo: e.her_hallazgo });
@@ -127,7 +129,7 @@ export async function montarSalud2027(raiz) {
   const detalleDe = (m) => {
     const e = equipos.get(String(m.xl_matricula || '').trim());
     const n = notasDe(m), gases = gasesCombustibles(m);
-    return htmlDetalle(m, e, n, indiceSalud(n, { c2h2: m.n_c2h2, correccion: correccionDe(m), gases }), gases);
+    return htmlDetalle(m, e, n, indiceSalud(n, { c2h2: m.n_c2h2, correccion: correccionDe(m), gases, crgPct: crgPctDe(m) }), gases);
   };
   /** Recuadro activo: 'todas' | 'equipo' | 'alerta' | 'obs'. Un clic filtra la tabla; otro clic, o «Ver todas», la devuelve. */
   let vista = 'todas';
@@ -147,10 +149,15 @@ export async function montarSalud2027(raiz) {
     const e = equipos.get(String(m.xl_matricula || '').trim());
     return e && e.correccion_condicion != null ? { condicion: e.correccion_condicion, justificacion: e.correccion_justificacion } : null;
   };
+  /** Carga del periodo (%) del equipo, solo si su CRG está calificada (una provisional no aceptada no reclasifica). */
+  const crgPctDe = (m) => {
+    const e = equipos.get(String(m.xl_matricula || '').trim());
+    return e && e.CRG != null ? e.crg_pct : null;
+  };
   const notasDe = (m) => {
     const e = equipos.get(String(m.xl_matricula || '').trim()) || {};
     const n = { DGA: m.DGA, ADFQ: m.ADFQ, EDAD: e.EDAD, FUR: e.FUR, CRG: e.CRG, PYT: e.PYT, HER: e.HER };
-    return { ...n, Salud: indiceSalud(n, { c2h2: m.n_c2h2, correccion: correccionDe(m), gases: gasesCombustibles(m) }).condicion };
+    return { ...n, Salud: indiceSalud(n, { c2h2: m.n_c2h2, correccion: correccionDe(m), gases: gasesCombustibles(m), crgPct: crgPctDe(m) }).condicion };
   };
   const boton = (clave, txt, on) =>
     `<button type="button" class="s27-chip${on ? ' s27-on' : ''}" data-s27-filtro="${clave}" aria-pressed="${on}">${txt}</button>`;

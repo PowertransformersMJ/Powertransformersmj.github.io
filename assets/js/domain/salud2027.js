@@ -74,12 +74,15 @@ export const idMuestra = (m) => `${m.recepcion}_${m.reporte}`;
 /** Dentro del alcance (sin zona = aún sin equipo: se muestra para no esconderlo). */
 export const enAlcance = (m) => !m.zona || ZONAS.includes(m.zona);
 
-/** Calificación entera 1..5 (también su color): SIEMPRE hacia arriba (decisión del Ingeniero, su 99 §3 y §9). null si no hay dato.
- *  Toda calificación se muestra ENTERA, sin decimales (`99 §248.9`). */
+/** Banda 1..5 de una nota (su color, los filtros y la alerta): el entero MÁS CERCANO, como la condición (Ed. 03, ADR-301).
+ *  La nota en sí conserva sus decimales. null si no hay dato. */
 export function banda(v) {
-  if (v == null || Number.isNaN(v)) return null;
-  return Math.min(5, Math.max(1, Math.ceil(v - 1e-9)));
+  const x = v == null || v === '' ? NaN : Number(v); // un texto «4» vale 4 (no «40.5»)
+  return Number.isNaN(x) ? null : Math.min(5, Math.max(1, Math.floor(x + 0.5 + 1e-9)));
 }
+
+/** Nota como se escribe: entera sin decimales («3») o con los suyos («1,45»). '' si no hay dato. */
+export const textoNota = (v) => (v == null || Number.isNaN(v) ? '' : String(Math.round(v * 100) / 100).replace('.', ','));
 
 /** Alerta: DGA o ADFQ con banda 4–5, o acetileno en 5 (nota técnica del Anexo). */
 export const enAlerta = (m) => (banda(m.DGA) ?? 0) >= 4 || (banda(m.ADFQ) ?? 0) >= 4 || m.n_c2h2 === 5;
@@ -105,7 +108,10 @@ const ORDEN_VARIABLES = Object.freeze(['DGA', 'ADFQ', 'EDAD', 'FUR', 'CRG', 'PYT
 /** Piso por gases combustibles muy altos (D-14): TDGC + CO + C2H2 por encima de este valor ⇒ condición mínimo 4. */
 export const PISO_GASES_PPM = 4630;
 
-/** Condición desde el HI: al entero MÁS CERCANO (D-09: < 1,5 → 1 … ≥ 4,5 → 5). Las notas de cada variable siguen enteras. */
+/** Por encima de esta carga (%) el equipo va a condición 5 (Anexo Ed. 03 §4.1.3, ADR-301). */
+export const CARGA_CONDICION_5 = 110;
+
+/** Condición desde el HI: al entero MÁS CERCANO (D-09: < 1,5 → 1 … ≥ 4,5 → 5). Es el único redondeo del índice. */
 export function condicionCercana(hi) {
   if (hi == null || Number.isNaN(hi)) return null;
   return Math.min(5, Math.max(1, Math.floor(hi + 0.5 + 1e-9)));
@@ -126,25 +132,31 @@ export function gasesCombustibles(m) {
   return g.includes(null) ? null : g[0] + g[1] + g[2];
 }
 
-/** Índice de salud con la Ed. 03 (D-09 y D-14 de su `99 §27`; aplicado en su `99 §30`).
- *  HI = Σ peso × nota (cada nota es la ENTERA que se ve). Condición = HI al entero MÁS CERCANO.
- *  Reclasificaciones (solo llevan a una condición más severa): CRG en 5 ⇒ mínimo 4; TDGC + CO + C2H2 > 4 630 ppm ⇒ mínimo 4.
- *  Las que el documento deja a juicio del Profesional NO se aplican; van como aviso: FUR 4–5 y C2H2 en 5.
+/** Índice de salud con la Ed. 03 del Anexo (ADR-297 y ADR-301; su `99 §30` y `§35`).
+ *  HI = Σ peso × nota, con los DECIMALES de cada nota. Condición = HI al entero MÁS CERCANO.
+ *  Reclasificaciones (solo llevan a una condición más severa): CRG en 5 ⇒ mínimo 4; carga > 110 % ⇒ 5;
+ *  TDGC + CO + C2H2 > 4 630 ppm ⇒ mínimo 4; FUR en 4 ⇒ mínimo 4 y en 5 ⇒ 5; C2H2 en 5 ⇒ mínimo 4.
  *  Corrección de experto (`99 §260`): si el Ingeniero fijó la condición, manda la suya y se muestra su justificación.
  *  Sin las 7 variables no hay índice: devuelve qué falta. */
-export function indiceSalud(notas, { c2h2, correccion, gases } = {}) {
-  const n = Object.fromEntries(ORDEN_VARIABLES.map((k) => [k, banda(notas?.[k])]));
+export function indiceSalud(notas, { c2h2, correccion, gases, crgPct } = {}) {
+  const n = Object.fromEntries(ORDEN_VARIABLES.map((k) => [k, banda(notas?.[k]) == null ? null : Math.min(5, Math.max(1, Number(notas[k])))]));
   const faltan = ORDEN_VARIABLES.filter((k) => n[k] == null); // mismo orden que las columnas de la tabla
   if (faltan.length) return { hi: null, condicion: null, faltan, avisos: [], reclasificacion: '' };
   const hi = Object.entries(PESOS).reduce((s, [k, w]) => s + w * n[k], 0);
   const porPesos = condicionCercana(hi);
   let condicion = porPesos;
   const motivos = [];
-  if (n.CRG === 5 && condicion < 4) { condicion = 4; motivos.push(`CRG en 5 ⇒ mínimo 4 (por pesos: ${porPesos})`); }
-  if (gases != null && gases > PISO_GASES_PPM && condicion < 4) {
-    condicion = 4;
-    motivos.push(`Gases combustibles ${Math.round(gases).toLocaleString('es-CO')} ppm > 4.630 ⇒ mínimo 4 (por pesos: ${porPesos})`);
-  }
+  const llevarA = (minimo, texto) => {
+    if (condicion >= minimo) return;
+    condicion = minimo;
+    motivos.push(`${texto} ⇒ ${minimo === 5 ? 'condición 5' : `mínimo ${minimo}`} (por pesos: ${porPesos})`);
+  };
+  const pct = crgPct == null || crgPct === '' ? null : Number(crgPct);
+  if (pct != null && pct > CARGA_CONDICION_5) llevarA(5, `Carga ${pct.toLocaleString('es-CO', { maximumFractionDigits: 1 })} % > ${CARGA_CONDICION_5} %`);
+  if (n.FUR >= 4) llevarA(n.FUR, `FUR en ${n.FUR}`);
+  if (n.CRG === 5) llevarA(4, 'CRG en 5');
+  if (gases != null && gases > PISO_GASES_PPM) llevarA(4, `Gases combustibles ${Math.round(gases).toLocaleString('es-CO')} ppm > 4.630`);
+  if (c2h2 === 5) llevarA(4, 'C2H2 en 5');
   let reclasificacion = motivos.join(' · ');
   // Corrección de experto (Anexo §4; su docs/40 §4): el Profesional fija la condición con justificación escrita, siempre visible.
   if (correccion && banda(correccion.condicion) != null) {
@@ -153,7 +165,6 @@ export function indiceSalud(notas, { c2h2, correccion, gases } = {}) {
       .filter(Boolean).join(' · ');
   }
   const avisos = [];
-  if (n.FUR >= 4 && !correccion) avisos.push(`FUR ${n.FUR}: puede llevarse a ${n.FUR} a su juicio`);
   if (c2h2 === 5) avisos.push('C2H2 5: monitoreo intensivo');
   return { hi, condicion, faltan: [], avisos, reclasificacion, porPesos };
 }
