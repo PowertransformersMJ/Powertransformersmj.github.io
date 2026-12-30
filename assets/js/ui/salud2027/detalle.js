@@ -98,11 +98,13 @@ function cardFUR(e) {
   if (!e || e.FUR == null) return sinDato('FUR · furanos', e?.fur_nota);
   const exc = ppm(e.fur_excel_ppb);
   const ac = e.fur_acumulado_ppb != null ? e.fur_acumulado_ppb : exc;
-  const filas = [['2-FAL en el Excel 2026', `${txt(e.fur_excel_ppb || '—')} ppb`, '']];
+  // Valor que el Ingeniero entregó para reemplazar el del Excel (`§299`): se dice de dónde sale.
+  const suReporte = String(e.fur_fuente || '').startsWith('Reporte');
+  const filas = [[suReporte ? '2-FAL de su reporte (reemplaza al Excel 2026)' : '2-FAL en el Excel 2026', `${txt(e.fur_excel_ppb || '—')} ppb`, '']];
   if (e.fur_nuevo_ppb) {
     filas.push([`2-FAL nuevo (cert. ${txt(e.fur_reporte)})`, `${txt(e.fur_nuevo_ppb)} ppb`, ''],
       ['<b>Acumulado</b>', `<b>${fmt(ac)} ppb</b>`, chip(e.FUR)]);
-  } else filas.push(['Sin 2-FAL nuevo en 2026: nota del Excel', '', chip(e.FUR)]);
+  } else filas.push([suReporte ? 'Nota de ese valor' : 'Sin 2-FAL nuevo en 2026: nota del Excel', '', chip(e.FUR)]);
   const ch = chedong(ac);
   if (ch) filas.push(['Grado de polimerización estimado (Chedong)', `DP ≈ ${fmt(ch.dp)}`, ''],
     ['Vida del papel utilizada (Chedong)', `≈ ${fmt(ch.vida)} %`, '']);
