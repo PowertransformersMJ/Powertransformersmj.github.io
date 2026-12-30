@@ -184,6 +184,9 @@ export async function montarSalud2027(raiz) {
       pasaFiltroNotas(notasDe(m), filtroNotas) && (!a || enAlerta(m)) &&
       (!t || [m.xl_subestacion, m.ubicacion, m.xl_matricula, m.serie].join(' ').toUpperCase().includes(t)))
       .sort(ordenPeorPrimero);
+    // El detalle ocupa el ancho VISIBLE de la tabla (no el de sus 15 columnas), ADR-298.
+    const env = raiz.querySelector('.s27-tabla-env');
+    if (env) raiz.style.setProperty('--s27-ancho', `${env.clientWidth}px`);
     q('cuerpo').innerHTML = vis.map((m) => `
       <tr class="s27-fila-eq${abiertos.has(idMuestra(m)) ? ' s27-abierta' : ''}" data-s27-fila="${esc(idMuestra(m))}" title="Clic para ver el detalle de cada variable">
         <td>${esc(m.xl_subestacion || m.ubicacion)}<span class="s27-sub">${esc(m.zona)}</span>
@@ -235,6 +238,10 @@ export async function montarSalud2027(raiz) {
     const id = tr.dataset.s27Fila;
     if (abiertos.has(id)) abiertos.delete(id); else abiertos.add(id);
     pintar();
+  });
+  window.addEventListener('resize', () => {
+    const env = raiz.querySelector('.s27-tabla-env');
+    if (env) raiz.style.setProperty('--s27-ancho', `${env.clientWidth}px`);
   });
   q('limpiar').addEventListener('click', () => {
     filtroTipo.clear(); VARIABLES_FILTRO.forEach((k) => filtroNotas[k].clear());
