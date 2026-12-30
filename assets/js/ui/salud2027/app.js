@@ -84,7 +84,7 @@ export async function montarSalud2027(raiz) {
     if (!e || e.FUR == null) return `<span class="s27-sin" title="${esc(e?.fur_nota || '')}">sin dato</span>`;
     const sub = e.fur_acumulado_ppb != null
       ? `${esc(e.fur_excel_ppb || '0')} + ${esc(e.fur_nuevo_ppb)} = ${String(e.fur_acumulado_ppb).replace('.', ',')} ppb`
-      : 'Excel 2026';
+      : String(e.fur_fuente || '').startsWith('Reporte') ? `${esc(e.fur_excel_ppb)} ppb · su reporte` : 'Excel 2026'; // `§299`
     return `${chip(e.FUR)}<span class="s27-sub" title="${esc([e.fur_fuente, e.fur_reporte, e.fur_nota].filter(Boolean).join(' · '))}">${sub}</span>`;
   };
   const celdaHER = (m) => {

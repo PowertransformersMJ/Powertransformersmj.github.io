@@ -31,6 +31,13 @@ describe('Salud 2027 · detalle por variable (ADR-298)', () => {
     assert.equal((h.match(/sin dato/g) || []).length, 8, 'las 8 tarjetas');
     assert.match(h, /incompleto: falta DGA, ADFQ, EDAD, FUR, CRG, PYT, HER/);
   });
+  test('un 2-FAL que el Ingeniero dio para reemplazar al Excel no se rotula «Excel 2026» (§299)', () => {
+    const r = { FUR: 1, fur_excel_ppb: '90', fur_fuente: 'Reporte entregado por el Ingeniero', fur_nota: 'reemplaza el del Excel' };
+    const h = htmlDetalle({}, r, {}, indiceSalud({}), null);
+    assert.match(h, /2-FAL de su reporte \(reemplaza al Excel 2026\)/); assert.match(h, /Nota de ese valor/);
+    assert.ok(!/2-FAL en el Excel 2026/.test(h));
+    assert.match(readFileSync('assets/js/ui/salud2027/app.js', 'utf8'), /ppb · su reporte/);
+  });
   test('Chedong: DP y % de vida desde el 2-FAL; bajo 14 ppb no se estima', () => {
     const c = chedong(3456);
     assert.equal(Math.round(c.dp), 293); assert.equal(Math.round(c.vida), 72);
