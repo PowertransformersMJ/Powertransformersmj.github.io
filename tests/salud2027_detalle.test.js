@@ -2,7 +2,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { htmlDetalle, chedong, ESCALAS, fmt } from '../assets/js/ui/salud2027/detalle.js';
+import { htmlDetalle, chedong, ESCALAS, fmt, escalaLimites } from '../assets/js/ui/salud2027/detalle.js';
 import { indiceSalud, gasesCombustibles } from '../assets/js/domain/salud2027.js';
 
 // Datos INVENTADOS (el repo es público: nada de certificados reales).
@@ -37,6 +37,15 @@ describe('Salud 2027 · detalle por variable (ADR-298)', () => {
     assert.match(h, /2-FAL de su reporte \(reemplaza al Excel 2026\)/); assert.match(h, /Nota de ese valor/);
     assert.ok(!/2-FAL en el Excel 2026/.test(h));
     assert.match(readFileSync('assets/js/ui/salud2027/app.js', 'utf8'), /ppb · su reporte/);
+  });
+  test('CO y CO2 con los límites IEEE del certificado (opción B, §34); sin límites, la escala fija y se dice', () => {
+    assert.deepEqual(escalaLimites('900', '1100').map((x) => x[1]), ['> 2.200', '1.650–2.200', '1.100–1.650', '900–1.100', '≤ 900']);
+    assert.equal(escalaLimites('', '1100'), null);
+    const conLim = { ...m, lim_co_t1: '900', lim_co_t2: '1100', lim_co2_t1: '5000', lim_co2_t2: '7000' };
+    const h = htmlDetalle(conLim, e, notas, indiceSalud(notas), 0);
+    assert.match(h, /CO \(ppm\) · límites IEEE C57\.104-2019 de su certificado: Tabla 1 = 900, Tabla 2 = 1\.100/);
+    assert.match(h, /CO2 \(ppm\) · límites IEEE C57\.104-2019 de su certificado: Tabla 1 = 5\.000, Tabla 2 = 7\.000/);
+    assert.match(htmlDetalle(m, e, notas, indiceSalud(notas), 0), /CO \(ppm, escala fija del documento\)/);
   });
   test('Chedong: DP y % de vida desde el 2-FAL; bajo 14 ppb no se estima', () => {
     const c = chedong(3456);
