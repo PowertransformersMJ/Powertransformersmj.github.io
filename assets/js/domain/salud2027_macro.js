@@ -22,7 +22,7 @@ const pct = (v) => `${(Math.round(v * 10) / 10).toFixed(1).replace('.', ',')} %`
 
 /**
  * Macroactividades de un equipo.
- * @param {object} notas  {DGA, ADFQ, EDAD, FUR, CRG, PYT, HER} 1..5; con decimales disparan por su entero más cercano (ADR-301)
+ * @param {object} notas  {DGA, ADFQ, EDAD, FUR, CRG, PYT, HER} 1..5; disparan por su nota entera (ADR-303)
  * @param {object} o      {condicion (1..5, ya con reclasificación y corrección), c2h2 (sub-nota 1..5), crgPct, hallazgo}
  * @returns {Array<{por:string, que:string}>}  [] si no hay condición (faltan variables).
  */
