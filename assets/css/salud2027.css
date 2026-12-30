@@ -55,3 +55,29 @@
 .s27-macro { min-width: 22rem; max-width: 30rem; font-size: .78rem; }
 .s27-macro-lista { margin: 0; padding-left: 1rem; }
 .s27-macro-lista li { margin: 0 0 .25rem; }
+
+/* Detalle por variable (ADR-298): un clic en la fila despliega una tarjeta por variable. */
+.s27-fila-eq { cursor: pointer; }
+.s27-fila-eq:hover > td { background: rgba(47,111,181,.05); }
+.s27-fila-eq.s27-abierta > td { background: rgba(47,111,181,.08); border-top: 2px solid var(--brand); }
+.s27-abre { color: var(--brand); font-weight: 600; white-space: nowrap; }
+.s27-fila-det > td { padding: .75rem; background: #f4f7fa; border-bottom: 3px solid var(--steel-dark); }
+.s27-det { position: sticky; left: 0; width: min(1400px, calc(100vw - 4rem)); display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: .75rem; text-align: left; white-space: normal; }
+.s27-det-card { background: #fff; border: 1px solid var(--bg-line); border-radius: 10px; padding: .75rem; }
+.s27-det-card header { display: flex; align-items: center; gap: .5rem; margin-bottom: .5rem; }
+.s27-det-card h4 { margin: 0; font-size: .95rem; flex: 1; color: var(--steel-dark); }
+.s27-det-card .s27-nota { min-width: 1.8rem; }
+.s27-det-t { width: 100%; border-collapse: collapse; font-size: .82rem; margin-bottom: .5rem; }
+.s27-det-t th { text-align: left; font-size: .7rem; color: var(--steel); border-bottom: 1px solid var(--bg-line); padding: .2rem .3rem; font-weight: 600; }
+.s27-det-t td { padding: .2rem .3rem; border-bottom: 1px solid #f0f2f5; }
+.s27-ind { padding-left: .9rem; color: var(--steel); }
+.s27-esc { margin-bottom: .4rem; }
+.s27-esc small { font-size: .7rem; color: var(--steel); }
+.s27-esc-b { display: flex; gap: 3px; margin-top: 2px; }
+.s27-esc-n { flex: 1; font-size: .66rem; text-align: center; padding: .2rem .1rem; border-radius: 4px; background: #f0f2f5; color: #778; }
+.s27-esc-n b { display: block; font-size: .75rem; }
+.s27-esc-n.s27-on { color: #fff; font-weight: 600; box-shadow: 0 0 0 2px var(--steel-dark); }
+.s27-esc-n.s27-on.s27-c3 { color: #222; }
+.s27-det-pie { font-size: .76rem; color: var(--steel-dark); margin: .4rem 0 0; background: #f4f7fa; padding: .4rem; border-radius: 6px; }
+.s27-apila { display: flex; height: 14px; border-radius: 4px; overflow: hidden; margin: .25rem 0 .6rem; }

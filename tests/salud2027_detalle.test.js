@@ -1,0 +1,47 @@
+// Salud de Activos 2027 · detalle por variable (ADR-298).
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { htmlDetalle, chedong, ESCALAS, fmt } from '../assets/js/ui/salud2027/detalle.js';
+import { indiceSalud, gasesCombustibles } from '../assets/js/domain/salud2027.js';
+
+// Datos INVENTADOS (el repo es público: nada de certificados reales).
+const m = { reporte: '900001', fecha_muestra: '2026-01-15', H2: '1200', CH4: '800', C2H4: '3,1', C2H6: '500', TDGC: 2503.1,
+  CO: '310', CO2: '2100', C2H2: '2,4', n_tdgc: 5, n_co: 3, n_co2: 2, n_c2h2: 1, DGA: 3,
+  RD: ' 22', TI: ' 27,0', NN: '<0,02', IC: '>1350', n_rd: 3, n_ic: null, ADFQ: 3 };
+const e = { EDAD: 2, ano_fab: 2010, edad_anos: 17, edad_corte: 2027, FUR: 1, fur_excel_ppb: '120', fur_nuevo_ppb: '45',
+  fur_reporte: '900002 (2026-01-15)', fur_acumulado_ppb: 165, CRG: 2, crg_pct: 62.5, crg_periodo: '2026-01_2026-12',
+  crg_clase: 'firme', crg_leido: '2026-12-10', PYT: 1, HER: 1 };
+const notas = { DGA: 3, ADFQ: 3, EDAD: 2, FUR: 1, CRG: 2, PYT: 1, HER: 1 };
+
+describe('Salud 2027 · detalle por variable (ADR-298)', () => {
+  test('cada variable con sus parámetros, su cálculo y el índice paso a paso', () => {
+    const g = gasesCombustibles(m);
+    const h = htmlDetalle(m, e, notas, indiceSalud(notas, { gases: g }), g);
+    for (const t of ['Índice de salud (Ed. 03)', 'DGA · gases disueltos', 'ADFQ · aceite', 'FUR · furanos', 'CRG · cargabilidad',
+      'EDAD', 'HER · hermeticidad', 'PYT · protecciones y telecontrol']) assert.ok(h.includes(t), t);
+    assert.match(h, /1200 ppm/); assert.match(h, /2\.503,1/);
+    assert.match(h, /DGA = \(5 \+ 3 \+ 2 \+ 1\) ÷ 4 = 2,75/);
+    assert.match(h, /el ADFQ da <b>3<\/b> en ambos casos/);
+    assert.match(h, /2,02 → 2/); assert.match(h, /2\.816 ppm \(≤ 4\.630\)/); assert.match(h, /ninguna/);
+    assert.match(h, /17 años/); assert.match(h, /62,5 %/); assert.match(h, /165 ppb/);
+  });
+  test('sin datos del equipo, cada tarjeta dice «sin dato» y no se rompe', () => {
+    const h = htmlDetalle({}, undefined, {}, indiceSalud({}), null);
+    assert.equal((h.match(/sin dato/g) || []).length, 8, 'las 8 tarjetas');
+    assert.match(h, /incompleto: falta DGA, ADFQ, EDAD, FUR, CRG, PYT, HER/);
+  });
+  test('Chedong: DP y % de vida desde el 2-FAL; bajo 14 ppb no se estima', () => {
+    const c = chedong(3456);
+    assert.equal(Math.round(c.dp), 293); assert.equal(Math.round(c.vida), 72);
+    assert.equal(chedong(13), null); assert.equal(chedong(null), null);
+  });
+  test('cada escala tiene sus 5 notas de 5 a 1 y los números van en formato colombiano', () => {
+    for (const [k, b] of Object.entries(ESCALAS)) assert.deepEqual(b.map((x) => x[0]), [5, 4, 3, 2, 1], k);
+    assert.equal(fmt(65597), '65.597'); assert.equal(fmt(2.5, 2), '2,50');
+  });
+  test('la tabla abre el detalle con un clic en la fila', () => {
+    const t = readFileSync('assets/js/ui/salud2027/app.js', 'utf8');
+    assert.match(t, /data-s27-fila=/); assert.match(t, /htmlDetalle\(/); assert.match(t, /s27-fila-det/);
+  });
+});

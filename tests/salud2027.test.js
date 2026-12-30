@@ -199,9 +199,9 @@ describe('Salud 2027 · HER e índice de salud con las 7 variables (`99 §259`)'
     assert.equal(uno.condicion, 1, 'con la Ed. 03 un equipo puede llegar a 1');
   });
   test('piso D-14: TDGC + CO + C2H2 > 4 630 ppm ⇒ mínimo 4; solo eleva', () => {
-    // Tres Palmas T1, reporte 110925: TDGC 33135,6 · CO 244 · C2H2 «6,7»
-    const g = gasesCombustibles({ TDGC: 33135.6, CO: '244', C2H2: '6,7' });
-    assert.equal(Math.round(g), 33386);
+    // Datos INVENTADOS (repo público): TDGC 5000,5 · CO 120 · C2H2 «1,5»
+    const g = gasesCombustibles({ TDGC: 5000.5, CO: '120', C2H2: '1,5' });
+    assert.equal(g, 5122);
     const n = { DGA: 3, ADFQ: 5, EDAD: 4, FUR: 2, CRG: 1, PYT: 1, HER: 1 }; // HI 2,58 → 3
     assert.equal(indiceSalud(n).condicion, 3);
     const r = indiceSalud(n, { gases: g });

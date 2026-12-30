@@ -5,6 +5,7 @@ import { collection, getDocs, doc, writeBatch, serverTimestamp }
   from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 import { getDbSafe } from '../../firebase-init.js';
 import { macroactividades } from '../../domain/salud2027_macro.js';
+import { htmlDetalle } from './detalle.js';
 import {
   COL_MUESTRAS, COL_EQUIPOS, TIPOS, FALTAN, leerCSV, normalizarMuestra, idMuestra, enAlcance, banda, enAlerta, ordenPeorPrimero,
   variableLoteEquipos, normalizarEquipo, idEquipo, VARIABLES_FILTRO, OPCIONES_NOTA, pasaFiltroNotas, notaFiltro as notaFiltroSalud, indiceSalud, gasesCombustibles, ETIQUETA_CONDICION
@@ -120,6 +121,13 @@ export async function montarSalud2027(raiz) {
       ? `<span class="s27-sub" title="${esc(e.crg_motivo)}">provisional, aceptada por el Ingeniero</span>` : '';
     return `${chip(e.CRG)}<span class="s27-sub">${String(e.crg_pct).replace('.', ',')} % · ${esc(String(e.crg_periodo || '').replace('_', ' a '))}</span>${acep}`;
   };
+  /** Detalle por variable (ADR-298): filas abiertas por id de muestra; un clic en la fila abre o cierra. */
+  const abiertos = new Set();
+  const detalleDe = (m) => {
+    const e = equipos.get(String(m.xl_matricula || '').trim());
+    const n = notasDe(m), gases = gasesCombustibles(m);
+    return htmlDetalle(m, e, n, indiceSalud(n, { c2h2: m.n_c2h2, correccion: correccionDe(m), gases }), gases);
+  };
   /** Recuadro activo: 'todas' | 'equipo' | 'alerta' | 'obs'. Un clic filtra la tabla; otro clic, o «Ver todas», la devuelve. */
   let vista = 'todas';
   const VISTAS = {
@@ -177,8 +185,9 @@ export async function montarSalud2027(raiz) {
       (!t || [m.xl_subestacion, m.ubicacion, m.xl_matricula, m.serie].join(' ').toUpperCase().includes(t)))
       .sort(ordenPeorPrimero);
     q('cuerpo').innerHTML = vis.map((m) => `
-      <tr>
-        <td>${esc(m.xl_subestacion || m.ubicacion)}<span class="s27-sub">${esc(m.zona)}</span></td>
+      <tr class="s27-fila-eq${abiertos.has(idMuestra(m)) ? ' s27-abierta' : ''}" data-s27-fila="${esc(idMuestra(m))}" title="Clic para ver el detalle de cada variable">
+        <td>${esc(m.xl_subestacion || m.ubicacion)}<span class="s27-sub">${esc(m.zona)}</span>
+          <span class="s27-sub s27-abre">${abiertos.has(idMuestra(m)) ? '▲ Ocultar detalle' : '▼ Ver detalle'}</span></td>
         <td>${esc(m.xl_matricula) || '<span class="s27-sin">sin equipo</span>'}</td>
         <td>${esc(TIPOS[m.xl_hoja] || m.xl_hoja)}</td>
         <td>${esc(m.serie)}</td>
@@ -193,7 +202,7 @@ export async function montarSalud2027(raiz) {
         <td class="s27-indice">${celdaIndice(m)}</td>
         <td class="s27-macro">${celdaMacro(m)}</td>
         <td class="s27-duda">${esc(m.dudas)}</td>
-      </tr>`).join('') || `<tr><td colspan="15" class="s27-sin">${muestras.length ? 'No hay muestras con este filtro.' : 'Aún no hay muestras cargadas.'}</td></tr>`;
+      </tr>${abiertos.has(idMuestra(m)) ? `<tr class="s27-fila-det"><td colspan="15">${detalleDe(m)}</td></tr>` : ''}`).join('') || `<tr><td colspan="15" class="s27-sin">${muestras.length ? 'No hay muestras con este filtro.' : 'Aún no hay muestras cargadas.'}</td></tr>`;
     q('resumen').innerHTML = Object.entries(VISTAS).map(([k, v]) => `
       <button type="button" class="s27-kpi${k === 'alerta' ? ' s27-alerta' : ''}${k === vista ? ' s27-activo' : ''}"
         data-s27-kpi="${k}" aria-pressed="${k === vista}" title="Ver el detalle en la tabla">
@@ -218,6 +227,13 @@ export async function montarSalud2027(raiz) {
     const s = k === 'tipo' ? filtroTipo : filtroNotas[k];
     if (s.has(o)) s.delete(o); else s.add(o);
     if (k === 'tipo' && !filtroTipo.size) filtroNotas.Salud.clear(); // sin tipo no hay fila de estado: no queda un filtro oculto
+    pintar();
+  });
+  raiz.addEventListener('click', (e) => {
+    const tr = e.target.closest('[data-s27-fila]');
+    if (!tr || !raiz.contains(tr) || e.target.closest('a, button, input, select')) return;
+    const id = tr.dataset.s27Fila;
+    if (abiertos.has(id)) abiertos.delete(id); else abiertos.add(id);
     pintar();
   });
   q('limpiar').addEventListener('click', () => {
