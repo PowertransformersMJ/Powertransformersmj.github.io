@@ -84,3 +84,7 @@
 .s27-esc-n.s27-on.s27-c3 { color: #222; }
 .s27-det-pie { font-size: .76rem; color: var(--steel-dark); margin: .4rem 0 0; background: #f4f7fa; padding: .4rem; border-radius: 6px; }
 .s27-apila { display: flex; height: 14px; border-radius: 4px; overflow: hidden; margin: .25rem 0 .6rem; }
+
+/* ADR-304: peso de cada variable en su encabezado; índice y estado de salud en líneas propias. */
+.s27-peso { display: block; font-size: .7rem; font-weight: 400; color: var(--steel); }
+.s27-linea { display: block; margin-bottom: .2rem; white-space: nowrap; }

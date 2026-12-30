@@ -74,14 +74,14 @@ export const idMuestra = (m) => `${m.recepcion}_${m.reporte}`;
 /** Dentro del alcance (sin zona = aún sin equipo: se muestra para no esconderlo). */
 export const enAlcance = (m) => !m.zona || ZONAS.includes(m.zona);
 
-/** Nota ENTERA 1..5: el entero MÁS CERCANO (3,5 → 4). Es la que se muestra, colorea, filtra y entra al índice (ADR-303).
- *  DGA y ADFQ se guardan con el decimal de su fórmula para que el detalle enseñe el paso. null si no hay dato. */
+/** Banda 1..5 de una nota (su color, los filtros y la alerta): el entero MÁS CERCANO, como la condición (Ed. 03, ADR-301).
+ *  La nota en sí conserva sus decimales. null si no hay dato. */
 export function banda(v) {
   const x = v == null || v === '' ? NaN : Number(v); // un texto «4» vale 4 (no «40.5»)
   return Number.isNaN(x) ? null : Math.min(5, Math.max(1, Math.floor(x + 0.5 + 1e-9)));
 }
 
-/** Resultado de la fórmula de una nota, antes de redondear: «1,45», «3». Solo para el detalle. '' si no hay dato. */
+/** Nota como se escribe: entera sin decimales («3») o con los suyos («1,45»). '' si no hay dato. */
 export const textoNota = (v) => (v == null || Number.isNaN(v) ? '' : String(Math.round(v * 100) / 100).replace('.', ','));
 
 /** Alerta: DGA o ADFQ con banda 4–5, o acetileno en 5 (nota técnica del Anexo). */
@@ -111,7 +111,7 @@ export const PISO_GASES_PPM = 4630;
 /** Por encima de esta carga (%) el equipo va a condición 5 (Anexo Ed. 03 §4.1.3, ADR-301). */
 export const CARGA_CONDICION_5 = 110;
 
-/** Condición desde el HI: al entero MÁS CERCANO (D-09: < 1,5 → 1 … ≥ 4,5 → 5). */
+/** Condición desde el HI: al entero MÁS CERCANO (D-09: < 1,5 → 1 … ≥ 4,5 → 5). Es el único redondeo del índice. */
 export function condicionCercana(hi) {
   if (hi == null || Number.isNaN(hi)) return null;
   return Math.min(5, Math.max(1, Math.floor(hi + 0.5 + 1e-9)));
@@ -132,14 +132,14 @@ export function gasesCombustibles(m) {
   return g.includes(null) ? null : g[0] + g[1] + g[2];
 }
 
-/** Índice de salud con la Ed. 03 del Anexo (ADR-297, ADR-301 y ADR-303; su `99 §30`, `§35` y `§36`).
- *  HI = Σ peso × nota ENTERA (DGA y ADFQ se redondean antes, al más cercano). Condición = HI al entero MÁS CERCANO.
+/** Índice de salud con la Ed. 03 del Anexo (ADR-297 y ADR-301; su `99 §30` y `§35`).
+ *  HI = Σ peso × nota, con los DECIMALES de cada nota. Condición = HI al entero MÁS CERCANO.
  *  Reclasificaciones (solo llevan a una condición más severa): CRG en 5 ⇒ mínimo 4; carga > 110 % ⇒ 5;
  *  TDGC + CO + C2H2 > 4 630 ppm ⇒ mínimo 4; FUR en 4 ⇒ mínimo 4 y en 5 ⇒ 5; C2H2 en 5 ⇒ mínimo 4.
  *  Corrección de experto (`99 §260`): si el Ingeniero fijó la condición, manda la suya y se muestra su justificación.
  *  Sin las 7 variables no hay índice: devuelve qué falta. */
 export function indiceSalud(notas, { c2h2, correccion, gases, crgPct } = {}) {
-  const n = Object.fromEntries(ORDEN_VARIABLES.map((k) => [k, banda(notas?.[k])]));
+  const n = Object.fromEntries(ORDEN_VARIABLES.map((k) => [k, banda(notas?.[k]) == null ? null : Math.min(5, Math.max(1, Number(notas[k])))]));
   const faltan = ORDEN_VARIABLES.filter((k) => n[k] == null); // mismo orden que las columnas de la tabla
   if (faltan.length) return { hi: null, condicion: null, faltan, avisos: [], reclasificacion: '' };
   const hi = Object.entries(PESOS).reduce((s, [k, w]) => s + w * n[k], 0);
