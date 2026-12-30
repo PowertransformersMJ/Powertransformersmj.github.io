@@ -21,10 +21,10 @@ describe('Salud 2027 · detalle por variable (ADR-298)', () => {
     for (const t of ['Índice de salud (Ed. 03)', 'DGA · gases disueltos', 'ADFQ · aceite', 'FUR · furanos', 'CRG · cargabilidad',
       'EDAD', 'HER · hermeticidad', 'PYT · protecciones y telecontrol']) assert.ok(h.includes(t), t);
     assert.match(h, /1200 ppm/); assert.match(h, /2\.503,1/);
-    assert.match(h, /DGA = 0,7 × 5 \+ 0,3 × 2,5 = <b>4,25<\/b>/);
-    assert.match(h, /ADFQ = 0,8 × 5 \+ 0,2 × 2 = <b>4,4<\/b> · NN «<?(&lt;)?0,02»: .*se usa la nota más severa \(2\)/);
+    assert.match(h, /DGA = 0,7 × 5 \+ 0,3 × 2,5 = 4,25 → al entero más cercano = <b>4<\/b>/);
+    assert.match(h, /ADFQ = 0,8 × 5 \+ 0,2 × 2 = 4,4 → al entero más cercano = <b>4<\/b> · NN «<?(&lt;)?0,02»: .*se usa la nota más severa \(2\)/);
     assert.match(h, /34,5 kV \(hasta 69 kV\)/);
-    assert.match(h, /2,54 → 3/); assert.match(h, /2\.816 ppm \(≤ 4\.630\)/); assert.match(h, /ninguna/);
+    assert.match(h, /2,42 → 2/); assert.match(h, /2\.816 ppm \(≤ 4\.630\)/); assert.match(h, /ninguna/);
     assert.match(h, /17 años/); assert.match(h, /72,5 %/); assert.match(h, /120 ppb/); assert.match(h, /el mayor/);
   });
   test('sin datos del equipo, cada tarjeta dice «sin dato» y no se rompe', () => {

@@ -8,7 +8,9 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 /** Número en formato colombiano (1.234,5). */
 export const fmt = (v, d = 0) => (v == null || Number.isNaN(v) ? '—'
   : Number(v).toLocaleString('es-CO', { minimumFractionDigits: d, maximumFractionDigits: d }));
-const chip = (v) => { const b = banda(v); return b == null ? '<span class="s27-sin">—</span>' : `<span class="s27-nota s27-c${b}">${textoNota(v)}</span>`; };
+const chip = (v) => { const b = banda(v); return b == null ? '<span class="s27-sin">—</span>' : `<span class="s27-nota s27-c${b}">${b}</span>`; };
+/** Resultado de la fórmula y la nota entera que sale de él: «3,8 → 4»; si ya es entero, solo «3» (ADR-303). */
+const conRedondeo = (v) => (Number(v) === banda(v) ? `<b>${banda(v)}</b>` : `${textoNota(v)} → al entero más cercano = <b>${banda(v)}</b>`);
 
 /** Escalas 1–5 por variable (de 5 a 1), como en su docs/40 §3. */
 export const ESCALAS = Object.freeze({
@@ -83,7 +85,7 @@ function cardDGA(m) {
     tabla(filas) + escala('TDGC', m.n_tdgc, 'TDGC (ppm)') + escalaGas(m, 'CO', m.n_co) +
     escalaGas(m, 'CO2', m.n_co2) + escala('C2H2', m.n_c2h2, 'C2H2 (ppm)'),
     `Gases de falla = mayor de TDGC (${m.n_tdgc}) y C2H2 (${m.n_c2h2}) = ${falla} · Gases térmicos = promedio de CO (${m.n_co}) y CO2 (${m.n_co2}) = ${textoNota(termicos)} · ` +
-    `DGA = 0,7 × ${falla} + 0,3 × ${textoNota(termicos)} = <b>${textoNota(m.DGA)}</b> · Certificado ${txt(m.reporte)} · muestra ${txt(m.fecha_muestra)}`);
+    `DGA = 0,7 × ${falla} + 0,3 × ${textoNota(termicos)} = ${conRedondeo(m.DGA)} · Certificado ${txt(m.reporte)} · muestra ${txt(m.fecha_muestra)}`);
 }
 
 function cardADFQ(m) {
@@ -97,7 +99,7 @@ function cardADFQ(m) {
     ['<b>Índice de calidad</b> IC = TI ÷ NN', txt(m.IC), nic != null ? chip(nic) : '<span class="s27-sin">—</span>']
   ];
   const pie = nic != null && m.n_rd != null
-    ? `ADFQ = 0,8 × ${m.n_rd} + 0,2 × ${nic} = <b>${textoNota(m.ADFQ)}</b>${incierto ? ` · NN «${txt(m.NN)}»: el IC solo se sabe «mayor que»; se usa la nota más severa (${nic})` : ''}`
+    ? `ADFQ = 0,8 × ${m.n_rd} + 0,2 × ${nic} = ${conRedondeo(m.ADFQ)}${incierto ? ` · NN «${txt(m.NN)}»: el IC solo se sabe «mayor que»; se usa la nota más severa (${nic})` : ''}`
     : 'Falta la nota de la rigidez o la del IC';
   return tarjeta('ADFQ · aceite', m.ADFQ,
     tabla(filas) + escala(alta ? 'RD_ALTA' : 'RD', m.n_rd, `Rigidez (kV) · equipo de ${kv == null ? 'hasta 69 kV' : `${txt(m.kv)} kV (${alta ? 'más de 69 kV' : 'hasta 69 kV'})`}`) + (nic != null ? escala('IC', nic, 'IC') : ''), pie);
@@ -153,9 +155,9 @@ function cardPYT(e) {
 function cardIndice(notas, r, gases) {
   if (r.condicion == null) return sinDato('Índice de salud (Ed. 03)', `incompleto: falta ${r.faltan.join(', ')}`);
   const orden = Object.entries(PESOS).sort((a, b) => b[1] - a[1]);
-  const filas = orden.map(([k, w]) => [k, chip(notas[k]), `${fmt(w * 100)} %`, fmt(w * notas[k], 2)]);
+  const filas = orden.map(([k, w]) => [k, chip(notas[k]), `${fmt(w * 100)} %`, fmt(w * banda(notas[k]), 2)]);
   filas.push(['<b>Índice (HI)</b>', '', '100 %', `<b>${fmt(r.hi, 2)}</b>`]);
-  const barra = orden.map(([k, w]) => `<span class="s27-c${banda(notas[k])}" style="width:${(100 * w * notas[k] / r.hi).toFixed(1)}%" title="${k}"></span>`).join('');
+  const barra = orden.map(([k, w]) => `<span class="s27-c${banda(notas[k])}" style="width:${(100 * w * banda(notas[k]) / r.hi).toFixed(1)}%" title="${k}"></span>`).join('');
   const pasos = tabla([
     ['HI al entero más cercano', `${fmt(r.hi, 2)} → ${r.porPesos}`],
     ['Gases combustibles TDGC + CO + C2H2', gases == null ? 'sin dato' : `${fmt(gases)} ppm ${gases > PISO_GASES_PPM ? `<b>&gt; ${fmt(PISO_GASES_PPM)}</b>` : `(≤ ${fmt(PISO_GASES_PPM)})`}`],

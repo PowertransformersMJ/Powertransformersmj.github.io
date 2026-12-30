@@ -8,7 +8,7 @@ import { macroactividades } from '../../domain/salud2027_macro.js';
 import { htmlDetalle, furSumado } from './detalle.js';
 import {
   COL_MUESTRAS, COL_EQUIPOS, TIPOS, FALTAN, leerCSV, normalizarMuestra, idMuestra, enAlcance, banda, enAlerta, ordenPeorPrimero,
-  variableLoteEquipos, normalizarEquipo, idEquipo, VARIABLES_FILTRO, OPCIONES_NOTA, pasaFiltroNotas, notaFiltro as notaFiltroSalud, indiceSalud, gasesCombustibles, textoNota, ETIQUETA_CONDICION
+  variableLoteEquipos, normalizarEquipo, idEquipo, VARIABLES_FILTRO, OPCIONES_NOTA, pasaFiltroNotas, notaFiltro as notaFiltroSalud, indiceSalud, gasesCombustibles, ETIQUETA_CONDICION
 } from '../../domain/salud2027.js';
 
 function esperarSesion(ms = 30000) {
@@ -20,11 +20,11 @@ function esperarSesion(ms = 30000) {
 }
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-/** Nota con sus decimales (Ed. 03, ADR-301: reemplaza el «siempre entera» de `99 §248.9`); el color es el del entero más cercano. */
+/** Nota ENTERA, al más cercano, la misma que entra al índice (ADR-303). */
 function chip(v) {
   const b = banda(v);
   if (b == null) return '<span class="s27-sin">sin dato</span>';
-  return `<span class="s27-nota s27-c${b}">${textoNota(v)}</span>`;
+  return `<span class="s27-nota s27-c${b}">${b}</span>`;
 }
 
 const MARCO = `
@@ -62,7 +62,7 @@ const MARCO = `
     <p class="s27-ayuda">Índice de salud (MO.00418 Ed. 03, pesos AHP) = 26 % DGA + 26 % FUR + 14 % ADFQ + 14 % CRG + 8 % EDAD + 7 % HER + 5 % PYT;
       la condición es el índice al entero más cercano (menos de 1,5 → 1 … desde 4,5 → 5). Solo se calcula con las 7 variables.
       CO y CO2 se califican contra los límites IEEE C57.104-2019 que trae cada certificado (≤ Tabla 1 → 1 · ≤ Tabla 2 → 2 · ≤ 1,5 × Tabla 2 → 3 · ≤ 2 × Tabla 2 → 4 · más → 5).
-      DGA = 0,7 × la mayor nota de TDGC y C2H2 + 0,3 × el promedio de CO y CO2; las notas entran con sus decimales y solo se redondea la condición.
+      DGA = 0,7 × la mayor nota de TDGC y C2H2 + 0,3 × el promedio de CO y CO2; DGA y ADFQ se redondean al entero más cercano antes de calcular el índice, y la condición también va al más cercano.
       Rigidez a 2 mm según la tensión del equipo (hasta 69 kV, o más). CRG: más de 100 % → 5 · 95–100 → 4 · 85–&lt; 95 → 3 · 70–&lt; 85 → 2 · menos → 1.
       Suben a mínimo 4: CRG en 5, FUR en 4, C2H2 en 5 y gases combustibles (TDGC + CO + C2H2) por encima de 4.630 ppm. Van a 5: FUR en 5 y carga por encima de 110 %.
       EDAD: años desde la fabricación (placa) hasta el año de corte. CRG: carga del periodo de Cargabilidad SCADA (cifras firmes;
