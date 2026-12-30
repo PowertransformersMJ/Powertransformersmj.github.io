@@ -8,7 +8,7 @@ import { macroactividades } from '../../domain/salud2027_macro.js';
 import { htmlDetalle, furSumado } from './detalle.js';
 import {
   COL_MUESTRAS, COL_EQUIPOS, TIPOS, FALTAN, leerCSV, normalizarMuestra, idMuestra, enAlcance, banda, enAlerta, ordenPeorPrimero,
-  variableLoteEquipos, normalizarEquipo, idEquipo, VARIABLES_FILTRO, OPCIONES_NOTA, pasaFiltroNotas, notaFiltro as notaFiltroSalud, indiceSalud, gasesCombustibles, ETIQUETA_CONDICION
+  variableLoteEquipos, normalizarEquipo, idEquipo, VARIABLES_FILTRO, OPCIONES_NOTA, pasaFiltroNotas, notaFiltro as notaFiltroSalud, indiceSalud, gasesCombustibles, textoNota, ETIQUETA_CONDICION, PESOS
 } from '../../domain/salud2027.js';
 
 function esperarSesion(ms = 30000) {
@@ -20,12 +20,15 @@ function esperarSesion(ms = 30000) {
 }
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-/** Nota ENTERA, al más cercano, la misma que entra al índice (ADR-303). */
+/** Nota con sus decimales (Ed. 03, ADR-301: reemplaza el «siempre entera» de `99 §248.9`); el color es el del entero más cercano. */
 function chip(v) {
   const b = banda(v);
   if (b == null) return '<span class="s27-sin">sin dato</span>';
-  return `<span class="s27-nota s27-c${b}">${b}</span>`;
+  return `<span class="s27-nota s27-c${b}">${textoNota(v)}</span>`;
 }
+
+/** Peso de cada variable para su encabezado (ADR-304): «26 %». */
+const PESO_TXT = Object.fromEntries(Object.entries(PESOS).map(([k, w]) => [k, `${Math.round(w * 100)} %`]));
 
 const MARCO = `
   <div class="s27-carga" data-s27="carga" hidden>
@@ -48,12 +51,12 @@ const MARCO = `
       <table class="s27-tabla">
         <thead><tr>
           <th>Subestación</th><th>Equipo</th><th>Tipo</th><th>Serie</th><th>Muestra</th>
-          <th title="0,7 × la mayor de TDGC y C2H2 + 0,3 × el promedio de CO y CO2">DGA</th><th title="0,8 × rigidez + 0,2 × IC">ADFQ</th>
-          <th title="Años desde la fabricación hasta el año de corte (placa)">EDAD</th>
-          <th title="Furanos (2-FAL): el mayor entre el Excel 2026 y el 2-FAL nuevo; solo se suman si el aceite fue tratado">FUR</th>
-          <th title="Cargabilidad SCADA, carga del periodo (cifra firme, o provisional que el Ingeniero aceptó)">CRG</th>
-          <th title="Protecciones y telecontrol: nota «ESTUDIOS PYT» del Excel 2026">PYT</th>
-          <th title="Hermeticidad: nota del Excel de hermeticidad del Ingeniero">HER</th>
+          <th title="0,7 × la mayor de TDGC y C2H2 + 0,3 × el promedio de CO y CO2">DGA<small class="s27-peso">peso ${PESO_TXT.DGA}</small></th><th title="0,8 × rigidez + 0,2 × IC">ADFQ<small class="s27-peso">peso ${PESO_TXT.ADFQ}</small></th>
+          <th title="Años desde la fabricación hasta el año de corte (placa)">EDAD<small class="s27-peso">peso ${PESO_TXT.EDAD}</small></th>
+          <th title="Furanos (2-FAL): el mayor entre el Excel 2026 y el 2-FAL nuevo; solo se suman si el aceite fue tratado">FUR<small class="s27-peso">peso ${PESO_TXT.FUR}</small></th>
+          <th title="Cargabilidad SCADA, carga del periodo (cifra firme, o provisional que el Ingeniero aceptó)">CRG<small class="s27-peso">peso ${PESO_TXT.CRG}</small></th>
+          <th title="Protecciones y telecontrol: nota «ESTUDIOS PYT» del Excel 2026">PYT<small class="s27-peso">peso ${PESO_TXT.PYT}</small></th>
+          <th title="Hermeticidad: nota del Excel de hermeticidad del Ingeniero">HER<small class="s27-peso">peso ${PESO_TXT.HER}</small></th>
           <th>Índice de salud</th><th title="MO.00418 Anexo §4.3: seguimiento de su condición + lo que dispara cada variable">Macroactividades</th><th>Observaciones</th>
         </tr></thead>
         <tbody data-s27="cuerpo"><tr><td colspan="15" class="s27-sin">Cargando…</td></tr></tbody>
@@ -62,7 +65,7 @@ const MARCO = `
     <p class="s27-ayuda">Índice de salud (MO.00418 Ed. 03, pesos AHP) = 26 % DGA + 26 % FUR + 14 % ADFQ + 14 % CRG + 8 % EDAD + 7 % HER + 5 % PYT;
       la condición es el índice al entero más cercano (menos de 1,5 → 1 … desde 4,5 → 5). Solo se calcula con las 7 variables.
       CO y CO2 se califican contra los límites IEEE C57.104-2019 que trae cada certificado (≤ Tabla 1 → 1 · ≤ Tabla 2 → 2 · ≤ 1,5 × Tabla 2 → 3 · ≤ 2 × Tabla 2 → 4 · más → 5).
-      DGA = 0,7 × la mayor nota de TDGC y C2H2 + 0,3 × el promedio de CO y CO2; DGA y ADFQ se redondean al entero más cercano antes de calcular el índice, y la condición también va al más cercano.
+      DGA = 0,7 × la mayor nota de TDGC y C2H2 + 0,3 × el promedio de CO y CO2. Solo DGA y ADFQ pueden llevar decimal; el índice de salud se expresa en entero, al más cercano.
       Rigidez a 2 mm según la tensión del equipo (hasta 69 kV, o más). CRG: más de 100 % → 5 · 95–100 → 4 · 85–&lt; 95 → 3 · 70–&lt; 85 → 2 · menos → 1.
       Suben a mínimo 4: CRG en 5, FUR en 4, C2H2 en 5 y gases combustibles (TDGC + CO + C2H2) por encima de 4.630 ppm. Van a 5: FUR en 5 y carga por encima de 110 %.
       EDAD: años desde la fabricación (placa) hasta el año de corte. CRG: carga del periodo de Cargabilidad SCADA (cifras firmes;
@@ -98,8 +101,9 @@ export async function montarSalud2027(raiz) {
   const celdaIndice = (m) => {
     const r = indiceSalud(notasDe(m), { c2h2: m.n_c2h2, correccion: correccionDe(m), gases: gasesCombustibles(m), crgPct: crgPctDe(m) });
     if (r.condicion == null) return `<span class="s27-sin">incompleto: falta ${esc(r.faltan.join(', '))}</span>`;
-    const hi = String(Math.round(r.hi * 100) / 100).replace('.', ',');
-    return `${chip(r.condicion)}<span class="s27-sub" title="Índice ${hi} → condición ${r.porPesos}">${ETIQUETA_CONDICION[r.condicion]}</span>` +
+    // ADR-304: el índice se ve en ENTERO (criterio: al entero más cercano), luego el estado de salud; sin la fórmula.
+    return `<span class="s27-linea">Índice de salud: ${chip(r.porPesos)}</span>` +
+      `<span class="s27-linea">Estado de salud: ${chip(r.condicion)} <b>${ETIQUETA_CONDICION[r.condicion]}</b></span>` +
       (r.reclasificacion ? `<span class="s27-sub s27-reclas">${esc(r.reclasificacion)}</span>` : '') +
       r.avisos.map((a) => `<span class="s27-sub s27-aviso27">${esc(a)}</span>`).join('');
   };

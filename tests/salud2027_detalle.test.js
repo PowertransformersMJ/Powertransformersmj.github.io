@@ -21,10 +21,10 @@ describe('Salud 2027 · detalle por variable (ADR-298)', () => {
     for (const t of ['Índice de salud (Ed. 03)', 'DGA · gases disueltos', 'ADFQ · aceite', 'FUR · furanos', 'CRG · cargabilidad',
       'EDAD', 'HER · hermeticidad', 'PYT · protecciones y telecontrol']) assert.ok(h.includes(t), t);
     assert.match(h, /1200 ppm/); assert.match(h, /2\.503,1/);
-    assert.match(h, /DGA = 0,7 × 5 \+ 0,3 × 2,5 = 4,25 → al entero más cercano = <b>4<\/b>/);
-    assert.match(h, /ADFQ = 0,8 × 5 \+ 0,2 × 2 = 4,4 → al entero más cercano = <b>4<\/b> · NN «<?(&lt;)?0,02»: .*se usa la nota más severa \(2\)/);
+    assert.match(h, /DGA = 0,7 × 5 \+ 0,3 × 2,5 = <b>4,25<\/b>/);
+    assert.match(h, /ADFQ = 0,8 × 5 \+ 0,2 × 2 = <b>4,4<\/b> · NN «<?(&lt;)?0,02»: .*se usa la nota más severa \(2\)/);
     assert.match(h, /34,5 kV \(hasta 69 kV\)/);
-    assert.match(h, /2,42 → 2/); assert.match(h, /2\.816 ppm \(≤ 4\.630\)/); assert.match(h, /ninguna/);
+    assert.match(h, /Índice de salud \(entero más cercano\)<\/td><td><span class="s27-nota s27-c3">3<\/span>/); assert.ok(!/2,54/.test(h), 'el índice no se muestra con decimales (ADR-304)'); assert.match(h, /2\.816 ppm \(≤ 4\.630\)/); assert.match(h, /ninguna/);
     assert.match(h, /17 años/); assert.match(h, /72,5 %/); assert.match(h, /120 ppb/); assert.match(h, /el mayor/);
   });
   test('sin datos del equipo, cada tarjeta dice «sin dato» y no se rompe', () => {
@@ -51,6 +51,11 @@ describe('Salud 2027 · detalle por variable (ADR-298)', () => {
   test('equipo de más de 69 kV: su propia escala de rigidez; un aceite tratado sí suma (ADR-301)', () => {
     const h = htmlDetalle({ ...m, kv: '110' }, { ...e, fur_fuente: 'Excel 2026 + 2-FAL del certificado (suma: aceite tratado)' }, notas, indiceSalud(notas), 0);
     assert.match(h, /110 kV \(más de 69 kV\)/); assert.match(h, /≥ 52/); assert.match(h, /<b>Suma<\/b>/);
+  });
+  test('la tabla muestra el peso en el encabezado y el índice entero antes del estado de salud (ADR-304)', () => {
+    const t = readFileSync('assets/js/ui/salud2027/app.js', 'utf8');
+    assert.match(t, /peso \$\{PESO_TXT\.DGA\}/); assert.match(t, /Índice de salud: \$\{chip\(r\.porPesos\)\}/);
+    assert.match(t, /Estado de salud: \$\{chip\(r\.condicion\)\}/); assert.ok(!/title="Índice \$\{hi\}/.test(t));
   });
   test('Chedong: DP y % de vida desde el 2-FAL; bajo 14 ppb no se estima', () => {
     const c = chedong(3456);

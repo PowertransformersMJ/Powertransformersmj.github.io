@@ -72,12 +72,11 @@ describe('Salud 2027 · los recuadros llevan al detalle con un clic (`99 §248.8
   });
 });
 
-describe('Salud 2027 · notas ENTERAS en pantalla; el decimal, solo en el detalle (ADR-303)', () => {
-  test('la pantalla muestra la nota entera, nunca toFixed ni textoNota', () => {
+describe('Salud 2027 · notas con sus decimales, coma y sin ceros de más (Ed. 03, ADR-301)', () => {
+  test('la pantalla muestra la nota con textoNota, nunca toFixed', () => {
     const t = readFileSync('assets/js/ui/salud2027/app.js', 'utf8');
     assert.ok(!/toFixed\(/.test(t), 'no debe haber toFixed en la pantalla');
-    assert.match(t, /s27-c\$\{b\}">\$\{b\}</);
-    assert.ok(!t.includes('textoNota'));
+    assert.match(t, /s27-c\$\{b\}">\$\{textoNota\(v\)\}</);
   });
   test('1,45 → «1,45»; 3 → «3»; 4,2 → «4,2»; sin dato → vacío', () => {
     assert.equal(textoNota(1.45), '1,45'); assert.equal(textoNota(3), '3'); assert.equal(textoNota(4.2), '4,2'); assert.equal(textoNota(null), '');
@@ -126,7 +125,7 @@ describe('Salud 2027 · EDAD por equipo desde la placa (`99 §255`)', () => {
   test('la pantalla guarda los equipos con merge y muestra la columna EDAD', () => {
     const t = readFileSync('assets/js/ui/salud2027/app.js', 'utf8');
     assert.match(t, /\{ merge: true \}/);
-    assert.match(t, />EDAD<\/th>/);
+    assert.match(t, />EDAD<small class="s27-peso">peso /);
     assert.ok(!/EDAD/.test(FALTAN));
   });
 });
@@ -141,7 +140,7 @@ describe('Salud 2027 · PYT por equipo desde el Excel (`99 §256`)', () => {
   });
   test('la pantalla muestra la columna PYT y PYT ya no falta', () => {
     const t = readFileSync('assets/js/ui/salud2027/app.js', 'utf8');
-    assert.match(t, />PYT<\/th>/);
+    assert.match(t, />PYT<small class="s27-peso">peso /);
     assert.ok(!/PYT/.test(FALTAN));
   });
 });
@@ -156,7 +155,7 @@ describe('Salud 2027 · FUR por equipo: Excel + 2-FAL nuevo acumulado (`99 §257
   });
   test('la pantalla muestra FUR', () => {
     const t = readFileSync('assets/js/ui/salud2027/app.js', 'utf8');
-    assert.match(t, />FUR<\/th>/);
+    assert.match(t, />FUR<small class="s27-peso">peso /);
   });
 });
 
@@ -215,11 +214,9 @@ describe('Salud 2027 · HER e índice de salud con las 7 variables (`99 §259`)'
     const r = indiceSalud({ ...todas, HER: null, PYT: undefined });
     assert.equal(r.condicion, null); assert.deepEqual(r.faltan, ['PYT', 'HER']);
   });
-  test('DGA y ADFQ se redondean al más cercano ANTES del índice (ADR-303)', () => {
+  test('los decimales de cada nota entran al índice; solo se redondea la condición (ADR-301)', () => {
     const r = indiceSalud({ DGA: 1.45, ADFQ: 1.8, EDAD: 1, FUR: 1, CRG: 3, PYT: 1, HER: 1 });
-    assert.equal(Math.round(r.hi * 1000) / 1000, 1.42); assert.equal(r.condicion, 1, 'con decimales daba 1,509 → 2');
-    const s = indiceSalud({ DGA: 1.7, ADFQ: 1, EDAD: 2, FUR: 1, CRG: 2, PYT: 1, HER: 1 });
-    assert.equal(Math.round(s.hi * 1000) / 1000, 1.48); assert.equal(indiceSalud({ DGA: 3.5, ADFQ: 1, EDAD: 1, FUR: 1, CRG: 1, PYT: 1, HER: 1 }).hi.toFixed(2), '1.78');
+    assert.equal(Math.round(r.hi * 1000) / 1000, 1.509); assert.equal(r.condicion, 2);
   });
   test('reclasificaciones de la Ed. 03: CRG 5, FUR 4 y 5, C2H2 5 y carga > 110 % (ADR-301)', () => {
     const uno = { DGA: 1, ADFQ: 1, EDAD: 1, FUR: 1, CRG: 1, PYT: 1, HER: 1 };
@@ -234,7 +231,7 @@ describe('Salud 2027 · HER e índice de salud con las 7 variables (`99 §259`)'
   test('un lote de HER se reconoce y la pantalla muestra HER e índice', () => {
     assert.equal(variableLoteEquipos(leerCSV('matricula,zona,HER\nX,BOLIVAR,3\n')), 'HER');
     const t = readFileSync('assets/js/ui/salud2027/app.js', 'utf8');
-    assert.match(t, />HER<\/th>/);
+    assert.match(t, />HER<small class="s27-peso">peso /);
     assert.match(t, /indiceSalud\(/);
     assert.equal(FALTAN, '');
   });
