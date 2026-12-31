@@ -37,6 +37,7 @@
 <link rel="stylesheet" href="../assets/css/aqua-components.css"/>
 <link rel="stylesheet" href="../assets/css/tabs.css"/>
 <link rel="stylesheet" href="../assets/css/pruebas-electricas.css"/>
+<link rel="stylesheet" href="../assets/css/pruebas-tendencia.css"/>
 </head>
 <body class="aqua">
 
@@ -200,10 +201,19 @@
       <!-- ===== Panel: Tendencia temporal (multi-informe) ===== -->
       <div role="tabpanel" data-tab-panel="tendencia" hidden>
         <div class="pe-scope">
+          <section id="tendencia-general">
+            <h2>El parque <span class="norm">quién necesita atención</span></h2>
+            <p class="muted small">Una fila por transformador, primero el más comprometido. Cada celda trae el último valor, su calificación y la curva. Haz clic en la serie para ver el transformador completo.</p>
+            <div id="tendencia-parque"><p class="muted small">Cargando transformadores…</p></div>
+          </section>
           <section id="tendencia">
-            <h2>Tendencia en el tiempo <span class="norm">evolución por ensayo</span></h2>
-            <p class="muted small">Evolución de la métrica clave de cada prueba a lo largo de los informes del transformador, contra su umbral normativo. Con un solo informe verás un punto; al cargar más informes (de distintas fechas) se traza la tendencia y se revela cualquier degradación.</p>
-            <div id="tendencia-cont"><p class="muted small">Selecciona un libro para ver su tendencia.</p></div>
+            <h2>El transformador <span class="norm" id="tendencia-serie"></span></h2>
+            <div id="tendencia-cont"><p class="muted small">Selecciona un transformador en la tabla de arriba para ver su tendencia.</p></div>
+          </section>
+          <section id="tendencia-norma">
+            <h2>Umbrales y acciones por norma</h2>
+            <p class="muted small"><b>NETA</b> ATS-2025 es para recibir el equipo en campo; <b>IEEE</b> C57.152-2013, para diagnosticarlo. El número y la página vienen de la norma; las acciones son la sugerencia del tablero.</p>
+            <div id="tendencia-umbrales"></div>
           </section>
         </div><!-- /.pe-scope -->
       </div><!-- /[data-tab-panel=tendencia] -->

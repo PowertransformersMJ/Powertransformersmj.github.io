@@ -46,15 +46,17 @@ import {
 import { completarInforme, conAno, unirTand } from './domain/pruebas_electricas_medicion.js';
 import { familiaPrueba, tensionesKv, devanadoDe, noSonDeHoy } from './domain/pruebas_electricas_rotulos.js';
 import { renderMatriz, estadoVigente, maloSinRepetir, estadoInforme, lineaTiempoInformes, calificarPrueba, UNIDAD_LEIDO } from './ui/pruebas/semaforo.js';
-import { ESTADOS } from './domain/pruebas_electricas_semaforo.js';
-import { celdaCuerpoHtml, criteriosPorNormaHtml, insigniaCuerpo, sinVeredicto } from './ui/pruebas/normas-html.js';
+import { ESTADOS, UMBRALES } from './domain/pruebas_electricas_semaforo.js';
+import { celdaCuerpoHtml, criteriosPorNormaHtml } from './ui/pruebas/normas-html.js';
 import { renderInformes } from './ui/pruebas/tabla-pruebas.js';
 import { mountBloques, svgBloque } from './ui/pruebas/grafico-generico.js';
 import { montarPanelTand } from './ui/pruebas/tand-panel.js';
 import { montarPanelExcitacion } from './ui/pruebas/excitacion-panel.js';
 import { montarPanelPrueba } from './ui/pruebas/tablas-pruebas-panel.js';
 import { confirmarUpsert } from './ui/pruebas/modal-upsert.js';
-import { bloquesTendencia, resumenTendenciaParaIA, analisisTendencia, anotarCambios } from './domain/pruebas_electricas_tendencia.js';
+import { resumenTendenciaParaIA, analisisTendencia, anotarCambios } from './domain/pruebas_electricas_tendencia.js';
+import { tiempo, planDeAccion, evolucionSecciones, completarTodos, filaParque, ordenParque } from './domain/pruebas_electricas_vista.js';
+import { rangoDe, tarjetaHtml, cronologiaHtml, planHtml, seccionesHtml, parqueHtml, umbralesHtml } from './ui/pruebas/tendencia-vista.js';
 
 /* ─── Estado de la vista ──────────────────────────────────────── */
 const state = {
@@ -352,122 +354,136 @@ function esAdmin() {
   return !!(s && (s.role === 'admin' || (s.profile && s.profile.rol === 'admin')));
 }
 
-// Franja-timeline (F2): cronología de informes de la unidad, cada nodo con su
-// estado global (peor prueba) y el más reciente marcado "vigente". Determinista
-// (misma calificación que la matriz, vía lineaTiempoInformes). De un vistazo
-// muestra la historia de la unidad y si va degradando.
-function timelineHtml(informes) {
-  const linea = lineaTiempoInformes(informes, opcionesNorma(kvsUnidadActiva()));
-  if (linea.length < 2) return ''; // con un solo punto no hay cronología que mostrar
-  const nodos = linea.map((p) => {
-    const et = p.ano != null ? String(p.ano) : (p.fecha || '—');
-    const sub = p.vigente ? 'vigente' : '';
-    const titulo = `${et} · ${p.estado.etiqueta || ''}`;
-    return `<li class="pe-tl-nodo${p.vigente ? ' is-vigente' : ''}" title="${esc(titulo)}">`
-      + `<span class="pe-tl-dot dot ${p.estado.dot}"></span>`
-      + `<span class="pe-tl-ano">${esc(et)}</span>`
-      + (sub ? `<span class="pe-tl-sub">${sub}</span>` : '')
-      + '</li>';
-  }).join('');
-  return `<ol class="pe-timeline" aria-label="Cronología de informes de la unidad">${nodos}</ol>`;
-}
-
-// Tendencia temporal (pestaña "Tendencia"): franja-timeline de informes (F2) +
-// una gráfica por métrica clave, su evolución a lo largo de los informes del
-// transformador vs su umbral. Reusa el render genérico de bloques. Determinista
-// (campos canónicos, no IA).
+// Tendencia temporal (pestaña "Tendencia", 99 §305): el diagnóstico en una mirada, los ensayos
+// en su fecha real, el plan de acción, una tarjeta por prueba (curva, umbral, calificación por
+// norma y acción) y la tangente δ por sección. Determinista (campos canónicos, no IA).
 function renderTendenciaUI(informes) {
   const cont = $('tendencia-cont');
   if (!cont) return;
-  const docs = (informes || []).filter(Boolean);
+  const docs = (informes || []).filter(Boolean), titulo = $('tendencia-serie');
+  if (titulo) titulo.textContent = state.unidadActiva ? [state.unidadActiva.serie || state.unidadActiva.id, state.unidadActiva.subestacion].filter(Boolean).join(' · ') : '';
   if (!docs.length) {
-    cont.innerHTML = '<p class="muted small">Selecciona un libro para ver su tendencia.</p>';
+    cont.innerHTML = '<p class="muted small">Selecciona un transformador en la tabla de arriba para ver su tendencia.</p>';
     return;
   }
-  const bloques = bloquesTendencia(docs, baseTendencia());
-  // Una reactancia sin placa no tiene gráfica contra un límite, pero sí se compara con el
-  // ensayo anterior: el diagnóstico de abajo la muestra.
-  if (!bloques.length && !analisisTendencia(docs, baseTendencia()).length) {
+  const analisis = analisisTendencia(docs, baseTendencia());
+  if (!analisis.length) {
     cont.innerHTML = '<p class="muted small">Sin métricas tendenciables en los informes de esta unidad.</p>';
     return;
   }
   const n = docs.length;
   const aviso = n < 2
     ? `<p class="muted small">Solo hay ${n} informe cargado para esta unidad: cada gráfica muestra un punto. Carga informes de otras fechas para trazar la tendencia y revelar degradación.</p>`
-    : `<p class="muted small">${n} informes en el tiempo${bloques.length ? ' · una línea por ensayo contra su umbral normativo' : ''}.</p>`;
+    : `<p class="muted small">${n} informes en el tiempo. Todas las gráficas comparten los mismos años: así se ve si varias pruebas cambian a la vez.</p>`;
+  const nodos = lineaTiempoInformes(docs, opcionesNorma(kvsUnidadActiva())).map((p) => {
+    const rotulo = etiquetaFecha(p.fecha, p.ano);
+    return { ...p, rotulo, t: tiempo(ordenInforme(rotulo, p.ano)) };
+  });
+  const rango = rangoDe([{ puntos: nodos.filter((p) => p.t != null) }]);
+  const secciones = evolucionSecciones(docs, (inf) => (state.bloquesCache.get(inf.id) || {}).bloques || []);
+  // Lo que pide atención va primero, y dentro de eso lo peor.
+  const orden = analisis.slice().sort((a, b) => (Number(b.relevante) - Number(a.relevante)) || (((b.estado && b.estado.nivel) ?? -1) - ((a.estado && a.estado.nivel) ?? -1)));
   cont.innerHTML = aviso
-    + diagnosticoUnidadHtml(docs)
-    + timelineHtml(docs)
+    + resumenUnidadHtml(analisis)
+    + cronologiaHtml(nodos, rango)
+    + planHtml(planDeAccion(analisis))
     + narrativaSectionHtml(docs)
-    + '<div id="tendencia-bloques"></div>';
-  if (bloques.length) mountBloques($('tendencia-bloques'), { bloques: bloques.flatMap((b) => criteriosDe({ bloques: [b] }, b.evaluado.inf).bloques) });
+    + `<div id="tendencia-bloques" class="tv-grid">${orden.map((m) => tarjetaHtml(m, rango)).join('')}</div>`
+    + seccionesHtml(secciones, rango, (analisis.find((m) => m.key === 'tand') || {}).guia ?? UMBRALES.tand.guia);
   pintarNarrativaCache(docs); // restaura la narrativa ya generada para esta unidad
 }
 
-/* ─── Diagnóstico de la unidad (cabecera de Tendencia) ───────────
- * Síntesis de ALTO NIVEL: por métrica, el veredicto vigente multi-norma + la
- * dirección de la tendencia (empeora/mejora/estable + Δ) + la recomendación
- * (plegable). Da el "estado de la unidad de un vistazo" + qué vigilar. */
-function trendMarker(m) {
-  if (m.tendencia == null) return '<span class="pe-diag-trend b-n">— sin histórico</span>';
-  const arrow = m.tendencia === 'empeora' ? '▲' : (m.tendencia === 'mejora' ? '▼' : '→');
-  const cls = m.tendencia === 'empeora' ? 'b-r' : (m.tendencia === 'mejora' ? 'b-g' : 'b-n');
-  const d = (m.delta != null && m.delta !== 0) ? ` ${m.delta > 0 ? '+' : ''}${m.delta}${esc(m.unidad)}` : '';
-  return `<span class="pe-diag-trend ${cls}">${arrow} ${m.tendencia}${d}</span>`;
-}
-function diagnosticoUnidadHtml(docs) {
-  // El veredicto vigente usa la clase del informe MÁS RECIENTE (su placa).
-  const analisis = analisisTendencia(docs, baseTendencia());
-  if (!analisis.length) return '';
+// Cuántas pruebas hay en cada estado y cuáles vienen empeorando.
+function resumenUnidadHtml(analisis) {
   const cuenta = analisis.reduce((a, m) => {
     const c = m.estado ? m.estado.clase : 'b-n'; a[c] = (a[c] || 0) + 1; return a;
   }, {});
   const chip = (clase, lbl) => cuenta[clase] ? `<span class="pe-diag-chip ${clase}">${cuenta[clase]} ${lbl}</span>` : '';
   const chips = chip('b-g', 'dentro de norma') + chip('b-a', 'vigilar') + chip('b-o', 'investigar') + chip('b-r', 'fuera de norma') + chip('b-n', 'sin dato');
-  // Resaltar lo RELEVANTE: ordenar (relevantes primero, peor estado antes) y abrir
-  // sus filas; cada fila lleva la ACCIÓN clasificada (preventiva/predictiva/correctiva).
-  const ordenadas = analisis.slice().sort((a, b) =>
-    (Number(b.relevante) - Number(a.relevante)) ||
-    (((b.estado && b.estado.nivel) ?? -1) - ((a.estado && a.estado.nivel) ?? -1)));
-  const filas = ordenadas.map((m) => {
-    const badge = m.estado ? `<span class="badge ${m.estado.clase}">${esc(m.estado.etiqueta)}</span>` : '<span class="badge b-n">s/d</span>';
-    const div = m.divergen ? '<span class="pe-diag-div" title="Una norma acepta el valor y la otra no">⊳</span>' : '';
-    const porNorma = segmentarPorCuerpo(m)
-      .map((c) => `<span class="mn-mini" title="${esc(c.nombre)}: ${esc(c.estado.nivel >= 0 ? c.estado.etiqueta : sinVeredicto(c))}">${insigniaCuerpo(c.id)}<span class="dot ${c.estado.dot}"></span></span>`).join('');
-    const acc = m.accion || {};
-    const accBadge = `<span class="badge ${esc(acc.clase || 'b-n')}" title="Acción de mantenimiento">${esc(acc.etiqueta || '—')}</span>`;
-    const rel = m.relevante ? '<span title="Cambio relevante" style="color:#dc2626;font-weight:700">●</span> ' : '';
-    const hi = m.relevante ? ' style="border-left:3px solid #dc2626;padding-left:8px"' : '';
-    // Cambios AÑO A AÑO (todo el historial) — cada salto con su dirección.
-    const flecha = (d) => d === 'empeora' ? '▲' : (d === 'mejora' ? '▼' : '→');
-    const cls = (d) => d === 'empeora' ? 'b-r' : (d === 'mejora' ? 'b-g' : 'b-n');
-    const cambios = (m.cambios && m.cambios.length)
-      ? `<div class="pe-diag-cambios" style="margin:4px 0;font-size:12px;color:#475569">Año a año: `
-        + m.cambios.map((c) => `<span class="badge ${cls(c.dir)}" style="margin:0 2px">${esc(c.de)}→${esc(c.a)} ${flecha(c.dir)}${c.deltaRel != null ? ` ${c.deltaRel > 0 ? '+' : ''}${esc(c.deltaRel)}%` : ''}</span>`).join('')
-        + `</div>`
-      : '';
-    // PROYECCIÓN de la tendencia (a dónde va al ritmo actual).
-    const proy = m.proyeccion
-      ? `<p class="pe-diag-rec" style="margin:2px 0 0"><b>Proyección</b> — ${esc(m.proyeccion.texto)}</p>`
-      : '';
-    const duda = m.porConfirmar ? '<span class="muted small">leído sin IA, sin confirmar</span>' : '';
-    return `<details class="pe-diag-row"${m.relevante ? ' open' : ''}${hi}><summary>${rel}<span class="pe-diag-m">${esc(m.titulo)}</span> ${badge} ${duda} ${porNorma} ${accBadge} ${trendMarker(m)} ${div}</summary>`
-      + cambios + proy
-      + `<p class="pe-diag-rec"><b>${esc(acc.etiqueta || 'Acción')} · criterio + diagnóstico</b> — ${esc(acc.texto || m.recomendacion)}</p></details>`;
-  }).join('');
   const relevantes = analisis.filter((m) => m.relevante).map((m) => m.titulo);
   const empeoran = analisis.filter((m) => m.tendencia === 'empeora').map((m) => m.titulo);
   const aviso = (relevantes.length || empeoran.length)
-    ? `<p class="pe-diag-watch">⚠ ${relevantes.length ? `Cambios relevantes: ${esc(relevantes.join(' · '))}. ` : ''}${empeoran.length ? `Empeorando vs informe previo: ${esc(empeoran.join(' · '))}. ` : ''}IEEE pide comparar con los ensayos anteriores; NETA lo pide en resistencia de devanados, SFRA, DRM y DFR.</p>`
+    ? `<p class="pe-diag-watch">⚠ ${relevantes.length ? `Piden atención: ${esc(relevantes.join(' · '))}. ` : ''}${empeoran.length ? `Empeorando vs informe previo: ${esc(empeoran.join(' · '))}. ` : ''}IEEE pide comparar con los ensayos anteriores; NETA lo pide en resistencia de devanados, SFRA, DRM y DFR.</p>`
     : '';
-  const leyenda = '<p class="muted small" style="margin:6px 0 0">Acción: '
-    + '<span class="badge b-g">Preventiva</span> rutina · '
-    + '<span class="badge b-a">Predictiva</span> vigilar tendencia · '
-    + '<span class="badge b-r">Correctiva</span> fuera de norma · '
-    + '<span class="badge b-n">Diagnóstica</span> confirmar medición</p>';
-  return '<section class="pe-diagnostico">'
-    + '<div class="pe-diag-head">Diagnóstico de la unidad <span class="norm">veredicto + cambios año a año + proyección + acción</span></div>'
-    + `<div class="pe-diag-chips">${chips}</div>${aviso}<div class="pe-diag-list">${filas}</div>${leyenda}</section>`;
+  return `<div class="pe-diag-chips">${chips}</div>${aviso}`;
+}
+
+/* ─── El parque: todos los transformadores, prueba por prueba ─────
+ * Se lee al abrir la pestaña (no antes) y se guarda mientras dure la página: cada unidad
+ * cuesta un documento por informe y otro por su detalle. La unidad abierta se actualiza sola. */
+const parque = { filas: new Map(), filtro: { sub: '', prueba: '', res: '' }, abierta: false, leyendo: 0 };
+const TANDA_PARQUE = 6;
+const idUnidad = (u) => u.id || u.serie;
+
+function filaDe(u, informes, kvs) {
+  const id = u.identidad || {}, base = { kvs, anoUnidad: u.ano_fabricacion ?? id.ano_fabricacion ?? null };
+  return filaParque(informes, base, estadoVigente(informes, { minNeta: minNetaGohm(kvs[0]), ...base }));
+}
+const kvsDeUnidad = (u) => tensionesKv(u.tensiones || (u.identidad && u.identidad.tensiones));
+
+function pintarParque() {
+  const cont = $('tendencia-parque');
+  if (!cont || !parque.abierta) return;
+  const act = state.unidadActiva && (state.unidadActiva.serie || state.unidadActiva.id);
+  const filas = state.unidades.map((u) => {
+    const f = parque.filas.get(idUnidad(u));
+    return { serie: String(u.serie || u.id), subestacion: u.subestacion || '', carga: f && f.fila ? 'lista' : f && f.fallo ? 'fallo' : 'leyendo', fila: f && f.fila };
+  }).sort((a, b) => ordenParque({ serie: a.serie, ...a.fila }, { serie: b.serie, ...b.fila }));
+  cont.innerHTML = parqueHtml(filas, parque.filtro, act);
+}
+
+async function leerUnidadParque(u) {
+  const id = idUnidad(u);
+  parque.filas.set(id, {});
+  try {
+    const informes = await listarInformes(id), detalle = new Map(), kvs = kvsDeUnidad(u);
+    // El que falla queda sin su detalle: la fila lo dice como «vigilar», nunca en verde.
+    await Promise.all(informes.map(async (inf) => { try { detalle.set(inf.id, await cargarBloques(id, inf.id)); } catch { /* sin detalle */ } }));
+    // Si entretanto se abrió esa unidad, lo suyo ya está más fresco.
+    if (!(parque.filas.get(id) || {}).fila) parque.filas.set(id, { fila: filaDe(u, completarTodos(informes, detalle, kvs), kvs) });
+  } catch (err) {
+    console.warn('[pruebas-electricas] parque', id, err);
+    if (!(parque.filas.get(id) || {}).fila) parque.filas.set(id, { fallo: true });
+  }
+}
+
+async function cargarParque() {
+  if (!parque.abierta) return;
+  pintarParque();
+  while (parque.leyendo < TANDA_PARQUE) {
+    const u = state.unidades.find((x) => !parque.filas.has(idUnidad(x)));
+    if (!u) return;
+    parque.leyendo += 1;
+    leerUnidadParque(u).finally(() => { parque.leyendo -= 1; cargarParque(); });
+  }
+}
+
+function abrirParque() {
+  parque.abierta = true;
+  // Lo que falló se vuelve a intentar cada vez que se abre la pestaña.
+  for (const [id, f] of parque.filas) if (f.fallo) parque.filas.delete(id);
+  cargarParque();
+}
+
+// La unidad abierta ya está leída y completa: su fila sale de ahí, siempre al día.
+function actualizarFilaActiva() {
+  const u = state.unidadActiva, reales = (state.informes || []).filter((i) => i && i.id && !i._seed);
+  if (!u || reales.some((i) => !state.bloquesCache.has(i.id))) return;
+  parque.filas.set(idUnidad(u), { fila: filaDe(u, state.informes, kvsUnidadActiva()) });
+  pintarParque();
+}
+
+function onClickParqueTendencia(ev) {
+  const btn = ev.target.closest('[data-tv-serie]');
+  if (!btn) return;
+  const v = btn.getAttribute('data-tv-serie'), u = state.unidades.find((x) => String(x.serie || x.id) === v);
+  if (!u) return;
+  const inp = $('serieInput');
+  if (inp) inp.value = v;
+  seleccionarUnidad(u);
+  pintarParque();
+  const sec = $('tendencia');
+  if (sec && sec.scrollIntoView) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 /* ─── Narrativa de tendencia por IA (F3, on-demand) ───────────── */
@@ -968,6 +984,7 @@ function completarDeBloques(informes) {
 function pintarVeredictos() {
   completarDeBloques(state.informes);
   renderTendenciaUI(state.informes);
+  actualizarFilaActiva();
   const est = estadoVigente(state.informes, opcionesNorma(kvsUnidadActiva()));
   const ult = informesVigentes(state.informes), etq = etiquetasInformes(state.informes);
   pintarKpiEstado(ult.length ? `${est.etiqueta || '—'}` : '—', ult.length ? `${ult.length > 1 ? 'Informes vigentes' : 'Informe vigente'} ${ult.map((i) => etq.get(i.id)).join(', ')}` : '', ult.length ? est.clase : '');
@@ -1436,7 +1453,7 @@ function seleccionarUnidad(u) {
   // Sin libro seleccionado el tablero no muestra datos (solo el estado vacío).
   const scope = $('tablero-scope');
   if (scope) scope.classList.toggle('is-empty', !u);
-  if (!u) { renderVacioSeleccion(); return; }
+  if (!u) { renderVacioSeleccion(); pintarParque(); return; }
   // Hub del libro abierto en la Biblioteca (acceso a tablero/tendencia + informes/PDF).
   const libro = $('biblioteca-libro');
   if (libro) libro.hidden = false;
@@ -1468,7 +1485,8 @@ function renderVacioSeleccion() {
   // Oculta el hub del libro abierto (no hay unidad seleccionada).
   const libro = $('biblioteca-libro');
   if (libro) libro.hidden = true;
-  if ($('tendencia-cont')) $('tendencia-cont').innerHTML = '<p class="muted small">Selecciona un libro para ver su tendencia.</p>';
+  if ($('tendencia-serie')) $('tendencia-serie').textContent = '';
+  if ($('tendencia-cont')) $('tendencia-cont').innerHTML = '<p class="muted small">Selecciona un transformador en la tabla de arriba para ver su tendencia.</p>';
 }
 
 /* ─── Borrado de informes (delegación sobre #reportlist) ──────── */
@@ -1601,6 +1619,22 @@ function arrancar() {
   if (tc) tc.addEventListener('click', (e) => {
     if (e.target.closest('#btn-narrar')) onGenerarNarrativa();
   });
+  // El parque se lee al abrir la pestaña Tendencia, no antes: son varias lecturas por unidad.
+  const pt = $('tendencia-parque'), panel = document.querySelector('[data-tab-panel="tendencia"]');
+  if ($('tendencia-umbrales')) $('tendencia-umbrales').innerHTML = umbralesHtml();
+  if (pt) {
+    pt.addEventListener('click', onClickParqueTendencia);
+    pt.addEventListener('change', (e) => {
+      const f = e.target.closest('[data-tv-f]');
+      if (!f) return;
+      parque.filtro[f.getAttribute('data-tv-f')] = f.value;
+      pintarParque();
+    });
+  }
+  if (panel) {
+    panel.addEventListener('sgm:tab:show', abrirParque);
+    if (!panel.hidden) abrirParque(); // la página se abrió directo en esta pestaña
+  }
   // Hub del libro abierto: botones "Ver tablero / Ver tendencia".
   const libro = $('biblioteca-libro');
   if (libro) libro.addEventListener('click', (e) => {
@@ -1653,6 +1687,7 @@ function arrancar() {
       renderParqueGrid(state.unidades);
       refrescarKpisParque();
       sincronizarSeleccion();
+      cargarParque();
     },
     (err) => {
       console.warn('[pruebas-electricas] unidades', err);
@@ -1662,6 +1697,7 @@ function arrancar() {
       renderParqueGrid(state.unidades);
       refrescarKpisParque();
       sincronizarSeleccion();
+      cargarParque();
     }
   );
 }
