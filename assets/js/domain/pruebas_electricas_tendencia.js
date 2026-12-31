@@ -17,7 +17,8 @@
 
 import { UMBRALES, ESTADOS } from './pruebas_electricas_semaforo.js';
 import { evaluarMultiNorma, metricaPrueba, contextoPrueba, leidoSinConfirmar, conDuda } from './pruebas_electricas_multinorma.js';
-import { ordenarInformes, etiquetaFecha, configInforme, mismaJornada, anoNoCuadra } from './pruebas_electricas_bloques.js';
+import { conexion, POR_CONEXION } from './pruebas_electricas_conexion.js';
+import { ordenarInformes, ordenInforme, etiquetaFecha, configInforme, mismaJornada, anoNoCuadra } from './pruebas_electricas_bloques.js';
 import { tensionesKv } from './pruebas_electricas_rotulos.js';
 import { recomendarPrueba, accionPrueba } from './pruebas_electricas_recomendaciones.js';
 
@@ -88,6 +89,16 @@ function peorAlFinal(m, conDato, base) {
     return { inf, nivel: conDuda(m.key, inf, evaluarMultiNorma(m.key, y, contextoPrueba(m.key, inf, base)).consolidado).nivel, y: y == null ? -Infinity : (m.invertir ? -y : y) };
   };
   return dias.flatMap((dia) => (dia.length < 2 ? dia : dia.map(peso).sort((a, b) => a.nivel - b.nivel || (a.y < b.y ? -1 : a.y > b.y ? 1 : 0)).map((p) => p.inf)));
+}
+// Pasar de estrella a delta (móvil, cambio de tensión) mueve el valor sin que nada se dañe: solo se
+// comparan ensayos de la misma conexión. Si un informe no la dice, se compara como siempre (99 §305).
+function comparables(m, puntos, conDato) {
+  const todos = unoPorDia(m, puntos, conDato);
+  if (!POR_CONEXION.has(m.key) || !todos.length) return todos;
+  const de = (inf) => conexion(configInforme(inf)), hoy = de(todos[todos.length - 1].inf);
+  if (hoy === 'otra') return todos;
+  const si = conDato.map((inf) => [hoy, 'otra'].includes(de(inf)));
+  return unoPorDia(m, puntos.filter((_, i) => si[i]), conDato.filter((_, i) => si[i]));
 }
 // Un punto por día, el de peor VALOR: estrella y delta del mismo día no son una evolución, y
 // uno en duda no puede tapar que el otro subió.
@@ -186,7 +197,7 @@ export function bloquesTendencia(informes, base = {}) {
       ...limitesDe(m, ctx),
       invertir: m.invertir === true,
       series: [{ nombre: m.titulo, puntos }],
-      porDia: unoPorDia(m, puntos, s.conDato).map(({ x, y }) => ({ x, y })),
+      porDia: comparables(m, puntos, s.conDato).map(({ x, y }) => ({ x, y })),
       // Qué se califica en esta gráfica: el informe VIGENTE, con su contexto (la
       // placa del buje, la forma del patrón…), no el peor de la historia.
       evaluado: { inf: manda.vigente, pendiente: manda.pendiente, familia: m.key, valor: ultimo.y, rotulo: String(ultimo.x) }
@@ -247,7 +258,7 @@ export function analisisTendencia(informes, ctx = {}) {
     const ultimaFecha = conDato.filter((inf) => mismaJornada(inf, conDato[conDato.length - 1]));
     // El mayor cambio de los informes del último día, no solo el del vigente.
     const cambioHoy = reactancia && reactancia.slice(-ultimaFecha.length).reduce((p, c) => (c && (!p || Math.abs(c.d) >= Math.abs(p.d)) ? c : p), null);
-    const conY = unoPorDia(m, puntos, conDato), hoy = conY[conY.length - 1];
+    const conY = comparables(m, puntos, conDato), hoy = conY[conY.length - 1];
     const cambios = medidos ? cambiosMedidos(puntos, reactancia) : cambiosAnoAno(conY, m.invertir === true);
     const vigente = puntos[puntos.length - 1].y;
     const previo = hoy && conY.length > 1 && ultimaFecha.includes(hoy.inf) ? conY[conY.length - 2].y : null;
@@ -288,9 +299,24 @@ export function analisisTendencia(informes, ctx = {}) {
       key: m.key, titulo: m.titulo, unidad: m.unidad, invertir: m.invertir === true,
       puntos, vigente, previo, delta, deltaRel, tendencia, cambios, proyeccion,
       estado, porConfirmar, divergen: !!(mn && mn.divergen), opticas,
-      recomendacion, accion, relevante: accion.relevante
+      recomendacion, accion, relevante: accion.relevante,
+      // Para dibujarla en el tiempo y ubicarla frente a su umbral (99 §305).
+      limite: limite ?? null, guia: guia ?? null, ctx: ctxVigente,
+      detalle: conDato.map((inf, i) => ({ ...puntos[i], orden: ordenInforme(etiquetaFecha(inf.fecha, inf.ano), inf.ano), config: configInforme(inf), hoy: ultimaFecha.includes(inf) })),
+      previoMalo: previoMalo(m, conDato, puntos, ultimaFecha, base)
     };
   }).filter(Boolean);
+}
+
+// El último ensayo de OTRA fecha que mandaba investigar o estaba fuera de norma, o null. Si hoy
+// cumple, esa lectura quedó sin explicar: la pantalla pide confirmarla (no cambia el veredicto).
+function previoMalo(m, conDato, puntos, ultimaFecha, base) {
+  for (let i = conDato.length - 1; i >= 0; i -= 1) {
+    if (ultimaFecha.includes(conDato[i])) continue;
+    const { consolidado } = evaluarMultiNorma(m.key, puntos[i].y, contextoPrueba(m.key, conDato[i], base));
+    if (consolidado.nivel >= ESTADOS.NARANJA.nivel) return { x: puntos[i].x, y: puntos[i].y, estado: consolidado };
+  }
+  return null;
 }
 
 // Cambios de la reactancia medida entre informes seguidos (los que se pueden comparar).

@@ -1,0 +1,64 @@
+/* PRUEBAS ELÉCTRICAS · pestaña Tendencia (99 §305). Todo bajo .pe-scope; colores de `pruebas-electricas.css`. */
+[data-tab-panel="tendencia"] .pe-scope > section{background:var(--pe-surface);border:1px solid var(--pe-border);border-radius:16px;box-shadow:var(--pe-shadow);padding:22px 24px;}
+.pe-scope .tv-panel{margin:0 0 18px;padding:14px 18px;border:1px solid var(--pe-border);border-radius:12px;}
+.pe-scope .tv-panel h4{margin:0 0 8px;}
+.pe-scope .tv-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,430px),1fr));gap:16px;}
+.pe-scope .tv-grid3{grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));}
+.pe-scope .tv-card{min-width:0;padding:16px 18px;border:1px solid var(--pe-border);border-radius:12px;background:var(--pe-surface);}
+.pe-scope .tv-cab{display:flex;justify-content:space-between;align-items:baseline;gap:10px;}
+.pe-scope .tv-cab h4,.pe-scope .tv-panel h4{font-family:inherit;font-size:.95rem;font-weight:600;letter-spacing:0;text-transform:none;color:var(--pe-ink);}
+.pe-scope .tv-cab h4{margin:0;}
+.pe-scope .tv-cab h4 small{font-weight:400;color:var(--pe-muted);}
+.pe-scope .tv-card h5{margin:14px 0 4px;font-size:.82rem;font-weight:600;color:var(--pe-muted);}
+.pe-scope .tv-inf{margin:2px 0 6px;font-size:.8rem;color:var(--pe-muted);}
+.pe-scope .tv-inf::first-letter{text-transform:uppercase;}
+.pe-scope .tv-num{display:flex;align-items:center;gap:10px;margin:0 0 4px;}
+.pe-scope .tv-num b{font-size:1.6rem;line-height:1.2;}
+.pe-scope .tv-svg{display:block;width:100%;height:auto;}
+.pe-scope .tv-ax{font-size:11.5px;fill:var(--pe-muted);}
+.pe-scope .tv-val{font-size:13px;font-weight:600;fill:var(--pe-ink);}
+.pe-scope .tv-limt{font-size:11.5px;fill:#a63a24;}
+.pe-scope .tv-lim{stroke:#c0563f;stroke-width:1;stroke-dasharray:4 3;}
+.pe-scope .tv-zona{fill:rgba(217,85,26,.09);}
+.pe-scope .tv-guia{stroke:var(--pe-line);}
+.pe-scope .tv-base{stroke:#b9c6d6;}
+.pe-scope .tv-marca{fill:var(--pe-ink);stroke:var(--pe-ink);stroke-width:1.5;}
+.pe-scope .tv-bn{margin:6px 0 0;font-size:.8rem;}
+.pe-scope .tv-ley{display:flex;flex-wrap:wrap;gap:4px 16px;margin:4px 0;font-size:.8rem;color:var(--pe-muted);}
+.pe-scope .tv-ley span{display:inline-flex;align-items:center;gap:6px;}
+.pe-scope .tv-ley i:not(.tv-ic){width:14px;height:3px;border-radius:2px;}
+.pe-scope .tv-ley i.tv-pt{width:11px;height:11px;border-radius:50%;}
+.pe-scope .tv-dot-g{fill:var(--pe-green);} .pe-scope .tv-dot-a{fill:var(--pe-amber);} .pe-scope .tv-dot-o{fill:var(--pe-orange);} .pe-scope .tv-dot-r{fill:var(--pe-red);} .pe-scope .tv-dot-n{fill:#a7b1bc;}
+.pe-scope .tv-crono circle{stroke:#fff;stroke-width:2;}
+.pe-scope .tv-fondo-g{background:var(--pe-green);} .pe-scope .tv-fondo-a{background:var(--pe-amber);} .pe-scope .tv-fondo-o{background:var(--pe-orange);} .pe-scope .tv-fondo-r{background:var(--pe-red);} .pe-scope .tv-fondo-n{background:#a7b1bc;}
+.pe-scope .tv-cambios{margin:6px 0;font-size:.8rem;color:var(--pe-muted);line-height:1.9;}
+.pe-scope .tv-cambios .badge{white-space:normal;}
+.pe-scope .tv-proy{margin:4px 0 0;font-size:.84rem;}
+.pe-scope .tv-acc{margin-top:12px;padding:10px 14px;border:1px solid currentColor;border-radius:9px;}
+.pe-scope .tv-acc b{color:inherit;}
+.pe-scope .tv-acc p{margin:2px 0 0;font-size:.86rem;line-height:1.45;color:var(--pe-ink);}
+.pe-scope .tv-tabla{width:100%;border-collapse:collapse;font-size:.86rem;}
+.pe-scope .tv-tabla th,.pe-scope .tv-tabla td{padding:9px 10px;text-align:left;vertical-align:top;border-top:1px solid var(--pe-line);}
+.pe-scope .tv-tabla thead th{border-top:0;font-size:.78rem;font-weight:600;color:var(--pe-muted);}
+.pe-scope .tv-parque{min-width:980px;}
+.pe-scope .tv-umbrales{min-width:980px;}
+.pe-scope .tv-parque small{display:block;font-weight:400;color:var(--pe-muted);line-height:1.35;}
+.pe-scope .tv-parque .is-activa{background:var(--pe-surface-2);box-shadow:inset 3px 0 0 var(--pe-teal);}
+.pe-scope .tv-abrir{padding:0;border:0;background:none;font:inherit;font-weight:700;color:var(--pe-navy-2);text-decoration:underline;text-underline-offset:3px;cursor:pointer;}
+.pe-scope .tv-abrir:focus-visible{outline:2px solid var(--pe-teal);outline-offset:2px;}
+.pe-scope .tv-cel{white-space:nowrap;}
+.pe-scope .tv-sin{color:var(--pe-muted);}
+.pe-scope .tv-chispa{display:block;width:82px;height:24px;margin-top:3px;}
+.pe-scope .tv-ac{min-width:170px;}
+.pe-scope .tv-ic{font-style:normal;font-weight:700;}
+.pe-scope .tv-ic-g{color:var(--pe-green);} .pe-scope .tv-ic-a{color:var(--pe-amber);} .pe-scope .tv-ic-o{color:var(--pe-orange);} .pe-scope .tv-ic-r{color:var(--pe-red);}
+.pe-scope .tv-tipo.tv-correctiva{color:var(--pe-red);} .pe-scope .tv-tipo.tv-predictiva{color:#8a5f06;} .pe-scope .tv-tipo.tv-diagnostica{color:var(--pe-navy-2);} .pe-scope .tv-tipo.tv-preventiva{color:var(--pe-green);}
+.pe-scope .tv-filtros{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin:0 0 12px;font-size:.85rem;}
+.pe-scope .tv-filtros select{max-width:230px;padding:6px 10px;border:1px solid var(--pe-border);border-radius:8px;background:var(--pe-surface);font:inherit;color:var(--pe-ink);}
+.pe-scope .tv-aviso{padding:9px 12px;border:1px solid var(--pe-orange);border-radius:9px;font-size:.86rem;}
+.pe-scope .tv-zg{background:rgba(31,122,77,.09);} .pe-scope .tv-zo{background:rgba(194,105,29,.10);} .pe-scope .tv-zr{background:rgba(192,57,43,.09);}
+.pe-scope .tv-secciones{margin-top:26px;}
+[data-tab-panel="tendencia"] .pe-scope .pe-diag-chip.b-a{background:var(--pe-amber-bg);color:var(--pe-amber);} [data-tab-panel="tendencia"] .pe-scope .pe-diag-chip.b-o{background:var(--pe-orange-bg);color:var(--pe-orange);} [data-tab-panel="tendencia"] .pe-scope .pe-diag-chip.b-r{background:var(--pe-red-bg);color:var(--pe-red);} [data-tab-panel="tendencia"] .pe-scope .pe-diag-chip.b-n{background:var(--pe-surface-2);color:var(--pe-muted);}
+.pe-scope .tv-card .mn-v:not(.muted){padding:1px 8px;border-radius:6px;}
+@media (max-width:640px){.pe-scope .tv-crono{min-width:640px;}.pe-scope .tv-cronow{overflow-x:auto;}.pe-scope .tv-plan thead{display:none;}.pe-scope .tv-plan tr{display:block;padding:8px 0;border-top:1px solid var(--pe-line);}.pe-scope .tv-plan td{display:block;padding:2px 10px;border:0;}[data-tab-panel="tendencia"] .pe-scope > section{padding:16px 14px;}.pe-scope .tv-ax,.pe-scope .tv-limt{font-size:15px;}.pe-scope .tv-val{font-size:17px;}.pe-scope .tv-crono .tv-ax{font-size:19px;}}
+.pe-scope .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;}
