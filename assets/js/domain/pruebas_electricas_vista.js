@@ -180,6 +180,9 @@ function nombreSeccion(code, tres) {
 }
 const kvDe = (t) => { const m = String(t).toLowerCase().match(/(\d+(?:[.,]\d+)?)\s*kv/); return m ? Number(m[1].replace(',', '.')) : 0; };
 
+// CLH es el mismo aislamiento que CHL, medido desde el otro lado: una sola curva para los dos.
+const mismaSeccion = (c) => (/^C[HLT]{2}$/.test(c) ? `C${[...c.slice(1)].sort().join('')}` : c);
+
 // Sección → FP (%) de un informe: la de mayor tensión de ensayo; lo corregido a mano manda.
 function seccionesDe(inf, bloques) {
   const out = new Map();
@@ -205,8 +208,9 @@ export function evolucionSecciones(informes, bloquesDe) {
   for (const inf of ordenarInformes(informes)) {
     const x = etiquetaFecha(inf.fecha, inf.ano), t = tiempo(ordenInforme(x, inf.ano));
     if (t == null) continue;
-    for (const [c, y] of seccionesDe(inf, bloquesDe(inf))) {
-      if (!/^C[HLT]{1,2}$/.test(c)) continue;
+    for (const [cod, y] of seccionesDe(inf, bloquesDe(inf))) {
+      if (!/^C[HLT]{1,2}$/.test(cod)) continue;
+      const c = mismaSeccion(cod);
       const l = series.get(c) || [], igual = l.find((p) => p.t === t);
       if (!igual) l.push({ t, x, y }); else if (y > igual.y) igual.y = y;
       series.set(c, l);
