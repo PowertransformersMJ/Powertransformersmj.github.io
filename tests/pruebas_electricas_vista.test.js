@@ -101,6 +101,10 @@ describe('tangente δ por sección', () => {
     const s = evolucionSecciones(l, (i) => bl[i.id]);
     assert.deepEqual(s.map((x) => [x.code, x.nombre, x.puntos.map((p) => p.y)]), [['CL', 'media contra tierra', [0.35, 0.5]], ['CH', 'alta contra tierra', [0.2, 0.25]], ['CT', 'terciario contra tierra', [0.1]]]);
   });
+  test('CLH es CHL medido desde el otro lado: una sola curva, con el más alto de cada fecha', () => {
+    const s = evolucionSecciones([inf('a', '01/02/2022', tand(0.9))], () => [b('Tan δ @ 10 kV', [['CHL', 0.12], ['CLH', 0.15]])]);
+    assert.deepEqual(s.map((x) => [x.code, x.puntos.map((p) => p.y)]), [['CHL', [0.15]]]);
+  });
   test('sin el detalle usa el resumen, y lo corregido a mano manda', () => {
     assert.equal(evolucionSecciones([inf('a', '01/02/2022', tand(0.3))], () => [])[0].puntos[0].y, 0.3);
     const e = inf('a', '01/02/2022', { ...tand(0.32), editados: ['tand:CH'] });
