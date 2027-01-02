@@ -716,7 +716,7 @@ describe('textos: el motivo, la nota bajo las curvas y la salida del diálogo', 
     assert.equal(textoDetalleMedidaComun(2), 'Se muestra la parte de cada uno de los 2 transformadores en paralelo (1/2): se dividen las corrientes, P y Q; la tensión no. Puede ir más cargado si circula corriente entre ellos o si otro sale de servicio · cifra provisional');
     assert.doesNotMatch(textoDetalleMedidaComun(3), /^medida común/i);
     const det = readFileSync(new URL('../assets/js/ui/cargabilidad-scada/detalle.js', import.meta.url), 'utf8');
-    assert.match(det, /info\.medidaComun \? fila\('Medida común', textoDetalleMedidaComun\(info\.medidaComun\)\) : null/);
+    assert.match(det, /info\.medidaComun \? fila\('Medida común', textoDetalleMedidaComun\(info\.medidaComun\)\.replace\(\/cifra provisional\$\/, rotuloProvisional\(a\.calc\)\)\) : null/);
   });
   test('el error del diálogo al tocar un nivel común en una sola fila dice la salida (prueba de fuente)', () => {
     const h = readFileSync(new URL('../assets/js/ui/scada-datos/homologacion.js', import.meta.url), 'utf8');
