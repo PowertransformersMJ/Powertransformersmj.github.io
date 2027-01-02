@@ -346,6 +346,8 @@ export function montarHomologacion(cont, { alCambiar }) {
         if (Object.keys(fsc).length) decision.fases_sin_carga = fsc;
       }
       if (reservaGuardada && tipo.value === 'usar' && (selClave.value || null) === (claveEfectiva(f) || null)) decision.unidad_reserva = true;
+      // Cifra provisional aceptada como firme por el Ingeniero: se conserva con el mismo punto (la escribe Claude).
+      if (f.decision && f.decision.tipo === 'usar' && f.decision.cifra_aceptada && tipo.value === 'usar' && (selClave.value || null) === (claveEfectiva(f) || null)) decision.cifra_aceptada = f.decision.cifra_aceptada;
       if (invalidGuardada && tipo.value === 'usar' && (selClave.value || null) === (claveEfectiva(f) || null)) decision.invalid_no_confiable = true;
       if (bmGuardada && tipo.value === 'usar' && (selClave.value || null) === (claveEfectiva(f) || null)) {
         const bm = Object.fromEntries(Object.entries(bmGuardada).filter(([nv]) => decision.mapa && decision.mapa[nv]));

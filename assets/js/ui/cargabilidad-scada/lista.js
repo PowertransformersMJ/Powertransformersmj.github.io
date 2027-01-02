@@ -28,6 +28,7 @@ const csvOperador = (x) => (!x || !x.traspaso ? '' : (Array.isArray(x.traspaso.m
 import { DEVANADOS_FILTRO, conteoPorDevanado, pasaFiltroDevanado } from '../../domain/scada_carga_filtro_devanado.js';
 // Con «Solo con sobrecarga sostenida» (2026-11-17, «Sí, ajústalo»): orden por la fuerza de la sobrecarga y la nota de por qué
 // la cifra puede quedar bajo el 100 %. Archivo NUEVO (L-102 (3)): no hay copia vieja en caché a la que le falte algo.
+import { textoAceptada } from '../../domain/scada_carga_aceptada.js';
 import { ordenarPorFuerza, ordenConSostenida, notaSostenida, TEXTO_ORDEN_FUERZA } from '../../domain/scada_carga_horas_sobre.js';
 
 const PASO = 100;
@@ -516,6 +517,7 @@ export function montarLista(cont, ctx, { alAbrir }) {
     // Campo nuevo con guarda: una fila de un dominio viejo en caché no lo trae (L-102).
     if (x.suma && x.suma.texto) td.append(el('span', { class: 'cs-sub' }, x.suma.texto));
     if (x.clase !== 'firme' && x.motivos.length) td.append(el('span', { class: 'cs-sub' }, x.motivos.join(' · ')));
+    if (x.aceptada) td.append(el('span', { class: 'cs-sub' }, textoAceptada(x)));
     if (marcaSobrecarga(td, x)) { notaCambio(td, x); return td; }   // firme o posible, con su devanado
     if (x.sobrecargaPorVerificar && x.sobrecargaPorVerificar.length) td.append(el('span', { class: 'cs-sub' }, 'Revisando la curva del mes (trae horas con valores imposibles)…'));
     else if (x.verificacion === 'fallo') td.append(el('span', { class: 'cs-sub' }, 'Sobrecarga por confirmar: el mes trae horas con valores imposibles y no se pudo leer su curva (véala en «Ver curvas»)'));
@@ -684,7 +686,7 @@ export function montarLista(cont, ctx, { alAbrir }) {
       ['Matricula', 'Subestacion', 'Zona', 'Mes', 'Cargabilidad_SCADA_pct', 'Clase', 'CRG', 'Devanado', 'Oficial_Excel_equipo_pct', 'Oficial_Excel_mismo_devanado_pct', 'Diferencia_mismo_devanado_pts', 'Medida', 'Motivos', 'Sobrecarga_sostenida', ...CSV_DEV_CAB, 'Suma_de_circuitos', ...CSV_SOB_CAB, 'Cambio_de_medida', 'Otro_operador'],
       filas.map((x) => [x.matricula, x.subestacion, x.zona, st.mes, x.pct, x.clase, x.crg, x.pct != null && x.devMax ? dev[x.devMax] : '', x.oficial ? x.oficial.pct : null,
         x.delta != null && x.oficial && x.oficial.porDevanado ? x.oficial.porDevanado[x.devMax] : null,
-        x.delta, ESTADOS[x.estado] || x.estado, x.pct == null ? (x.motivoNulo || '') : x.motivos.join(' | '),
+        x.delta, ESTADOS[x.estado] || x.estado, x.pct == null ? (x.motivoNulo || '') : (textoAceptada(x) || x.motivos.join(' | ')),
         x.sobrecargaSostenida ? 'si' : (x.clase === 'firme' && ((x.sobrecargaPorVerificar && x.sobrecargaPorVerificar.length) || x.verificacion === 'fallo') ? 'por confirmar' : 'no'), ...csvDevanados(x.devanadosPlaca), textoSumaCSV(x), ...csvSobrecarga(x), csvCambio(x), csvOperador(x)]));
   }
 
@@ -698,7 +700,7 @@ export function montarLista(cont, ctx, { alAbrir }) {
         x.matricula, x.subestacion, x.zona, desde, hasta, p.mesesConCifra, x.pct, x.clase, x.crg, pm ? pm.mes : '', pm ? pm.pct : null, pm ? pm.clase : '',
         p.mesesCRG45, mc ? DEV[mc.devanado] : '', mc ? mc.max : null, mc ? mc.pct : null, mc && mc.ms != null ? formatoCO(mc.ms) : '', mc && mc.porConfirmar ? 'si' : 'no',
         ps ? ps.mes : '', ps ? (ps.inicioDatos ? 'si' : (ps.inicioPeriodo ? 'inicio del periodo' : 'no')) : '', p.primeraHora ? p.primeraHora.mes : '', p.mesesSostenida, ESTADOS[x.estado] || x.estado,
-        x.pct == null ? (x.motivoNulo || '') : x.motivos.join(' | '), ...csvDevanados(x.devanadosPlaca), textoSumaCSV(x), ...csvSobrecarga(x), csvCambio(x), csvOperador(x)]; }));
+        x.pct == null ? (x.motivoNulo || '') : (textoAceptada(x) || x.motivos.join(' | ')), ...csvDevanados(x.devanadosPlaca), textoSumaCSV(x), ...csvSobrecarga(x), csvCambio(x), csvOperador(x)]; }));
   }
 
   function dibujar() { conservarFoco(dibujarSinFoco); }

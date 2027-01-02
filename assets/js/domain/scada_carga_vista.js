@@ -45,6 +45,8 @@ import { mesDeOtroOperador, motivoTraspaso } from './scada_carga_traspaso.js';
 import { especMedidaComun, etiquetaMedidaComun, motivoMedidaComun } from './scada_carga_medida_comun.js';
 // Horas sobre el 100 % de cada nivel, contadas en las horas más altas del resumen del mes (2026-11-17): archivo NUEVO.
 import { nivelesConHoras } from './scada_carga_horas_sobre.js';
+// Cifra provisional que el Ingeniero aceptó como firme (2027-01-02): archivo NUEVO; sin la marca en la decisión, nada cambia.
+import { cifraAceptada } from './scada_carga_aceptada.js';
 
 const sinTildes = (s) => normalizarTexto(s).normalize('NFD').replace(/[̀-ͯ]/g, '');
 const leer = (o, ruta) => ruta.split('.').reduce((x, k) => (x == null ? x : x[k]), o);
@@ -119,7 +121,7 @@ function senalSobrecarga(n) {
  * Cálculo de UN transformador para un periodo con resúmenes por nivel (físicos, en A).
  * Lo usa la lista (resumen del mes guardado) y el detalle (resumen del rango calculado).
  */
-export function calcularEquipo({ tx, fila, punto, resumenPorNivel, conteos, umbrales, estadistico = CALCULO.estadistico, mesesFallidos = [], mes = null, firmezaPeriodo = null, fueraMes = 0, fueraDeOperacion = null }) {
+export function calcularEquipo({ tx, fila, punto, resumenPorNivel, conteos, umbrales, estadistico = CALCULO.estadistico, mesesFallidos = [], mes = null, firmezaPeriodo = null, fueraMes = 0, fueraDeOperacion = null, mesCifra = null }) {
   const placa = placaDe(tx);
   const clave = fila ? analizarClaveHomologada(claveEfectiva(fila)) : null;
   const esCircuito = !!clave && !esElementoTransformador(clave.elem);
@@ -258,14 +260,19 @@ export function calcularEquipo({ tx, fila, punto, resumenPorNivel, conteos, umbr
     .filter((n) => !sinImposibles(n) || enElBorde(n.sostenidaPct, n) || (!pico && enElBorde(n.picoPct, n)))
     .map((n) => ({ nivel: n.nivel, devanado: n.devanado, A: n.A }));
   const crg = califCRG(pctEq, umbrales);
-  const clase = pctEq == null ? 'nulo' : (f.firme ? 'firme' : 'provisional');
+  // Aceptada por el Ingeniero: solo con cifra, solo si la regla la deja provisional y si todos los meses se pudieron leer.
+  // `mesCifra` = el último mes del rango del detalle; en la lista, el periodo y la historia es `mes`.
+  const acep = pctEq != null && !f.firme && !(mesesFallidos || []).length ? cifraAceptada(fila, mesCifra || mes) : null;
+  const clase = pctEq == null ? 'nulo' : (f.firme || acep ? 'firme' : 'provisional');
   // Cifra oficial (Excel de Salud de Activos), por devanado y de equipo.
   const of = filaCargabilidad(tx);
   const oficialEq = of ? of.pct_oficial : null;
   const oficialDev = devMax && of ? of[devMax].pct : null;
   return {
     estado, avisos, relacion, esCircuito, mapa, niveles, devanados, devMax,
-    pct: pctEq, crg, firme: clase === 'firme', motivos: f.motivos, motivoNulo, clase,
+    pct: pctEq, crg, firme: clase === 'firme', motivos: acep ? [] : f.motivos, motivoNulo, clase,
+    // Campo NUEVO, solo si la aceptación es la que la vuelve firme: se lee con guarda.
+    ...(acep ? { aceptada: { ...acep, motivos: f.motivos } } : {}),
     sobrecargaSostenida: clase === 'firme' && sostenida, sobrecargaProvisional: clase !== 'firme' && sostenida,
     picoAislado: !sostenida && pico, sobrecargaPorVerificar: porVerificar,
     oficial: { pct: oficialEq, calif: leer(tx, 'salud_actual.calif_crg') ?? null, porDevanado: of ? { P: of.P.pct, S: of.S.pct, T: of.T.pct } : null },

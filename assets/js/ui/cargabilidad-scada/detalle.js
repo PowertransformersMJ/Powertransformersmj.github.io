@@ -42,6 +42,7 @@ import { leerSeriesEquipo } from '../../data/scada_carga_suma.js';
 import { firmezaDelRango, esDeMesesCompletos } from '../../domain/scada_carga_firmeza_rango.js';
 // Corriente con banda muerta (2026-10-28): archivo NUEVO; las horas «retenidas» del rango, para saber si la marca sigue.
 import { horasRetenidasI } from '../../domain/scada_carga_banda_muerta.js';
+import { textoAceptada, rotuloProvisional } from '../../domain/scada_carga_aceptada.js';
 // Equipos que pasaron a otro operador (2026-10-28): archivo NUEVO; las curvas llegan hasta el último mes que lo operó AFINIA.
 import { traspasoDe, puntoAntesDelTraspaso, motivoTraspaso, ultimoMesDeAfinia } from '../../domain/scada_carga_traspaso.js';
 import { horasNoCargadas } from '../../domain/scada_carga_periodo.js';
@@ -436,7 +437,7 @@ export function montarDetalle(cont, ctx, { alVolver }) {
       el('h2', {}, 'Indicadores del rango'),
       el('div', { class: 'cs-principal' },
         kpi('Cargabilidad del equipo', el('span', {}, pctTxt, c.pct == null ? '' : el('small', {}, ' %')),
-          c.pct == null ? c.motivoNulo : (c.clase === 'firme' ? 'p99 de la fase más cargada · ' + DEVANADO[c.devMax] : c.motivos.join(' · ')), chipCifra(c)),
+          c.pct == null ? c.motivoNulo : (c.clase === 'firme' ? 'p99 de la fase más cargada · ' + DEVANADO[c.devMax] + (c.aceptada ? ' · ' + textoAceptada(c) : '') : c.motivos.join(' · ')), chipCifra(c)),
         kpi('Corriente máxima' + deOtroNivel, iMax != null ? el('span', {}, num(iMax, 0), el('small', {}, ' A')) : '—',
           iMax != null ? (iMaxPct != null ? num(iMaxPct, 0) + ' % de la ampacidad · ' : '') + intervaloCO(iMaxMs)
             + (d && d.carga && d.carga.excluidas ? ' · ' + d.carga.excluidas + ' h de escala imposible excluidas' : '') : 'sin horas válidas'),
@@ -487,7 +488,7 @@ export function montarDetalle(cont, ctx, { alVolver }) {
             + (info.bandaMuertaPct != null ? ' = ' + num(info.bandaMuertaPct, 1) + ' puntos' : '') + ', según la decisión de la homologación)' : '')),
         info.suma ? fila(dif ? 'Diferencia de barra' : 'Suma de circuitos', textoSumaNivel(a, nv, info)) : null,
         // Medida común (2026-11-06): solo con la marca en la decisión.
-        info.medidaComun ? fila('Medida común', textoDetalleMedidaComun(info.medidaComun)) : null));
+        info.medidaComun ? fila('Medida común', textoDetalleMedidaComun(info.medidaComun).replace(/cifra provisional$/, rotuloProvisional(a.calc))) : null));
   }
   /** Una línea del nivel sumado: de qué circuitos sale, cómo cuadra con el transformador y cuántas horas aportó cada regla. */
   function textoSumaNivel(a, nv, info) {
@@ -502,7 +503,7 @@ export function montarDetalle(cont, ctx, { alVolver }) {
         return base + ' · ' + (propio || (a.calc && a.calc.motivoNulo) || 'falta calcular la diferencia de este rango');
       }
       const h = der.horas || {};
-      const v = { ok: 'cuadra', no_cuadra: 'no cuadra: cifra provisional', sin_contraste: 'sin contraste: cifra provisional' }[der.veredicto] || '';
+      const v = { ok: 'cuadra', no_cuadra: 'no cuadra: ' + rotuloProvisional(a.calc), sin_contraste: 'sin contraste: ' + rotuloProvisional(a.calc) }[der.veredicto] || '';
       const pt = textoParte(der);
       return base + (pt ? ' · ' + pt : '') + ' · medida propia ÷ diferencia: ' + (textoCuadre(der) || '—') + (v ? ' (' + v + ')' : '')
         + (h.abiertas || h.restadoPuenteado || h.escala ? ' · en los meses del rango: ' + [h.abiertas ? h.abiertas + ' h con una salida abierta (aporta 0)' : null,
@@ -517,7 +518,7 @@ export function montarDetalle(cont, ctx, { alVolver }) {
         + (spm.sentidoP === -1 ? ' (la del transformador llega con el signo contrario y se compara cambiada de signo)' : '') : '');
     if (!der || der.estado !== 'ok') return base + ' · ' + (a.calc && a.calc.motivoNulo ? a.calc.motivoNulo : 'falta calcular la suma de este rango');
     const h = der.horas || {};
-    const v = { ok: 'cuadra', no_cuadra: 'no cuadra: cifra provisional', sin_contraste: 'sin contraste: cifra provisional' }[der.veredicto] || '';
+    const v = { ok: 'cuadra', no_cuadra: 'no cuadra: ' + rotuloProvisional(a.calc), sin_contraste: 'sin contraste: ' + rotuloProvisional(a.calc) }[der.veredicto] || '';
     return base + ' · transformador ÷ suma: ' + (textoCuadre(der) || '—') + (v ? ' (' + v + ')' : '')
       + (h.bandaMuerta || h.abiertas || h.guarda || h.guardaSinP ? ' · en los meses del rango: ' + [h.bandaMuerta ? h.bandaMuerta + ' h por banda muerta validada con el transformador' : null,
         h.abiertas ? h.abiertas + ' h con un circuito abierto (aporta 0)' : null,
@@ -761,7 +762,7 @@ export function montarDetalle(cont, ctx, { alVolver }) {
       }
       // Un mes o un rango libre: su cobertura sin las horas que el parque aún no cargó, como la lista (`99 §254`).
       const fueraMes = firmezaPeriodo ? 0 : horasNoCargadasEnVentana(ctx.catalogo, desde, hasta);
-      a.calc = calcularEquipo({ tx: a.tx, fila: filaDelRango(a), punto: a.punto, resumenPorNivel, conteos: conteosDe(a), umbrales: ctx.umbrales, mesesFallidos: [...fallidos], firmezaPeriodo, fueraMes });
+      a.calc = calcularEquipo({ tx: a.tx, fila: filaDelRango(a), punto: a.punto, resumenPorNivel, conteos: conteosDe(a), umbrales: ctx.umbrales, mesesFallidos: [...fallidos], firmezaPeriodo, fueraMes, mesCifra: mesesRango[mesesRango.length - 1] || null });
       a.leyendo = false;
       const sinNada = Object.values(porNivel).every((d) => !d.resumen.i.n);
       conservarFoco(() => poner(cont, encabezado(a), a.placaNodo, a.historiaNodo, a.mensualNodo, avisoEl(), selectorRango(a),
